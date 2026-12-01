@@ -713,6 +713,20 @@ describe('F4 views, least privilege and command contracts (browser-only syntheti
     choose(new File(['synthetic'], 'wrong.png',{ type:'application/pdf' })); expect(component.file()).toBeNull();
     choose(new File(['synthetic'], 'valid.pdf',{ type:'application/pdf' })); expect(component.file()?.name).toBe('valid.pdf'); expect(api.writes).toEqual([]);
   });
+  for (const [mode, message] of [
+    ['clamav', 'Verificada con antivirus (ClamAV)'],
+    ['windows_defender', 'Verificada con antivirus (Windows Defender)'],
+    ['structural_only', 'Validada solo en formato (sin antivirus)'],
+  ]) {
+    it('renders truthful validation metadata for ' + mode, async () => {
+      const fixture = await setup(Evidence);
+      api.response = () => ({ items: [{ id: 'synthetic-evidence', original_name: 'synthetic.pdf', validation_mode: mode, validation_label: message }], next_cursor: null, uploads_configured: true, upload_limit_bytes: 1024, validation_mode: mode, validation_label: message });
+      await fixture.componentInstance.load(); fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain(message);
+      expect(fixture.componentInstance.configured()).toBeTrue();
+      if (mode === 'structural_only') expect(fixture.nativeElement.textContent).not.toContain('Verificada con antivirus');
+    });
+  }
   it('F5 blocks resending an evidence conflict until explicit discard/reload', async () => {
     const fixture = await setup(Evidence); const component = fixture.componentInstance;
     component.file.set(new File(['synthetic'],'synthetic.pdf',{ type:'application/pdf' }));

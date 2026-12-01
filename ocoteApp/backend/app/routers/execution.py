@@ -174,9 +174,17 @@ def evidence_list(
         cursor,
     )
     configured = False
+    validation = {}
     try:
         _, objective, _, _ = service.task_context(db, user, identity)
-        evidence.store(request, db, department_id=objective.department_id)
+        storage = evidence.store(request, db, department_id=objective.department_id)
+        from app.core.file_validation import LABELS, StructuralOnly, WindowsDefender
+
+        selected = ("windows_defender" if isinstance(storage.scanner, WindowsDefender)
+                else "structural_only" if isinstance(storage.scanner, StructuralOnly)
+                else "clamav")
+        validation = {"validation_mode": selected, "validation_label": LABELS[selected],
+                  "antimalware_verified": selected != "structural_only"}
         configured = True
     except CommandError:
         pass
@@ -185,6 +193,7 @@ def evidence_list(
         "next_cursor": following,
         "upload_limit_bytes": service.configuration(db)["evidence_max_bytes"],
         "uploads_configured": configured,
+        **validation,
     }
 
 

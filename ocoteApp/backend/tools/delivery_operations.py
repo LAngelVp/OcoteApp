@@ -61,7 +61,10 @@ def reopen(
         or completed.get("head") != HEAD
         or completed.get("instance") != identity
         or not backup.get("verified_at")
-        or backup.get("head") != HEAD
+        or backup.get("head") != completed.get("source_revision", HEAD)
+        or (completed.get("source_revision", HEAD) != HEAD and (
+            backup.get("target_head") != HEAD or backup.get("isolated_target_verified") is not True
+        ))
         or backup.get("restore_input") != "authenticated-decryption-of-encrypted-backup"
         or completed.get("artifact_sha256") != trusted["zip_sha256"]
         or completed.get("manifest_sha256") != trusted["manifest_sha256"]

@@ -7,7 +7,7 @@ import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from app.services.installation import HEAD, canonical
+from app.services.installation import COMPATIBLE_SOURCES, HEAD, canonical
 
 ROOT = Path(__file__).resolve().parents[2]
 POSTGRES_EXECUTABLES = ("initdb.exe", "pg_ctl.exe", "postgres.exe", "psql.exe",
@@ -186,7 +186,7 @@ def package(root, build, destination, postgres_dir=None):
         "python": "3.12",
         "postgresql_major": 18,
         "head": HEAD,
-        "compatible_source_revisions": [HEAD],
+        "compatible_source_revisions": list(COMPATIBLE_SOURCES),
         "new_installation": True,
         "portable_postgres": {"included": postgres_dir is not None, "directory": "postgres",
                       "major": 18},
@@ -232,7 +232,8 @@ def verify(artifact):
         ):
             raise ValueError("Unsafe package structure")
         manifest = json.loads(archive.read("manifest.json"))
-        if manifest.get("head") != HEAD or manifest.get("format") != 1:
+        if (manifest.get("head") != HEAD or manifest.get("format") != 1
+            or manifest.get("compatible_source_revisions") != list(COMPATIBLE_SOURCES)):
             raise ValueError("Unsupported artifact")
         if set(names) != set(manifest["files"]) | {"manifest.json"}:
             raise ValueError("Manifest does not cover the complete package")
@@ -260,7 +261,7 @@ def verify(artifact):
             if len(content) != entry["bytes"] or sha(content) != entry["sha256"]:
                 raise ValueError("Package integrity failure")
         migrations = [name for name in names if name.startswith("backend/alembic/versions/")]
-        if len(migrations) != 11 or not any("0011_" in name for name in migrations):
+        if len(migrations) != 12 or not any("0012_" in name for name in migrations):
             raise ValueError("The complete immutable migration chain is required")
         return manifest
 

@@ -275,7 +275,7 @@ def write_retention(db, user, body, request, identity=None):
 def health(db, user, request):
     authorize(db, user)
     revision = db.scalar(text("SELECT version_num FROM alembic_version"))
-    if revision != "20261126_0011":
+    if revision != "20261130_0012":
         raise CommandError(503, "F12_REVISION_REQUIRED")
     platform_health = platform.health(db, request)
     last = db.scalar(select(BackupRecord).order_by(BackupRecord.created_at.desc()).limit(1))

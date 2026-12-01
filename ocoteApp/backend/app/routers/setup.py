@@ -9,7 +9,7 @@ from app.core.errors import (
     install_error_handlers,
 )
 from app.schemas.installation import Connection, Install, LocalInstall, PortableLocal
-from app.services.installation import Setup
+from app.services.installation import HEAD, Setup
 
 closed_router = APIRouter()
 
@@ -58,7 +58,7 @@ def create_setup_app(setup: Setup) -> FastAPI:
     @app.get("/api/v1/setup/status")
     def status(request: Request):
         authorize(request, require_pair=False)
-        return {"state": "prepared", "head": "20261126_0011",
+        return {"state": "prepared", "head": HEAD,
             "local_portable_available": (setup.portable_directory / "bin/initdb.exe").is_file(),
             "local_data_directory": "postgres-data"}
 

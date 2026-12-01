@@ -13,15 +13,16 @@ import { instant } from '../shared/presentation';
     imports: [MatButtonModule, MatIconModule, MatTooltipModule, Feedback],
     template: `<section class="detail-section"><header class="page-heading"><h2>Evidencias</h2><button mat-icon-button aria-label="Recargar evidencias" matTooltip="Recargar" [disabled]="busy()" (click)="load()"><mat-icon>refresh</mat-icon></button></header>
     <ocote-feedback [issue]="issue()" />@if (busy()) { <p role="status">Procesando archivo...</p> }
+    @if (configured()) { <p class="notice" role="status">{{ validationLabel() }}</p> }
     @if (session.has('tasks:transition') && !task()['completed_at']) {
       @if (configured()) { <div class="toolbar"><label>Archivo (PDF, PNG o JPEG; maximo {{ limit() }} bytes)<input #picker type="file" accept="application/pdf,image/png,image/jpeg" [disabled]="busy() || !!issue()?.conflict" (change)="choose($event)"></label>
         <button mat-stroked-button [disabled]="!file() || busy() || !!issue()?.conflict" (click)="upload()"><mat-icon>upload_file</mat-icon>Adjuntar</button></div> }
-      @else { <p class="notice" role="status">Almacenamiento y antivirus pendientes de configuracion del operador.</p> }
+      @else { <p class="notice" role="status">Almacenamiento y validacion de archivos pendientes de configuracion del operador.</p> }
       @if (invalid()) { <p role="alert">{{ invalid() }}</p> }
       @if (issue()?.conflict) { <button mat-stroked-button [disabled]="busy()" (click)="discard()">Descartar archivo y recargar tarea</button> }
     }
     @if (!rows().length && !busy()) { <p class="muted">Sin evidencias.</p> }
-    @for (row of rows(); track row['id']) { <div class="evidence-row"><div><strong>{{ row['original_name'] }}</strong><small>{{ row['size_bytes'] }} bytes · {{ instant(row['created_at']) }} · Actor {{ row['uploaded_by'] }}</small><small class="digest">SHA-256 {{ row['sha256'] }}</small></div><button mat-icon-button aria-label="Descargar evidencia" matTooltip="Descargar adjunto" [disabled]="busy()" (click)="download(row)"><mat-icon>download</mat-icon></button></div> }
+    @for (row of rows(); track row['id']) { <div class="evidence-row"><div><strong>{{ row['original_name'] }}</strong><small>{{ row['size_bytes'] }} bytes · {{ instant(row['created_at']) }} · Actor {{ row['uploaded_by'] }}</small><small>{{ row['validation_label'] || 'Validacion no informada' }}</small><small class="digest">SHA-256 {{ row['sha256'] }}</small></div><button mat-icon-button aria-label="Descargar evidencia" matTooltip="Descargar adjunto" [disabled]="busy()" (click)="download(row)"><mat-icon>download</mat-icon></button></div> }
     @if (next()) { <button mat-stroked-button [disabled]="busy()" (click)="load(next()!)">Mas evidencias</button> }
   </section>`,
     styles: [`.evidence-row { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:1rem 4px; border-bottom:1px solid var(--ocote-border); } .evidence-row div { min-width:0; overflow-wrap:anywhere; } small { display:block; } input { display:block; max-width:100%; margin-top:.5rem; } .digest { font-family:monospace; font-size:.75rem; }`]
@@ -37,6 +38,7 @@ export class Evidence implements OnInit {
   readonly invalid = signal('');
   readonly busy = signal(false);
   readonly configured = signal(false);
+  readonly validationLabel = signal('Validacion no informada');
   readonly limit = signal(0);
   readonly file = signal<File | null>(null);
   readonly instant = instant;
@@ -46,9 +48,10 @@ export class Evidence implements OnInit {
     this.busy.set(true);
     if (!this.issue()?.conflict) this.issue.set(null);
     try {
-      const page = await this.api.get<Page & { upload_limit_bytes: number; uploads_configured: boolean }>('/tasks/' + text(this.task(), 'id') + '/evidence', { limit: '50', ...(cursor ? { cursor } : {}) });
+      const page = await this.api.get<Page & { upload_limit_bytes: number; uploads_configured: boolean; validation_label?: string }>('/tasks/' + text(this.task(), 'id') + '/evidence', { limit: '50', ...(cursor ? { cursor } : {}) });
       this.rows.set(cursor ? [...this.rows(), ...page.items] : page.items); this.next.set(page.next_cursor ?? null);
       this.limit.set(page.upload_limit_bytes); this.configured.set(page.uploads_configured);
+      this.validationLabel.set(page.validation_label || 'Validacion no informada');
     } catch (error) { if (!this.issue()?.conflict) this.issue.set(problem(error)); } finally { this.busy.set(false); }
   }
   choose(event: Event): void {

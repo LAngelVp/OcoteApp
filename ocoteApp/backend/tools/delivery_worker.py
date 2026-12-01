@@ -33,6 +33,12 @@ def build_worker(root):
         ]
         if {node.name for node in selected} != functions:
             raise ValueError("Immutable worker support is incomplete")
+        if name == "f12_worker.py":
+            for node in selected:
+                if node.name == "require_runtime":
+                    for child in ast.walk(node):
+                        if isinstance(child, ast.Constant) and child.value == "20261126_0011":
+                            child.value = "20261130_0012"
         header.body.extend(selected)
         hashes[name] = hashlib.sha256(content).hexdigest()
     own = ast.parse(Path(__file__).read_text())

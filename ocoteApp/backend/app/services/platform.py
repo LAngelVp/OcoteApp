@@ -5,10 +5,11 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.core.errors import CommandError
 from app.core.evidence import ClamAV, failure, private_root
+from app.core.file_validation import LABELS, SCANNERS, build_scanner
 from app.core.vault import ALGORITHM, EncryptedValue, OSSealedFile, Vault, WrappedKey
 from app.models.platform import (
     ConfigurationRevision,
@@ -18,7 +19,7 @@ from app.models.platform import (
     IntegrationHealthCheck,
     SecretKeyVersion,
 )
-from app.schemas.platform import ClamAVConfig, LocalStorage
+from app.schemas.platform import ClamAVConfig, DefenderConfig, LocalStorage, StructuralConfig
 from app.services.administration import check_version
 from app.services.identity import audit, touch
 
@@ -68,7 +69,10 @@ def revision(db, request, actor, record, reason, changed):
         actor=actor.id,
         entity=record.__tablename__,
         entity_id=record.id,
-        after={"changed_keys": sorted(changed), "reason": reason},
+        after={"changed_keys": sorted(changed), "reason": reason} | (
+            {"risk_accepted": True, "validation_mode": "structural_only"}
+            if {"risk_accepted", "structural_only"}.issubset(changed) else {}
+        ),
     )
     return identity
 
@@ -121,7 +125,8 @@ def integration(db, kind):
 
 
 def save_integration(db, kind, body, request, actor):
-    expected = LocalStorage if kind == "local_storage" else ClamAVConfig
+    expected = {"local_storage": LocalStorage, "clamav": ClamAVConfig,
+                "windows_defender": DefenderConfig, "structural_only": StructuralConfig}[kind]
     if not isinstance(body.config, expected):
         raise CommandError(422, "INVALID_INTEGRATION_CONFIGURATION")
     record = db.scalar(
@@ -188,7 +193,12 @@ def test_integration(db, kind, body, request, actor):
     check_version(record, body.expected_version)
     passed = False
     try:
-        (probe_local if kind == "local_storage" else probe_clamav)(record.config)
+        if kind == "local_storage":
+            probe_local(record.config)
+        elif kind == "clamav":
+            probe_clamav(record.config)
+        else:
+            build_scanner(kind, record.config)(b"%PDF-1.7\nOCOTE clean validation probe\n%%EOF")
         passed = True
     except (CommandError, OSError, ValueError, subprocess.SubprocessError):
         pass
@@ -213,19 +223,71 @@ def test_integration(db, kind, body, request, actor):
 
 
 def activate_integration(db, kind, body, request, actor):
+    if kind in SCANNERS:
+        db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": 0x4F434F544556414C})
     record = integration(db, kind)
     check_version(record, body.expected_version)
+    changed = ["is_active"]
+    if kind == "structural_only" and body.is_active:
+        if not body.risk_accepted:
+            raise CommandError(422, "FILE_VALIDATION_RISK_ACCEPTANCE_REQUIRED")
+        if body.current_password is None:
+            raise CommandError(401, "REAUTHENTICATION_REQUIRED")
+        from app.services.enterprise import reauthenticate
+
+        reauthenticate(db, actor, body, request)
+        changed.extend(["risk_accepted", "structural_only"])
     if body.is_active and (
         record.tested_version != record.config_revision
         or record.tested_at is None
         or datetime.now(UTC) - record.tested_at > timedelta(minutes=10)
     ):
         raise CommandError(409, "FRESH_VERIFICATION_REQUIRED")
+    if kind in SCANNERS and body.is_active:
+        others = list(db.scalars(select(IntegrationConfig).where(
+            IntegrationConfig.kind.in_(SCANNERS), IntegrationConfig.kind != kind,
+            IntegrationConfig.is_active,
+        ).order_by(IntegrationConfig.id).with_for_update()))
+        for other in others:
+            other.is_active = False
+            touch(other)
+            other.configuration_revision_id = revision(
+                db, request, actor, other, body.reason, ["is_active", "validator_replaced"],
+            )
+        db.flush()
     record.is_active = body.is_active
     touch(record)
-    revision(db, request, actor, record, body.reason, ["is_active"])
+    record.configuration_revision_id = revision(db, request, actor, record, body.reason, changed)
     db.flush()
     return integration_view(record)
+
+
+def file_scanner(db):
+    records = list(db.scalars(select(IntegrationConfig).where(
+        IntegrationConfig.kind.in_(SCANNERS), IntegrationConfig.is_active,
+    )))
+    if len(records) != 1 or records[0].tested_version != records[0].config_revision:
+        raise failure()
+    record = records[0]
+    if record.kind == "structural_only":
+        attestation = db.get(ConfigurationRevision, record.configuration_revision_id)
+        if (attestation is None or attestation.entity_id != record.id
+                or not {"risk_accepted", "structural_only"}.issubset(attestation.changed_keys)):
+            raise failure()
+    try:
+        expected = {"clamav": ClamAVConfig, "windows_defender": DefenderConfig,
+                    "structural_only": StructuralConfig}[record.kind]
+        config = expected.model_validate(record.config).model_dump()
+        return build_scanner(record.kind, config)
+    except (ValueError, KeyError, TypeError):
+        raise failure() from None
+
+
+def reject_file(db, request, actor, error, module):
+    audit(db, request, "security_denied", actor=actor.id,
+          after={"code": error.code, "command": "file_validation_rejected", "module": module},
+          outcome="denied")
+    raise CommandError(error.status, error.code, persist=True) from None
 
 
 def configured_store(db):
@@ -395,14 +457,22 @@ def health(db, request):
                 else None,
             }
         )
+    validators = [row for row in providers if row.kind in SCANNERS and row.is_active
+                  and row.tested_version == row.config_revision]
+    mode = validators[0].kind if len(validators) == 1 else None
+    if mode is not None:
+        try:
+            file_scanner(db)
+        except CommandError:
+            mode = None
     return {
         "vault_available": available,
         "custody": custody_view(record) if record else None,
         "integrations": views,
-        "evidence_configuration_verified": any(
-            row.kind == "clamav" and row.is_active and row.tested_version == row.config_revision
-            for row in providers
-        ) and any(
+        "file_validation_mode": mode,
+        "file_validation_label": LABELS.get(mode, "Validacion de archivos no disponible"),
+        "antimalware_disabled": mode == "structural_only",
+        "evidence_configuration_verified": mode is not None and any(
             row.kind in {"local_storage", "object_storage"} and row.is_active
             and row.tested_version == row.config_revision for row in providers
         ),

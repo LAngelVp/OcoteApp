@@ -192,8 +192,9 @@ class EvidenceStore:
                     output.flush()
                     os.fsync(output.fileno())
                 scan_version = self.scanner(content)
-                if not isinstance(scan_version, str) or not scan_version.startswith("ClamAV "):
-                    raise failure()
+                from app.core.file_validation import scan_metadata
+
+                scan_metadata(scan_version)
                 destination = self.path(key)
                 os.replace(staging, destination)
                 return key, hashlib.sha256(content).hexdigest(), scan_version

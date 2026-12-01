@@ -114,11 +114,13 @@ def existing_job(db, user, kind, key):
 
 
 def import_view(record):
+    from app.core.file_validation import scan_metadata
+
     return {field: getattr(record, field) for field in (
         "id", "created_at", "updated_at", "version", "entity_type", "file_format",
         "file_hash", "file_size", "headers", "mapping", "state", "row_count", "error_count",
         "preview_attempts", "config_hash", "preview_hash", "expires_at", "result_ids",
-    )}
+    )} | {"scan_version": record.scan_version, **scan_metadata(record.scan_version)}
 
 
 def import_record(db, user, identity, *, lock=False):
@@ -178,10 +180,16 @@ def create_import(db, user, body, request):
     ))
     if active >= 5:
         raise CommandError(429, "IMPORT_ACTIVE_JOB_LIMIT")
-    scan = getattr(request.app.state, "import_scanner", None) or enterprise.scanner(db, request)
-    scan_version = scan(content)
-    if not isinstance(scan_version, str) or not scan_version:
-        raise CommandError(503, "IMPORT_SCANNER_UNAVAILABLE")
+    try:
+        scan = getattr(request.app.state, "import_scanner", None) or enterprise.scanner(db, request)
+        scan_version = scan(content)
+        from app.core.file_validation import scan_metadata
+
+        scan_metadata(scan_version)
+    except CommandError as error:
+        from app.services.platform import reject_file
+
+        reject_file(db, request, user, error, "import")
     headers, rows = parse_table(content, body.file_format,
                                 ImportLimits(policy.import_max_rows, policy.import_max_bytes))
     identity = uuid4()

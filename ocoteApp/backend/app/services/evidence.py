@@ -17,6 +17,8 @@ def store(request, db, *, department_id=None, captured=None, historical=False):
 
 
 def view(record):
+    from app.core.file_validation import scan_metadata
+
     return {
         field: getattr(record, field)
         for field in (
@@ -29,7 +31,8 @@ def view(record):
             "size_bytes",
             "sha256",
         )
-    }
+        } | {"scan_engine": record.scan_engine, "scan_version": record.scan_version,
+            **scan_metadata(record.scan_version)}
 
 
 def attach(db, user, identity, expected_version, content, name, media_type, request):
@@ -38,11 +41,19 @@ def attach(db, user, identity, expected_version, content, name, media_type, requ
     plan, objective, task, _ = service.task_context(db, user, identity)
     service.open_task(plan, task)
     check_version(task, expected_version)
-    validate_content(content, name, media_type, settings["evidence_max_bytes"])
-    storage = store(request, db, department_id=objective.department_id)
-    if hasattr(storage, "allowed_mime") and media_type not in storage.allowed_mime:
-        raise CommandError(415, "INVALID_EVIDENCE_TYPE")
-    key, digest, scan_version = storage.publish(content)
+    try:
+        validate_content(content, name, media_type, settings["evidence_max_bytes"])
+        storage = store(request, db, department_id=objective.department_id)
+        if hasattr(storage, "allowed_mime") and media_type not in storage.allowed_mime:
+            raise CommandError(415, "INVALID_EVIDENCE_TYPE")
+        key, digest, scan_version = storage.publish(content)
+    except CommandError as error:
+        from app.services.platform import reject_file
+
+        reject_file(db, request, user, error, "evidence")
+    from app.core.file_validation import scan_metadata
+
+    metadata = scan_metadata(scan_version)
     db.info.setdefault("rollback_files", []).append(storage.path(key))
     record = EvidenceFile(
         id=uuid4(),
@@ -55,7 +66,7 @@ def attach(db, user, identity, expected_version, content, name, media_type, requ
         media_type=media_type,
         size_bytes=len(content),
         sha256=digest,
-        scan_engine="clamav",
+        scan_engine=metadata["validation_mode"],
         scan_version=scan_version,
         scanned_at=service.instant(db),
     )

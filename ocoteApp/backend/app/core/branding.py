@@ -56,8 +56,9 @@ def recode_logo(content, media_type, scanner):
     if expected is None:
         raise CommandError(415, "INVALID_LOGO_TYPE")
     scan_version = scanner(content)
-    if not isinstance(scan_version, str) or not scan_version.startswith("ClamAV "):
-        raise CommandError(503, "LOGO_SCANNER_UNAVAILABLE")
+    from app.core.file_validation import scan_metadata
+
+    scan_metadata(scan_version)
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)

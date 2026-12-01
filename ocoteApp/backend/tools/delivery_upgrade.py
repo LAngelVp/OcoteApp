@@ -13,15 +13,21 @@ from pathlib import Path
 from uuid import uuid4
 
 import psycopg
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from sqlalchemy import create_engine
 
+from alembic import command
+from app.core.config import BACKEND_DIR
 from app.core.errors import CommandError
 from app.core.security import CONFIG_LOCK
 from app.core.vault import EncryptedValue, OSSealedFile, Vault, WrappedKey
 from app.schemas.installation import Connection
 from app.services.installation import (
+    COMPATIBLE_SOURCES,
     HEAD,
     LOCK_KEY,
     canonical,
@@ -58,6 +64,27 @@ def file_sha(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def migrate(options):
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    if ScriptDirectory.from_config(config).get_heads() != [HEAD]:
+        raise CommandError(409, "DELIVERY_TARGET_UNSUPPORTED")
+    engine = create_engine("postgresql+psycopg://", hide_parameters=True,
+                           creator=lambda: psycopg.connect(**options))
+    try:
+        with engine.begin() as connection:
+            config.attributes.update(connection=connection, expected_database=options["dbname"])
+            command.upgrade(config, HEAD)
+    finally:
+        engine.dispose()
+
+
+def supported_source(rows):
+    if len(rows) != 1 or rows[0][0] not in COMPATIBLE_SOURCES:
+        raise CommandError(409, "DELIVERY_SOURCE_UNSUPPORTED")
+    return rows[0][0]
+
+
 @contextmanager
 def restore_payload(encrypted, root, instance):
     target = encrypted.parent / (uuid4().hex + ".restore.dump")
@@ -70,7 +97,7 @@ def restore_payload(encrypted, root, instance):
             if (
                 metadata["algorithm"] != "AES-256-GCM"
                 or values["instance"] != str(instance)
-                or values["head"] != HEAD
+                or values["head"] not in COMPATIBLE_SOURCES
                 or values["sha256"] != metadata["plaintext_sha256"]
             ):
                 raise ValueError("Invalid backup context")
@@ -105,10 +132,12 @@ def restore_payload(encrypted, root, instance):
             target.unlink(missing_ok=True)
 
 
-def encrypt_backup(dump, root, instance):
+def encrypt_backup(dump, root, instance, *, head=HEAD):
+    if head not in COMPATIBLE_SOURCES:
+        raise CommandError(409, "DELIVERY_SOURCE_UNSUPPORTED")
     with dump.open("rb") as source:
         original_hash = hashlib.file_digest(source, "sha256").hexdigest()
-    context = canonical({"instance": str(instance), "head": HEAD, "sha256": original_hash})
+    context = canonical({"instance": str(instance), "head": head, "sha256": original_hash})
     data_key = AESGCM.generate_key(bit_length=256)
     nonce, wrap_nonce = os.urandom(12), os.urandom(12)
     wrapped = AESGCM(root).encrypt(wrap_nonce, data_key, context)
@@ -219,8 +248,9 @@ def upgrade(
                     raise CommandError(409, "DELIVERY_RELEASE_LOCKED")
             quiet(source)
             inspect_role(source, body, "ocote_migrador", virgin=False)
-            if source.execute("SELECT version_num FROM alembic_version").fetchall() != [(HEAD,)]:
-                raise CommandError(409, "DELIVERY_SOURCE_UNSUPPORTED")
+            source_head = supported_source(
+                source.execute("SELECT version_num FROM alembic_version").fetchall()
+            )
             if source.execute(
                 "SELECT count(*) FROM release_history WHERE status='running'",
             ).fetchone()[0]:
@@ -244,8 +274,11 @@ def upgrade(
             write_private(evidence / "master.dpapi", root_path.read_bytes())
             original = snapshotter.snapshot(source)
             security = comparator.security_catalog(source)
+            expected_target = {}
+            expected_security = None
 
             def backup(label):
+                nonlocal expected_security
                 quiet(source)
                 baseline = snapshotter.snapshot(source)
                 dump = evidence / f"{label}.dump"
@@ -256,7 +289,7 @@ def upgrade(
                     body.database,
                     ["--format=custom", "--file=" + str(dump)],
                 )
-                encrypted = encrypt_backup(dump, root, instance)
+                encrypted = encrypt_backup(dump, root, instance, head=source_head)
                 original_sha, original_size = file_sha(dump), dump.stat().st_size
                 dump.unlink()
                 with psycopg.connect(
@@ -283,6 +316,14 @@ def upgrade(
                     verify_vault(destination, root, instance)
                     if comparator.security_catalog(destination) != security:
                         raise CommandError(409, "DELIVERY_RESTORED_SECURITY_DIFFERS")
+                    migrate(migration | {"dbname": restore_database})
+                    expected_target.update(snapshotter.snapshot(destination))
+                    comparator.preserved(baseline, expected_target)
+                    expected_security = comparator.security_catalog(destination)
+                    migrate(migration | {"dbname": restore_database})
+                    if (snapshotter.snapshot(destination) != expected_target
+                            or comparator.security_catalog(destination) != expected_security):
+                        raise CommandError(409, "DELIVERY_MIGRATION_NOT_NOOP")
                     if source.execute(
                         "SELECT count(*) FROM pg_constraint WHERE NOT convalidated",
                     ).fetchone()[0]:
@@ -293,7 +334,10 @@ def upgrade(
                     "bytes": original_size,
                     "restore_input": "authenticated-decryption-of-encrypted-backup",
                     "verified_at": datetime.now(UTC).isoformat(),
-                    "head": HEAD,
+                    "head": source_head,
+                    "target_head": HEAD,
+                    "source_revision": source_head,
+                    "isolated_target_verified": True,
                 }
                 write_private(evidence / f"{label}-manifest.json", canonical(receipt))
                 return receipt
@@ -313,14 +357,14 @@ def upgrade(
                 "INSERT INTO release_history(id,created_at,updated_at,application_version,"
                 "artifact_sha256,manifest_sha256,source_revision,target_revision,operator_ref,"
                 "deployment_mode,phase,status,backup_manifest_sha256,backup_verified_at,request_id)"
-                " VALUES(%s,%s,%s,'0.13.0',%s,%s,%s,%s,%s,%s,'validation','running',%s,%s,%s)",
+                " VALUES(%s,%s,%s,'1.2.0',%s,%s,%s,%s,%s,%s,'validation','running',%s,%s,%s)",
                 (
                     attempt,
                     timestamp,
                     timestamp,
                     trusted_sha256,
                     sha(canonical(manifest)),
-                    HEAD,
+                    source_head,
                     HEAD,
                     operator,
                     body.mode,
@@ -329,6 +373,23 @@ def upgrade(
                     request_id,
                 ),
             )
+            migrate(migration)
+            first = snapshotter.snapshot(source)
+            comparator.preserved(original, first, ledger=True)
+            with psycopg.connect(**(migration | {"dbname": restore_database}),
+                                 autocommit=True) as destination:
+                comparator.compare_restored(expected_target | {"rows": first["rows"]}, first,
+                                            destination, source)
+            if comparator.security_catalog(source) != expected_security:
+                raise CommandError(409, "DELIVERY_TARGET_SECURITY_DIFFERS")
+            migrate(migration)
+            if (snapshotter.snapshot(source) != first
+                    or comparator.security_catalog(source) != expected_security
+                    or sha(root_path.read_bytes()) != root_digest):
+                raise CommandError(409, "DELIVERY_MIGRATION_NOT_NOOP")
+            if source.execute("SELECT version_num FROM alembic_version").fetchall() != [(HEAD,)]:
+                raise CommandError(409, "DELIVERY_TARGET_UNSUPPORTED")
+            verify_vault(source, root, instance)
             comparator.preserved(original, snapshotter.snapshot(source), ledger=True)
             if (
                 source.execute(
@@ -341,7 +402,7 @@ def upgrade(
             ):
                 raise CommandError(409, "DELIVERY_LEDGER_CAS_FAILED")
             comparator.preserved(original, snapshotter.snapshot(source), ledger=True)
-            if comparator.security_catalog(source) != security:
+            if comparator.security_catalog(source) != expected_security:
                 raise CommandError(409, "DELIVERY_SECURITY_CHANGED")
             completed = {
                 "state": "verified_pending_reopening",
@@ -350,7 +411,8 @@ def upgrade(
                 "head": HEAD,
                 "instance": str(instance),
                 "backup": verified,
-                "schema_change": False,
+                "schema_change": source_head != HEAD,
+                "source_revision": source_head,
                 "bootstrap_changed": False,
                 "artifact_sha256": trusted_sha256,
                 "manifest_sha256": sha(canonical(manifest)),

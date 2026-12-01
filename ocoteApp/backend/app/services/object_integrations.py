@@ -238,8 +238,9 @@ class RemoteEvidenceStore:
 
     def publish(self, content):
         version = self.scanner(content)
-        if not isinstance(version, str) or not version.startswith("ClamAV "):
-            raise failure()
+        from app.core.file_validation import scan_metadata
+
+        scan_metadata(version)
         self.client.private()
         key = uuid4().hex
         try:
@@ -282,18 +283,7 @@ def configured_store(db, request=None, *, department_id=None, captured=None, his
         record = candidates[0]
     if record is None or record.tested_version != record.config_revision:
         raise failure()
-    scan = scanner(db, request) if request is not None else None
-    if scan is None:
-        from app.core.evidence import ClamAV
-
-        antivirus = db.scalar(select(IntegrationConfig).where(IntegrationConfig.kind == "clamav"))
-        if (
-            antivirus is None
-            or not antivirus.is_active
-            or (antivirus.tested_version != antivirus.config_revision)
-        ):
-            raise failure()
-        scan = ClamAV(antivirus.config["port"], antivirus.config["timeout"])
+    scan = scanner(db, request) if request is not None else platform.file_scanner(db)
     if record.kind == "object_storage":
         if not historical:
             require_module(db, "integrations")

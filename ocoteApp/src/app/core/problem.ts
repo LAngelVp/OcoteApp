@@ -1,6 +1,8 @@
 import { HttpErrorResponse } from '@angular/common/http';
 
 const messages: Record<string, string> = {
+  FILE_VALIDATION_RISK_ACCEPTANCE_REQUIRED: 'Debes aceptar expresamente el riesgo de trabajar sin antivirus.',
+  INVALID_FILE_STRUCTURE: 'El contenido no coincide con un formato de archivo permitido y valido.',
   SETUP_PORTABLE_UNAVAILABLE: 'Este paquete no contiene PostgreSQL portable completo.',
   SETUP_PORTABLE_VERSION_REJECTED: 'El runtime portable debe ser PostgreSQL18 compatible.',
   SETUP_LOCAL_DATA_PATH_REJECTED: 'La carpeta debe ser nueva y estar dentro del estado privado de la instalacion.',

@@ -2,6 +2,8 @@ import { Component, inject, OnInit, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
+import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatSelectModule } from '@angular/material/select';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Api, Row, text, version } from '../core/api';
@@ -14,7 +16,7 @@ const purposes = ['backup', 'local_storage', 'clamav', 'jwt_signing', 'csrf', 'h
 
 @Component({
   standalone: true,
-  imports: [MatButtonModule, MatDialogModule, MatIconModule, MatTabsModule, MatTooltipModule, Feedback],
+  imports: [MatButtonModule, MatDialogModule, MatIconModule, MatFormFieldModule, MatSelectModule, MatTabsModule, MatTooltipModule, Feedback],
   styles: [`:host { display:block; min-width:0; } section { padding:24px 0; border-bottom:1px solid var(--ocote-border); }
     .provider-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
     h2 { font-size:1.25rem; margin:0 0 12px; } .facts dd { overflow-wrap:anywhere; }
@@ -29,9 +31,15 @@ const purposes = ['backup', 'local_storage', 'clamav', 'jwt_signing', 'csrf', 'h
           <div><dt>Boveda</dt><dd>{{ health['vault_available'] ? 'Disponible' : 'No disponible' }}</dd></div>
           <div><dt>Custodia del cliente</dt><dd>{{ custody()?.['custody_complete'] ? 'Contactos completos' : 'Incompleta' }}</dd></div>
           <div><dt>Configuracion de evidencias</dt><dd>{{ health['evidence_configuration_verified'] ? 'Activa y verificada' : 'Cargas cerradas' }}</dd></div>
+          <div><dt>Validacion de archivos</dt><dd>{{ health['file_validation_label'] || 'Sin configurar' }}</dd></div>
           <div><dt>Aceptacion operativa cliente</dt><dd>Pendiente</dd></div></dl></section>
+          @if (health['antimalware_disabled']) { <p class="notice" role="status">Escaneo antimalware desactivado por decision auditada del Administrador. Validada solo en formato (sin antivirus).</p> }
         </mat-tab>
-        <mat-tab label="Proveedores">@for (kind of kinds; track kind.code) { @let record = provider(kind.code);
+        <mat-tab label="Proveedores"><section><mat-form-field><mat-label>Proveedor de validacion de archivos</mat-label><mat-select [value]="selectedValidator()" (selectionChange)="selectedValidator.set($event.value)">
+          @for (validator of validators; track validator.code) { <mat-option [value]="validator.code">{{ validator.label }}</mat-option> }
+        </mat-select></mat-form-field><p>{{ validatorRequirement() }}</p>
+        @if (health['antimalware_disabled']) { <p class="notice" role="status">Antimalware desactivado por decision auditada del Administrador.</p> }</section>
+        @for (kind of kinds(); track kind.code) { @let record = provider(kind.code);
           <section><div class="provider-heading"><h2>{{ kind.label }}</h2><div class="actions">
             <button mat-icon-button [attr.aria-label]="'Configurar ' + kind.label" matTooltip="Configurar" (click)="configure(kind.code, record)"><mat-icon>edit</mat-icon></button>
             <button mat-icon-button [attr.aria-label]="'Probar ' + kind.label" matTooltip="Probar" [disabled]="!record" (click)="test(record!)"><mat-icon>science</mat-icon></button>
@@ -66,7 +74,14 @@ export class PlatformPage implements OnInit {
   readonly issue = signal<Problem | null>(null);
   readonly loading = signal(false);
   readonly notice = signal('');
-  readonly kinds = [{ code: 'local_storage', label: 'Almacenamiento privado local' }, { code: 'clamav', label: 'ClamAV' }];
+  readonly validators = [{ code: 'windows_defender', label: 'Windows Defender (recomendado en Windows)' }, { code: 'clamav', label: 'ClamAV' }, { code: 'structural_only', label: 'Solo validacion estructural (sin antivirus)' }];
+  readonly selectedValidator = signal('windows_defender');
+  kinds(): { code: string; label: string }[] { return [{ code: 'local_storage', label: 'Almacenamiento privado local' }, this.validators.find(item => item.code === this.selectedValidator())!]; }
+  validatorRequirement(): string {
+    return this.selectedValidator() === 'windows_defender' ? 'Requiere Windows Defender disponible en una ubicacion del sistema verificada. Un fallo o timeout bloquea la carga.'
+      : this.selectedValidator() === 'clamav' ? 'Requiere clamd local con firmas actualizadas y resultado limpio. Un fallo bloquea la carga.'
+      : 'Sin proteccion antimalware. La activacion requiere contrasena, motivo y aceptacion expresa de riesgo; nunca se usa como alternativa automatica.';
+  }
   readonly custodyFields: Field[] = [
     { key: 'primary_name', label: 'Nombre del titular', max: 160 },
     { key: 'primary_contact', label: 'Contacto del titular', max: 254 },
@@ -97,6 +112,8 @@ export class PlatformPage implements OnInit {
     const config = record?.['config'] as Row | undefined;
     const fields: Field[] = kind === 'local_storage'
       ? [{ key: 'root', label: 'Directorio privado absoluto', required: true, max: 500 }]
+      : kind === 'structural_only' ? [] : kind === 'windows_defender'
+      ? [{ key: 'timeout', label: 'Timeout Defender (segundos)', type: 'number', required: true, min: 1, max: 120 }]
       : [{ key: 'port', label: 'Puerto ClamAV loopback', type: 'number', required: true, min: 1, max: 65535 }, { key: 'timeout', label: 'Timeout (segundos)', type: 'number', required: true, min: 1, max: 8 }];
     this.open('Configurar ' + kind, fields.map(field => ({ ...field, value: config?.[field.key] })), values => {
       const config = Object.fromEntries(fields.map(field => [field.key, values[field.key]]));
@@ -111,7 +128,12 @@ export class PlatformPage implements OnInit {
     });
   }
   activation(record: Row): void {
-    this.open('Activacion de ' + text(record, 'kind'), [{ key: 'is_active', label: 'Activo', type: 'check', value: record['is_active'] }],
+    const fields: Field[] = [{ key: 'is_active', label: 'Activo', type: 'check', value: record['is_active'] }];
+    if (record['kind'] === 'structural_only') fields.push(
+      { key: 'risk_accepted', label: 'Acepto el riesgo de permitir archivos sin revision antivirus', type: 'check', requiredWhen: { key: 'is_active', values: ['true'] } },
+      { key: 'current_password', label: 'Reconfirmar contrasena actual', type: 'password', min: 1, max: 128, requiredWhen: { key: 'is_active', values: ['true'] } },
+    );
+    this.open('Activacion de ' + text(record, 'kind'), fields,
       values => this.api.command('/admin/integrations/' + text(record, 'kind') + '/activation', { ...values, expected_version: version(record) }));
   }
   secret(record?: Row): void {

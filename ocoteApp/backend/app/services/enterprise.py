@@ -281,22 +281,23 @@ def scanner(db, request):
     injected = getattr(request.app.state, "logo_scanner", None)
     if injected is not None:
         return injected
-    from app.core.evidence import ClamAV
-    from app.models.platform import IntegrationConfig
+    from app.services.platform import file_scanner
 
-    record = db.scalar(select(IntegrationConfig).where(IntegrationConfig.kind == "clamav"))
-    if record is None or not record.is_active or record.tested_version != record.config_revision:
-        raise CommandError(503, "LOGO_SCANNER_UNAVAILABLE")
-    return ClamAV(record.config["port"], record.config["timeout"])
+    return file_scanner(db)
 
 
 def upload_logo(db, content, media_type, body, request, actor):
     reauthenticate(db, actor, body, request)
     if body.expected_version != branding_view(db)["version"]:
         raise CommandError(409, "VERSION_CONFLICT")
-    content, media_type, width, height, version = recode_logo(
-        content, media_type, scanner(db, request)
-    )
+    try:
+        content, media_type, width, height, version = recode_logo(
+            content, media_type, scanner(db, request)
+        )
+    except CommandError as error:
+        from app.services.platform import reject_file
+
+        reject_file(db, request, actor, error, "logo")
     record = PrivateAsset(
         id=uuid4(),
         kind="logo",
@@ -310,7 +311,11 @@ def upload_logo(db, content, media_type, body, request, actor):
         scan_version=version,
     )
     changed(db, record, body, request, actor, ["logo_uploaded"])
-    return {"id": record.id, "media_type": media_type, "width": width, "height": height}
+
+    from app.core.file_validation import scan_metadata
+
+    return {"id": record.id, "media_type": media_type, "width": width, "height": height,
+            **scan_metadata(version)}
 
 
 def read_logo(db, identity, actor):
