@@ -1,0 +1,798 @@
+import ctypes
+import hashlib
+import json
+import os
+import queue
+import secrets
+import socket
+import ssl
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+LOCAL_FIELDS = frozenset(
+    {
+        "release_directory",
+        "python_executable",
+        "state_directory",
+        "artifact",
+        "signature",
+        "public_key",
+        "ca_file",
+        "tls_certificate",
+        "tls_key",
+    }
+)
+
+
+class DesktopError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code, self.message = code, message
+
+
+@dataclass(frozen=True)
+class Configuration:
+    mode: str
+    url: str
+    browser: str = "auto"
+    startup_timeout: int = 120
+    local: dict | None = None
+
+    @classmethod
+    def parse(cls, values):
+        if not isinstance(values, dict) or set(values) - {
+            "mode",
+            "url",
+            "browser",
+            "startup_timeout",
+            "local",
+        }:
+            raise DesktopError("CONFIG_INVALID", "La configuracion contiene campos no permitidos.")
+        mode, url = values.get("mode"), values.get("url")
+        if mode not in {"local", "remote"} or not isinstance(url, str):
+            raise DesktopError(
+                "CONFIG_INVALID", "Selecciona Local o Servidor y una direccion HTTPS."
+            )
+        try:
+            parsed = urlsplit(url)
+            port = parsed.port if parsed.port is not None else 443
+            valid = (
+                parsed.scheme == "https"
+                and parsed.hostname
+                and not parsed.username
+                and not parsed.password
+                and not parsed.query
+                and not parsed.fragment
+                and not any(ord(character) < 33 for character in url)
+                and 1 <= port <= 65535
+            )
+        except ValueError:
+            valid = False
+        if not valid:
+            raise DesktopError(
+                "URL_REJECTED", "La direccion debe ser HTTPS, sin claves ni parametros."
+            )
+        browser = values.get("browser", "auto")
+        timeout = values.get("startup_timeout", 120)
+        if (
+            browser not in {"auto", "edge", "chrome"}
+            or type(timeout) is not int
+            or not 10 <= timeout <= 600
+        ):
+            raise DesktopError("CONFIG_INVALID", "Navegador o tiempo de espera no valido.")
+        local = values.get("local")
+        if mode == "local":
+            if parsed.hostname != "localhost" or parsed.path not in {"", "/", "/login"}:
+                raise DesktopError(
+                    "LOCAL_ORIGIN_REJECTED",
+                    "El modo Local requiere https://localhost y el puerto aprobado.",
+                )
+            if not isinstance(local, dict) or set(local) != LOCAL_FIELDS:
+                raise DesktopError(
+                    "PACKAGE_REQUIRED", "Falta configurar el paquete firmado y su estado sellado."
+                )
+            if any(
+                not isinstance(value, str) or not Path(value).is_absolute()
+                for value in local.values()
+            ):
+                raise DesktopError(
+                    "CONFIG_INVALID", "Selecciona rutas absolutas para la instalacion local."
+                )
+            if Path(local["python_executable"]).name.lower() not in {"python.exe", "pythonw.exe"}:
+                raise DesktopError(
+                    "PYTHON_REJECTED", "Selecciona el Python 3.12 del entorno aprobado de OCOTE."
+                )
+        elif local is not None:
+            raise DesktopError(
+                "CONFIG_INVALID", "El modo Servidor no admite procesos ni configuracion local."
+            )
+        return cls(mode, url.rstrip("/"), browser, timeout, local)
+
+    def document(self):
+        result = {
+            "mode": self.mode,
+            "url": self.url,
+            "browser": self.browser,
+            "startup_timeout": self.startup_timeout,
+        }
+        if self.local is not None:
+            result["local"] = self.local
+        return result
+
+    @property
+    def origin(self):
+        parsed = urlsplit(self.url)
+        return f"https://{parsed.netloc}"
+
+    @property
+    def port(self):
+        return urlsplit(self.url).port or 443
+
+
+def load_config(path):
+    try:
+        if path.is_symlink() or path.is_junction() or path.stat().st_size > 32768:
+            raise ValueError()
+        return Configuration.parse(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        raise DesktopError(
+            "CONFIG_UNREADABLE", "No se pudo leer la configuracion local de escritorio."
+        ) from None
+
+
+def runtime_environment():
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if not name.upper().startswith(("PG", "PYTHON"))
+    }
+
+
+def silent_process(arguments, **options):
+    return subprocess.Popen(
+        arguments, creationflags=NO_WINDOW, shell=False, env=runtime_environment(), **options
+    )
+
+
+def port_open(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_arguments, **_options):
+        return None
+
+
+def live_health(config):
+    if config.mode != "local":
+        raise DesktopError("LOCAL_CHECK_ONLY", "La comprobacion local no aplica al modo Servidor.")
+    try:
+        context = ssl.create_default_context(cafile=config.local["ca_file"])
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            NoRedirect(),
+            urllib.request.HTTPSHandler(context=context),
+        )
+        with opener.open(config.origin + "/api/v1/health/live", timeout=2) as response:
+            return response.status == 200 and json.loads(response.read(4096)) == {"status": "alive"}
+    except (OSError, ValueError, urllib.error.URLError):
+        return False
+
+
+class RuntimeSession:
+    def __init__(self, config, config_path, log_path):
+        self.config, self.config_path, self.log_path = config, config_path, log_path
+        self.process = None
+        self.log = None
+        self.messages = []
+        self.failure = None
+        self.ready = threading.Event()
+        self.closed = False
+
+    def command(self, check=False):
+        command = [
+            self.config.local["python_executable"],
+            "-I",
+            str(Path(__file__).with_name("runtime_host.py")),
+            "--config",
+            str(self.config_path),
+        ]
+        return command + (["--check-running"] if check else [])
+
+    def start(self):
+        if self.config.mode == "remote":
+            return "remote"
+        if port_open(self.config.port):
+            if not live_health(self.config):
+                raise DesktopError(
+                    "PORT_OCCUPIED",
+                    "El puerto esta ocupado o su certificado no es confiable. "
+                    "No se detuvo ningun proceso.",
+                )
+            result = subprocess.run(
+                self.command(check=True),
+                creationflags=NO_WINDOW,
+                shell=False,
+                env=runtime_environment(),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=30,
+                check=False,
+            )
+            if result.returncode:
+                raise DesktopError(
+                    "FOREIGN_RUNTIME",
+                    "El servicio del puerto no coincide con la instalacion firmada y sellada.",
+                )
+            return "reused"
+        local = self.config.local
+        if any(not Path(local[name]).exists() for name in LOCAL_FIELDS):
+            raise DesktopError(
+                "PACKAGE_REQUIRED",
+                "Falta instalar el paquete, Python, un certificado o el estado sellado de OCOTE.",
+            )
+        self.log = self.log_path.open("a", encoding="utf-8")
+        self.process = silent_process(
+            self.command(),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=self.log,
+            text=True,
+            bufsize=1,
+            cwd=Path(local["release_directory"]) / "backend",
+        )
+        threading.Thread(target=self._read, daemon=True).start()
+        deadline = time.monotonic() + self.config.startup_timeout
+        while time.monotonic() < deadline:
+            if self.ready.wait(0.1):
+                return "started"
+            if self.process.poll() is not None:
+                if self.failure is not None:
+                    raise self.failure
+                raise DesktopError(
+                    "RUNTIME_FAILED",
+                    "OCOTE no pudo arrancar o verificar su identidad. "
+                    "Revisa la instalacion y el log privado.",
+                )
+        raise DesktopError(
+            "START_TIMEOUT",
+            "OCOTE no quedo listo dentro del tiempo configurado. Se solicito su cierre seguro.",
+        )
+
+    def _read(self):
+        for line in self.process.stdout:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            self.messages.append(message.get("event", "unknown"))
+            if message.get("event") == "error":
+                code = message.get("code", "RUNTIME_FAILED")
+                if not isinstance(code, str) or not code.replace("_", "").isalnum():
+                    code = "RUNTIME_FAILED"
+                self.failure = DesktopError(
+                    code,
+                    "El runtime rechazo el arranque ("
+                    + code
+                    + "). Revisa el log privado y la instalacion firmada.",
+                )
+                if self.log is not None:
+                    self.log.write(code + "\n")
+                    self.log.flush()
+            if message.get("event") == "ready":
+                self.ready.set()
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            if self.process is not None:
+                if self.process.poll() is None:
+                    try:
+                        self.process.stdin.write("STOP\n")
+                        self.process.stdin.flush()
+                        self.process.stdin.close()
+                    except (OSError, ValueError):
+                        pass
+                    try:
+                        self.process.wait(timeout=90)
+                    except subprocess.TimeoutExpired:
+                        raise DesktopError(
+                            "STOP_PENDING",
+                            "El cierre seguro sigue pendiente. No se forzo PostgreSQL "
+                            "ni se borro su PID; contacta a soporte.",
+                        ) from None
+                if self.process.returncode:
+                    raise DesktopError(
+                        "STOP_FAILED",
+                        "El proceso termino con un error. "
+                        "Revisa el log privado antes de volver a iniciar.",
+                    )
+        finally:
+            if self.log is not None:
+                self.log.close()
+
+
+def private_directory(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    if any(part.is_symlink() or part.is_junction() for part in (directory, *directory.parents)):
+        raise DesktopError("PRIVATE_PATH_REJECTED", "La carpeta privada no puede contener enlaces.")
+    if os.name == "nt":
+        user = subprocess.run(
+            ["whoami.exe"],
+            creationflags=NO_WINDOW,
+            shell=False,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=True,
+        ).stdout.strip()
+        subprocess.run(
+            ["icacls.exe", str(directory), "/inheritance:r", "/grant:r", user + ":(OI)(CI)F"],
+            creationflags=NO_WINDOW,
+            shell=False,
+            capture_output=True,
+            timeout=5,
+            check=True,
+        )
+    else:
+        directory.chmod(0o700)
+
+
+def save_config(config, path, private):
+    temporary = private / (uuid4().hex + ".json")
+    try:
+        with temporary.open("x", encoding="utf-8") as stream:
+            json.dump(config.document(), stream, ensure_ascii=True, indent=2)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def browser_executable(choice):
+    import winreg
+
+    names = (
+        ["msedge.exe", "chrome.exe"]
+        if choice == "auto"
+        else ["msedge.exe" if choice == "edge" else "chrome.exe"]
+    )
+    for name in names:
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+                try:
+                    with winreg.OpenKey(
+                        hive,
+                        "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\" + name,
+                        0,
+                        winreg.KEY_READ | view,
+                    ) as key:
+                        path = Path(winreg.QueryValue(key, None).strip('"'))
+                    if (
+                        path.is_absolute()
+                        and path.is_file()
+                        and path.name.lower() == name
+                        and not path.is_symlink()
+                        and not path.is_junction()
+                    ):
+                        return path
+                except OSError:
+                    continue
+    raise DesktopError(
+        "BROWSER_REQUIRED", "No se encontro Edge o Chrome instalado y registrado para Windows."
+    )
+
+
+def app_window(pid, focus=False, close=False):
+    from ctypes import wintypes
+
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.IsWindowVisible.argtypes = [wintypes.HWND]
+    user.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    user.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user.SetForegroundWindow.argtypes = [wintypes.HWND]
+    user.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    found = []
+
+    def visit(window, _parameter):
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        kind = ctypes.create_unicode_buffer(256)
+        user.GetClassNameW(window, kind, len(kind))
+        if (
+            owner.value == pid
+            and user.IsWindowVisible(window)
+            and kind.value == "Chrome_WidgetWin_1"
+        ):
+            found.append(window)
+        return True
+
+    callback = callback_type(visit)
+    user.EnumWindows.argtypes = [callback_type, wintypes.LPARAM]
+    user.EnumWindows(callback, 0)
+    if found and focus:
+        user.ShowWindow(found[0], 9)
+        user.SetForegroundWindow(found[0])
+    if close:
+        for window in found:
+            user.PostMessageW(window, 0x0010, 0, 0)
+    return bool(found)
+
+
+def close_browser(process):
+    if process is None or process.poll() is not None:
+        return
+    app_window(process.pid, close=True)
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        process.wait(timeout=10)
+
+
+class SingleInstance:
+    def __init__(self, path):
+        self.path, self.handle, self.server = path, None, None
+        self.requests = queue.SimpleQueue()
+        self.token = secrets.token_hex(32)
+        self.stopping = threading.Event()
+
+    def acquire(self):
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+        kernel.CreateMutexW.restype = ctypes.c_void_p
+        name = (
+            "Local\\OCOTE.Desktop."
+            + hashlib.sha256(str(self.path.resolve()).lower().encode()).hexdigest()
+        )
+        ctypes.set_last_error(0)
+        self.handle = kernel.CreateMutexW(None, False, name)
+        error = ctypes.get_last_error()
+        if not self.handle:
+            raise DesktopError(
+                "INSTANCE_LOCK_FAILED", "No se pudo reservar la instancia de escritorio."
+            )
+        if error == 183:
+            self.focus_existing()
+            return False
+        self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.server.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        self.server.bind(("127.0.0.1", 0))
+        self.server.listen(4)
+        self.server.settimeout(0.5)
+        self.path.write_text(
+            json.dumps({"port": self.server.getsockname()[1], "token": self.token}),
+            encoding="utf-8",
+        )
+        threading.Thread(target=self._serve, daemon=True).start()
+        return True
+
+    def focus_existing(self):
+        try:
+            record = json.loads(self.path.read_text())
+            if type(record["port"]) is not int or not 1 <= record["port"] <= 65535:
+                raise ValueError()
+            with socket.create_connection(("127.0.0.1", record["port"]), timeout=3) as connection:
+                connection.sendall((record["token"] + "\n").encode("ascii"))
+        except (OSError, ValueError, KeyError):
+            raise DesktopError(
+                "INSTANCE_BUSY",
+                "OCOTE ya esta abierto o terminando de cerrar. "
+                "Espera y vuelve a seleccionar su ventana.",
+            ) from None
+
+    def _serve(self):
+        while not self.stopping.is_set():
+            try:
+                connection, _address = self.server.accept()
+                with connection:
+                    connection.settimeout(1)
+                    value = connection.recv(128).decode("ascii").strip()
+                    if secrets.compare_digest(value, self.token):
+                        self.requests.put("focus")
+            except (OSError, UnicodeError):
+                continue
+
+    def close(self):
+        self.stopping.set()
+        if self.server is not None:
+            self.server.close()
+            self.path.unlink(missing_ok=True)
+        if self.handle is not None:
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel.CloseHandle(self.handle)
+            self.handle = None
+
+
+def configure(root, config_path, private):
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+
+    result = []
+    window = tk.Toplevel(root)
+    window.title("OCOTE - Configuracion de escritorio")
+    window.geometry("720x650")
+    window.minsize(580, 600)
+    container = ttk.Frame(window, padding=18)
+    container.pack(fill="both", expand=True)
+    ttk.Label(container, text="OCOTE", font=("Segoe UI", 18, "bold")).grid(
+        row=0, column=0, sticky="w"
+    )
+    mode, url, browser = tk.StringVar(value="remote"), tk.StringVar(), tk.StringVar(value="auto")
+    ttk.Label(container, text="Modalidad").grid(row=1, column=0, sticky="w", pady=5)
+    ttk.Combobox(container, textvariable=mode, values=("remote", "local"), state="readonly").grid(
+        row=1, column=1, sticky="ew"
+    )
+    ttk.Label(container, text="Direccion HTTPS").grid(row=2, column=0, sticky="w", pady=5)
+    ttk.Entry(container, textvariable=url).grid(row=2, column=1, sticky="ew")
+    ttk.Label(container, text="Navegador").grid(row=3, column=0, sticky="w", pady=5)
+    ttk.Combobox(
+        container, textvariable=browser, values=("auto", "edge", "chrome"), state="readonly"
+    ).grid(row=3, column=1, sticky="ew")
+    labels = {
+        "release_directory": "Paquete extraido",
+        "python_executable": "Python 3.12 del runtime",
+        "state_directory": "Estado sellado",
+        "artifact": "ZIP firmado",
+        "signature": "Firma del ZIP",
+        "public_key": "Clave publica aprobada",
+        "ca_file": "CA publica HTTPS",
+        "tls_certificate": "Certificado HTTPS local",
+        "tls_key": "Llave HTTPS local",
+    }
+    values = {}
+    fields = ttk.LabelFrame(container, text="Solo Local: instalacion ya preparada", padding=8)
+    fields.grid(row=4, column=0, columnspan=3, sticky="nsew", pady=12)
+    fields.columnconfigure(1, weight=1)
+    for row, (name, label) in enumerate(labels.items()):
+        variable = tk.StringVar()
+        values[name] = variable
+        ttk.Label(fields, text=label).grid(row=row, column=0, sticky="w", pady=5)
+        ttk.Entry(fields, textvariable=variable).grid(row=row, column=1, sticky="ew")
+
+        def choose(key=name, selected=variable):
+            value = (
+                filedialog.askdirectory(parent=window)
+                if key in {"release_directory", "state_directory"}
+                else filedialog.askopenfilename(parent=window)
+            )
+            if value:
+                selected.set(value)
+
+        ttk.Button(fields, text="...", width=3, command=choose).grid(row=row, column=2)
+    container.columnconfigure(1, weight=1)
+    ttk.Label(
+        container,
+        text="Local usa un paquete firmado y sellado existente. No instala ni migra la base.",
+        wraplength=620,
+    ).grid(row=5, column=0, columnspan=3, sticky="w", pady=8)
+
+    def save():
+        try:
+            document = {"mode": mode.get(), "url": url.get(), "browser": browser.get()}
+            if mode.get() == "local":
+                document["local"] = {key: value.get() for key, value in values.items()}
+            config = Configuration.parse(document)
+            save_config(config, config_path, private)
+            result.append(config)
+            window.destroy()
+        except DesktopError as error:
+            messagebox.showerror("OCOTE", error.message, parent=window)
+
+    ttk.Button(container, text="Guardar y abrir OCOTE", command=save).grid(
+        row=6, column=1, sticky="e", pady=12
+    )
+    window.protocol("WM_DELETE_WINDOW", window.destroy)
+    root.wait_window(window)
+    return result[0] if result else None
+
+
+def main():
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+
+    root = tk.Tk()
+    root.withdraw()
+    icon = Path(__file__).with_name("assets") / "ocote.ico"
+    if icon.is_file():
+        root.iconbitmap(default=str(icon))
+    session = browser = instance = None
+    log_path = None
+    try:
+        if os.name != "nt" or not os.environ.get("LOCALAPPDATA"):
+            raise DesktopError(
+                "WINDOWS_REQUIRED",
+                "OCOTE escritorio requiere Windows y un perfil de usuario valido.",
+            )
+        base = Path(os.environ["LOCALAPPDATA"]) / "OCOTE"
+        private = base / "desktop"
+        private_directory(private)
+        log_path = private / "launcher.log"
+        config_path = base / "desktop-config.json"
+        instance = SingleInstance(private / "instance.json")
+        if not instance.acquire():
+            return
+        config = (
+            configure(root, config_path, private)
+            if not config_path.exists() or "--configure" in __import__("sys").argv
+            else load_config(config_path)
+        )
+        if config is None:
+            return
+        executable = browser_executable(config.browser)
+        splash = tk.Toplevel(root)
+        splash.title("OCOTE")
+        splash.geometry("390x140")
+        splash.resizable(False, False)
+        ttk.Label(splash, text="OCOTE", font=("Segoe UI", 20, "bold")).pack(pady=(18, 8))
+        status = ttk.Label(
+            splash,
+            text="Comprobando instalacion y conexion segura...",
+            wraplength=350,
+            justify="center",
+        )
+        status.pack()
+        session = RuntimeSession(config, config_path, log_path)
+        events = queue.SimpleQueue()
+        closing = False
+        window_seen = False
+        browser_deadline = None
+
+        def start():
+            try:
+                session.start()
+                events.put(("ready", None))
+            except Exception as error:
+                events.put(("error", error))
+
+        def shutdown():
+            nonlocal closing
+            if closing:
+                return
+            closing = True
+            if splash.winfo_exists():
+                status.configure(text="Cerrando OCOTE de forma segura...")
+
+            def finish():
+                try:
+                    try:
+                        close_browser(browser)
+                    finally:
+                        session.close()
+                    events.put(("closed", None))
+                except Exception as error:
+                    events.put(("close_error", error))
+
+            threading.Thread(target=finish, daemon=True).start()
+
+        splash.protocol("WM_DELETE_WINDOW", lambda: None)
+
+        def report(error):
+            code = error.code if isinstance(error, DesktopError) else "DESKTOP_UNAVAILABLE"
+            message = (
+                error.message
+                if isinstance(error, DesktopError)
+                else "No se pudo completar la operacion. "
+                "Solicita revision de la instalacion y sus certificados."
+            )
+            with log_path.open("a", encoding="utf-8") as log:
+                log.write(code + "\n")
+            messagebox.showerror(
+                "OCOTE", message + "\n\nLog privado: " + str(log_path), parent=root
+            )
+
+        def poll():
+            nonlocal browser, window_seen, browser_deadline
+            while not instance.requests.empty():
+                instance.requests.get()
+                if browser is not None:
+                    app_window(browser.pid, focus=True)
+                elif splash.winfo_exists():
+                    splash.lift()
+            while not events.empty():
+                event, value = events.get()
+                if event == "ready":
+                    try:
+                        profile = private / "browser-profile"
+                        private_directory(profile)
+                        browser = silent_process(
+                            [
+                                str(executable),
+                                "--app=" + config.url,
+                                "--user-data-dir=" + str(profile),
+                                "--no-first-run",
+                                "--no-default-browser-check",
+                                "--disable-background-mode",
+                                "--disable-extensions",
+                            ],
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                        browser_deadline = time.monotonic() + 30
+                        status.configure(text="Abriendo ventana de OCOTE...")
+                    except Exception as error:
+                        report(error)
+                        shutdown()
+                elif event == "error":
+                    report(value)
+                    shutdown()
+                elif event == "close_error":
+                    report(value)
+                    root.quit()
+                    return
+                elif event == "closed":
+                    root.quit()
+                    return
+            if browser is not None and not closing:
+                visible = app_window(browser.pid)
+                if visible:
+                    window_seen = True
+                    if splash.winfo_exists():
+                        splash.withdraw()
+                elif window_seen:
+                    shutdown()
+                elif browser.poll() is not None or time.monotonic() > browser_deadline:
+                    report(
+                        DesktopError(
+                            "BROWSER_WINDOW_FAILED",
+                            "No se pudo abrir una ventana propia. "
+                            "Cierra las ventanas OCOTE anteriores y revisa Edge o Chrome.",
+                        )
+                    )
+                    shutdown()
+            root.after(150, poll)
+
+        threading.Thread(target=start, daemon=True).start()
+        root.after(150, poll)
+        root.mainloop()
+    except Exception as error:
+        message = (
+            error.message
+            if isinstance(error, DesktopError)
+            else "No se pudo preparar el escritorio. "
+            "Revisa permisos, configuracion e instalacion de Python 3.12."
+        )
+        if log_path is not None:
+            try:
+                with log_path.open("a", encoding="utf-8") as log:
+                    log.write(
+                        error.code if isinstance(error, DesktopError) else "DESKTOP_UNAVAILABLE"
+                    )
+                    log.write("\n")
+                message += "\n\nLog privado: " + str(log_path)
+            except OSError:
+                message += "\nNo fue posible escribir el log privado; revisa permisos."
+        messagebox.showerror("OCOTE", message, parent=root)
+    finally:
+        try:
+            if session is not None and not session.closed:
+                try:
+                    close_browser(browser)
+                finally:
+                    session.close()
+        finally:
+            if instance is not None:
+                instance.close()
+            root.destroy()
+
+
+if __name__ == "__main__":
+    main()
