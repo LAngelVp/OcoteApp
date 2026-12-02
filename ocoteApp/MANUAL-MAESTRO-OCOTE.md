@@ -2,7 +2,7 @@
 
 ## Alcance, fecha y forma de usarlo
 
-Documento temporal integral para **Comerciante/Proveedor**, **Usuario Final/Administrador** y **Desarrollador/Relevo**. Corte documental: **1 de diciembre de 2026**, rama `feature/desktop-app`, revisión inspeccionada `9e50362`.
+Guía para **quien ofrece OCOTE**, **quien lo instala y administra** y **quien continúa su desarrollo**. Actualizada el **1 de diciembre de 2026**, después de la migración a **Python3.13.12 de64 bits**, en la rama `feature/desktop-app`, commit `d6ff811`.
 
 Este manual se redactó mediante inspección de archivos, sin ejecutar sus órdenes de instalación, pruebas de negocio, compilación, firma, servicios o base de datos. **Los comandos siguientes son instrucciones para futuras operaciones autorizadas, no acciones realizadas al elaborar este documento.** Un manual no concede permisos administrativos ni renueva las autorizaciones anteriores.
 
@@ -10,9 +10,33 @@ La raíz operativa es `C:\Users\XML0234\Documents\personal\productividad-app\oco
 
 Fuentes inspeccionadas: [AGENTS.md](AGENTS.md), [SDD](docs/01-spec-driven-development.md), [arquitectura](docs/02-arquitectura.md), [estado y roadmap](docs/03-estado-actual-y-roadmap.md), [entorno](docs/04-entorno-y-portabilidad.md), [entrega y actualizaciones](docs/05-paquetizacion-instalacion-y-actualizaciones.md), [guía desktop](desktop/README.md), el código actual de empaquetado, bootstrap, instalación, validación de archivos y catálogo de módulos; también las copias externas de `release.sh` y `ocote-cliente.cmd` en `C:\Users\XML0234\OCOTE-Releases`.
 
-**Cómo resolver antecedentes contradictorios:** los documentos conservan historia. El acta32 y el encabezado vigente de AGENTS prevalecen para Punto4; el contrato16 gobierna el instalador offline. Las menciones antiguas a Angular18, once revisiones, Python del sistema para el nuevo escritorio o Punto4 pendiente no describen el estado actual. No se modificaron esos documentos para producir este manual.
+**Qué está listo:** el entorno de desarrollo ya usa Python3.13.12; se conservaron las60 versiones de bibliotecas aprobadas. Los componentes necesarios para preparar un escritorio sin Internet ya existen en una carpeta separada de los antiguos312. Las mejoras de nombres en español, ayuda en formularios, evidencias privadas y cierre visible están implementadas. La migración pasó863 pruebas locales;109 pruebas que necesitan PostgreSQL real no se ejecutaron.
 
-**Aclaración del pendiente solicitado:** Punto4 ya figura implementado y validado localmente, no pendiente de programación. Siguen pendientes su comprobación en el piloto, los insumos offline reales, el EXE nuevo y la homologación cliente. No se debe repetir trabajo ni prometer entrega productiva basándose solo en pruebas simuladas.
+**Qué falta:** aprobar los componentes para distribución al cliente, generar una entrega nueva firmada para313, preparar el EXE nuevo y probar instalación/actualización/recuperación en equipos limpios. Los servicios externos y la operación empresarial necesitan sus propias pruebas y responsables. Tener código y pruebas locales no significa que OCOTE ya esté certificado para producción.
+
+**Qué cambió en la entrega Web:** el comando principal ahora es `ocote-web-instalar.cmd`. Comprueba la firma y la versión de Python antes de extraer el paquete. El nombre antiguo `ocote-cliente.cmd` solo es un acceso al nuevo comando, no un instalador independiente. Las copias dentro de entregas anteriores no se actualizaron automáticamente.
+
+La fuente del cambio de Python es [acta33](docs/03-estado-actual-y-roadmap.md#33-migracion-controlada-a-python31312-2026-12-01); [acta32](docs/03-estado-actual-y-roadmap.md#32-presentacion-en-espanol-y-nombres-legibles-2026-12-01) describe los textos y nombres. Las actas antiguas conservan historia. Si discrepan con esta guía, revisar [AGENTS.md](AGENTS.md) y el estado vigente antes de actuar.
+
+### Cómo leer esta guía
+
+- **Proveedor/comerciante:** bloques1 y2, más la lista de pendientes de4.5.
+- **Usuario/administrador:** bloque3. No necesita ejecutar comandos de construcción.
+- **Desarrollador/relevo:** bloque4 y los comandos del bloque5.
+
+### Palabras que aparecerán
+
+| Palabra | Significado sencillo |
+| --- | --- |
+| Paquete o ZIP firmado | Archivos de una versión de OCOTE, acompañados de una comprobación de su origen. |
+| Firma y clave pública | Permiten comprobar que el paquete corresponde al emisor aprobado y no fue alterado. La clave privada sirve para firmar y nunca se entrega al cliente. |
+| Huella o SHA256 | Identificador calculado a partir de un archivo. Se compara con una huella recibida por un canal confiable. |
+| Runtime | Python y las bibliotecas que necesita OCOTE para funcionar. |
+| Wheelhouse | Carpeta con bibliotecas listas para instalar sin descargarlas de Internet. |
+| Piloto | Prueba controlada en un equipo y con un operador reales, antes de entregar oficialmente. |
+| Homologación | Aprobación de uso después de comprobar instalación, seguridad, recuperación y condiciones del cliente. |
+| Mantenimiento | Bloqueo temporal de nuevas escrituras para actualizar o recuperar con seguridad. |
+| Fallar cerrado | Si algo no se puede verificar, OCOTE se detiene; no reduce la seguridad para continuar. |
 
 Índice:
 
@@ -40,53 +64,53 @@ La medición no es un ranking automático de empleados ni una calificación comp
 
 ### 1.2. Catálogo completo y problema que resuelve
 
-La fuente actual es `MODULES` en [backend/app/schemas/enterprise.py](backend/app/schemas/enterprise.py): **29 flags instalados y cero en `FUTURE_MODULES`**. Que estén instalados no significa que estén activados, configurados o homologados con un proveedor real. Un flag ausente o apagado bloquea su función.
+OCOTE tiene **29 módulos opcionales incluidos en el código**, según [su catálogo](backend/app/schemas/enterprise.py). Cada módulo tiene un interruptor de activación, llamado técnicamente *flag*. Incluirlo no significa que esté encendido o que un proveedor externo esté configurado y probado. Si está apagado o falta su configuración, la función no se ofrece.
 
-Son funciones base, **sin un flag independiente con ese nombre**: acceso local y sesiones, Planes, Objetivos, Tareas, Departamentos, Usuarios, Parámetros, Prioridades, Horizontes, Etapas, Transiciones, Auditoría, Seguridad, Branding, Custodia y configuración del almacenamiento/validador. No se debe buscar ni inventar un flag `plans`, `tasks`, `evidence` o `branding`.
+Son funciones base: acceso y sesiones, Planes, Objetivos, Tareas, Departamentos, Usuarios, Parámetros, Prioridades, Periodos, Etapas, Transiciones, Auditoría, Seguridad, imagen institucional, responsables de recuperación y configuración de archivos/antivirus. No tienen un interruptor independiente con esos nombres. No es necesario buscar un módulo llamado `plans`, `tasks`, `evidence` o `branding`.
 
 #### A. Operación diaria esencial
 
-| Flag real | Función y problema que resuelve |
+| Módulo (código para soporte) | Función y problema que resuelve |
 | --- | --- |
-| `subtasks` | Divide una tarea en partes realizables y permite registrar su terminación sin perder la tarea principal. |
-| `due_date_requests` | Formaliza solicitudes y decisiones de cambio de compromiso; evita acuerdos informales sin historial. |
-| `kanban` | Muestra trabajo por etapas y permite movimientos autorizados con requisitos, motivo y evidencia cuando corresponda. |
-| `timeline` | Ordena visualmente los periodos y compromisos; facilita detectar carga y fechas sin moverlas por arrastre. |
-| `calendar` | Permite consultar/calcultar fechas con el calendario configurado; no reprograma compromisos guardados. |
-| `analytics` | Resume ejecución, avance y puntualidad dentro del alcance del rol; evita revisar todas las tareas una por una. |
-| `evaluations` | Prepara y sella evaluaciones departamentales de periodos concluidos, conservando su fotografía original. |
-| `exports` | Entrega consultas y evaluaciones permitidas en archivos acotados, sin truncar silenciosamente resultados grandes. |
+| Subtareas (`subtasks`) | Divide una tarea en partes realizables y permite registrar su terminación sin perder la tarea principal. |
+| Solicitudes de fecha (`due_date_requests`) | Formaliza cambios de compromiso; evita acuerdos informales sin historial. |
+| Tablero Kanban (`kanban`) | Muestra trabajo por etapas y permite movimientos autorizados con motivo y evidencia cuando corresponda. |
+| Línea de tiempo (`timeline`) | Muestra periodos y compromisos; facilita detectar carga y fechas sin moverlas por arrastre. |
+| Calendario (`calendar`) | Calcula fechas con el calendario acordado; no reprograma compromisos guardados. |
+| Analítica (`analytics`) | Resume ejecución, avance y puntualidad dentro de lo que puede consultar cada rol. |
+| Evaluaciones (`evaluations`) | Prepara y cierra evaluaciones departamentales, conservando una fotografía del periodo concluido. |
+| Exportaciones (`exports`) | Entrega consultas y evaluaciones permitidas en archivos; informa si un resultado supera los límites, no lo recorta silenciosamente. |
 
 #### B. Opcionales internos
 
-| Flag real | Función y problema que resuelve |
+| Módulo (código para soporte) | Función y problema que resuelve |
 | --- | --- |
-| `comments` | Conversación ligada a objetivos o tareas, con respuestas, menciones y revisiones; evita perder el contexto en mensajes dispersos. |
-| `dependencies` | Relaciona predecesoras y sucesoras; impide completar trabajo que depende de tareas aún pendientes. |
-| `impediments` | Registra bloqueos, responsables, severidad y resolución; hace visible por qué el trabajo no puede continuar. |
-| `tags` | Clasifica registros con etiquetas controladas sin duplicar la estructura organizacional. |
-| `custom_fields` | Añade datos definidos por la organización, con tipos y restricciones; no permite ejecutar reglas arbitrarias. |
-| `templates` | Reutiliza una estructura aprobada para crear trabajo nuevo, sin convertir ejemplos en datos precargados del cliente. |
-| `recurrence` | Genera trabajo repetitivo mediante reglas y ejecuciones acotadas; requiere responsable y operación programada aprobados. |
-| `search` | Busca dentro de recursos autorizados sin exponer información ajena mediante resultados o conteos. |
-| `saved_views` | Conserva filtros personales, departamentales u organizacionales según permisos; evita repetir una consulta habitual. |
-| `notifications` | Gestiona la bandeja y preferencias internas; el envío y procesamiento exigen reglas/ejecuciones, no solo encender el flag. |
-| `imports` | Analiza CSV/XLSX, simula y confirma lotes con controles; evita capturas repetitivas sin introducir datos sin revisión. |
-| `executive_reports` | Genera PDF/XLSX desde evaluaciones finales, sin recalcular la fotografía histórica. |
-| `advanced_operations` | Presenta salud, solicitudes de respaldo/verificación y políticas de conservación; no incluye por sí solo un agente real de respaldo instalado. |
+| Comentarios (`comments`) | Conversación ligada a objetivos o tareas, con respuestas, menciones y revisiones. |
+| Dependencias (`dependencies`) | Impide completar trabajo que depende de tareas aún pendientes. |
+| Impedimentos (`impediments`) | Registra bloqueos, responsables, gravedad y resolución; explica por qué el trabajo no puede continuar. |
+| Etiquetas (`tags`) | Clasifica registros sin duplicar la estructura de departamentos y planes. |
+| Campos personalizados (`custom_fields`) | Añade datos definidos por la organización, con tipos y límites; no ejecuta reglas arbitrarias. |
+| Plantillas (`templates`) | Reutiliza una estructura aprobada para crear trabajo nuevo; no añade ejemplos a la base del cliente automáticamente. |
+| Recurrencia (`recurrence`) | Genera trabajo repetitivo con reglas y ejecución programada aprobadas; requiere un responsable. |
+| Búsqueda (`search`) | Encuentra solo información que el usuario tiene permiso de consultar. |
+| Vistas guardadas (`saved_views`) | Conserva filtros según permisos; evita repetir una consulta habitual. |
+| Notificaciones (`notifications`) | Gestiona bandeja y preferencias internas; necesita reglas y procesamiento, no solo activar el módulo. |
+| Importaciones (`imports`) | Revisa CSV/Excel, muestra una simulación y permite confirmar lotes sin capturas repetitivas. |
+| Reportes ejecutivos (`executive_reports`) | Genera PDF/Excel desde evaluaciones finales sin alterar la fotografía histórica. |
+| Operaciones avanzadas (`advanced_operations`) | Muestra salud, solicitudes de respaldo y conservación. El programa externo que ejecuta respaldos debe instalarlo y probarlo TI. |
 
 #### C. Integraciones y servicios externos
 
-| Flag real | Función y condición externa |
+| Módulo (código para soporte) | Función y condición externa |
 | --- | --- |
-| `integrations` | Habilita la administración de integraciones; no configura destinos, credenciales o permisos automáticamente. |
-| `email_notifications` | Envía avisos por SMTP aprobado; requiere además integraciones, notificaciones, credenciales y TLS. |
-| `corporate_messaging` | Envía avisos por conectores aprobados de Slack, Teams o Telegram; no es un chat libre ni un conector genérico a cualquier URL. |
-| `calendar_feeds` | Publica una suscripción de calendario personal de solo lectura y revocable; no sincroniza modificaciones de vuelta a OCOTE. Requiere `calendar`. |
-| `sso` | Acceso institucional OIDC/SAML/LDAP; exige proveedor aprobado, mapeos probados y acceso local de emergencia, no autoasigna administradores por correo. |
-| `devops` | Vincula trabajo con GitHub/GitLab y recepción controlada de eventos; no autoriza Bitbucket ni una sincronización irrestricta. |
-| `api_keys` | Autoriza cuentas de servicio mediante claves con acciones, redes, propietario y departamentos limitados; no reutiliza sesiones humanas. |
-| `outgoing_webhooks` | Entrega avisos firmados a destinos aprobados, con reintentos y trazabilidad; no garantiza entrega exactamente una vez. |
+| Integraciones (`integrations`) | Permite configurar servicios externos; no inventa destinos, contraseñas ni permisos. |
+| Avisos por correo (`email_notifications`) | Envía mediante correo SMTP aprobado; necesita también integraciones, notificaciones y conexión segura. |
+| Mensajería corporativa (`corporate_messaging`) | Envía avisos a Slack, Teams o Telegram aprobados; no conecta cualquier dirección libremente. |
+| Suscripción de calendario (`calendar_feeds`) | Publica un calendario personal de solo lectura y revocable; no cambia OCOTE desde otra aplicación. Necesita `calendar`. |
+| Acceso institucional (`sso`) | Usa el proveedor de identidad aprobado por TI (OIDC/SAML/LDAP). Mantiene acceso local de emergencia; no crea administradores por coincidencia de correo. |
+| GitHub/GitLab (`devops`) | Vincula trabajo y recibe eventos controlados; no incluye Bitbucket ni sincronización ilimitada. |
+| Claves para servicios (`api_keys`) | Da acceso limitado a programas externos, con dueño, redes y departamentos permitidos; no usa la sesión de una persona. |
+| Avisos a sistemas externos (`outgoing_webhooks`) | Envía mensajes firmados con seguimiento y reintentos. El destino debe contemplar mensajes repetidos. |
 
 El almacenamiento local, S3 compatible y Azure Blob son proveedores, no flags separados. Los validadores tipados son `windows_defender`, `clamav` y `structural_only`; tampoco son flags del catálogo. La selección de un módulo nunca sustituye Guardar, Probar y Activar el proveedor correspondiente.
 
@@ -96,9 +120,9 @@ El almacenamiento local, S3 compatible y Azure Blob son proveedores, no flags se
 | --- | --- | --- | --- |
 | Entregable | `OCOTE-Setup.exe` nuevo, una vez completados los insumos y gates; hoy no se declara generado. | ZIP firmado, SIG, pública aprobada y CMD del canal Web, sujeto a las advertencias de este manual. | Los mismos archivos Web; la base y conectividad las prepara TI/DBA. |
 | Uso | Icono OCOTE, Edge/Chrome en modo App y perfil propio. | Navegadores de usuarios contra un HTTPS institucional. | Igual; la API conecta a la base externa, no el navegador directamente. |
-| Python en cliente | Incluido en el EXE previsto, CPython3.12 x64 con Tcl/Tk y dependencias offline. | Python3.12 en el servidor; el CMD exige `py -3.12`. Navegadores no necesitan Python. | Igual que Web local. |
+| Python en cliente | Incluido en el EXE previsto: Python3.13.12 de64 bits, con ventanas y bibliotecas necesarias. | Python3.13.12 de64 bits en el servidor y biblioteca `cryptography` confiable para comprobar la firma antes de instalar. Los navegadores no necesitan Python. | Igual que Web local. |
 | PostgreSQL | Portable firmado; el Wizard puede crear únicamente un cluster nuevo privado. | Portable propio aprobado o servicio PG18 preparado por TI, con supervisión definida. | PG18 compatible, `btree_gist`, roles separados, CA/hostname, red aprobada y endpoint directo para migración. |
-| Internet | No se necesita para instalar el bundle aprobado ni usar funciones internas locales; las integraciones externas sí requieren red a sus destinos. | Depende de proveedores y de cómo TI prepare dependencias; el CMD actual usa pip sin modo offline. | Se necesita conectividad privada/aprobada con la base; no implica que la aplicación sea pública en Internet. |
+| Internet | No se necesita para instalar el paquete offline aprobado ni usar funciones internas locales; los servicios externos sí necesitan conexión a sus destinos. | La instalación descarga bibliotecas salvo que TI indique una carpeta offline completa con `OCOTE_WEB_WHEELHOUSE`. Python y el verificador deben existir previamente. | Se necesita conexión aprobada con la base; no implica publicar OCOTE en Internet. |
 | TLS | CA y servidor distintos; SAN `localhost`; confianza solo `CurrentUser` con consentimiento. | Certificado/DNS/proxy HTTPS de TI. Autofirmado local no es homologación empresarial. | TLS de navegador a API y, además, PG `verify-full` con CA y hostname. |
 | Operación | Host dedicado a la sesión; no detener un servicio preexistente. | Cuenta Windows persistente y supervisor/Task Scheduler aprobados, no la sesión del desarrollador. | Igual; OCOTE no inicia ni detiene la base gestionada. |
 
@@ -122,7 +146,7 @@ El SBOM Web es CycloneDX1.6 y deriva de los locks; incluye componentes runtime y
 | SHA-256 | Comprueba igualdad del archivo contra una huella confiable; útil en transferencia y recepción. | Un hash pegado junto a un archivo no acredita al emisor. |
 | Authenticode | Firma comercial de ejecutables Windows con identidad del editor; requiere certificado/proceso y sellado de tiempo aprobados. | No la genera Inno automáticamente ni garantiza eliminar todos los avisos de SmartScreen: también intervienen reputación y políticas del equipo. |
 
-**Cliente Web recibe exactamente el conjunto externo de cuatro archivos** por versión: `ocote-<version>.zip`, `ocote-<version>.zip.sig`, `ocote-release-public.pem`, `ocote-cliente.cmd`. Por ejemplo, con versión `v1.2.0`: `ocote-v1.2.0.zip` y `ocote-v1.2.0.zip.sig`. La pública debe ratificarse por un canal distinto. Las limitaciones del CMD actual deben resolverse antes de ofrecer ese conjunto como instalación automatizada apta para cliente.
+**Cliente Web recibe una carpeta de la versión con cinco archivos:** `ocote-<version>.zip`, `ocote-<version>.zip.sig`, `ocote-release-public.pem`, `ocote-web-instalar.cmd` y `SHA256SUMS.txt`. Los primeros cuatro permiten instalar; el quinto sirve para comprobar las huellas. La clave pública y las huellas se confirman por un canal distinto al envío. No se entrega solo el nombre antiguo `ocote-cliente.cmd`: ese acceso necesita el comando nuevo junto a él. Las entregas anteriores conservan sus scripts antiguos y no se consideran actualizadas.
 
 **Usuario desktop recibe `OCOTE-Setup.exe`**, más su huella SHA256 por canal confiable y la documentación/avisos legales acordados. El instalador incluye internamente ZIP, SIG, pública, bootstrap y runtime; no necesita entregar el CMD ni pedir nueve rutas manuales. Un EXE antiguo rc1 no equivale al nuevo instalador autosuficiente.
 
@@ -142,24 +166,31 @@ Las rutas de desarrollo son las inspeccionadas en este equipo. `C:\OCOTE` es la 
 | --- | --- |
 | `C:\Users\XML0234\Documents\personal\productividad-app\ocoteApp` | Raíz operativa del código; no instalar allí un cliente ni guardar evidencia productiva. |
 | `C:\Users\XML0234\Documents\personal\productividad-app` | Raíz Git real. |
-| `C:\Users\XML0234\OCOTE-Releases\release.sh` | Wrapper externo de release; no forma parte del clon. |
-| `C:\Users\XML0234\OCOTE-Releases\ocote-cliente.cmd` | Plantilla externa del canal Web, con limitaciones vigentes descritas abajo. |
-| `C:\Users\XML0234\OCOTE-Releases\<version>\` | Salida de `release.sh`; exige directorio nuevo. |
+| `C:\Users\XML0234\OCOTE-Releases\release.sh` | Acceso al generador Web actual; no forma parte del clon. |
+| `C:\Users\XML0234\OCOTE-Releases\build-web.sh`, `build-desktop.sh` | Generan respectivamente la entrega Web y el EXE de escritorio; no ejecutarlos para leer este manual. |
+| `C:\Users\XML0234\OCOTE-Releases\ocote-web-instalar.cmd` | Plantilla Web con el verificador y la identidad pública aprobada. |
+| `C:\Users\XML0234\OCOTE-Releases\ocote-cliente.cmd` | Acceso de compatibilidad al comando Web nuevo; por sí solo no instala. |
+| `C:\Users\XML0234\OCOTE-Releases\<version>\web\` | Entrega Web terminada, con los cinco archivos. Exige salida nueva. |
+| `C:\Users\XML0234\OCOTE-Releases\<version>\desktop\` | Entrega de escritorio terminada: EXE y huella. Exige salida nueva. |
 | `%LOCALAPPDATA%\OCOTE\release-signing` | Directorio de firma que usa el wrapper por defecto; `OCOTE_SIGNING_DIR` permite otro directorio aprobado. No se lee su contenido secreto para este manual. |
 | `backend\.venv\Scripts\python.exe` | Python del entorno de desarrollo/release, no runtime cliente redistribuible. |
 | `dist\ocote-app\browser\` | Frontend de producción generado por Architect. |
 | `dist\ocote-app\architect-result.json` | Recibo de build que genera `backend/tools/delivery_build.cjs`. |
 | `database\postgres\{bin,lib,share}\` | Insumo portable de desarrollo/release; nunca incluir `database\data`. |
 | `database\data\`, `database\logs\` | Cluster/logs de desarrollo; no tocar ni copiar como distribución cliente. |
-| `C:\OCOTE-Inputs\python312-tk\`, `C:\OCOTE-Inputs\wheels-win312\` | Ejemplos elegidos para insumos aprobados; no se afirma que existan. |
+| `C:\Users\XML0234\OCOTE-Releases\offline-inputs\python31312\` | Componentes313 preparados: `python-runtime`, `wheelhouse`, inventarios y huellas. Todavía requieren aprobación de distribución/piloto. |
+| `C:\Users\XML0234\OCOTE-Releases\migration-python313-20261201\` | Copias de los scripts originales, entorno312 anterior y constancia de la migración. No se distribuye al cliente. |
 | `C:\Users\XML0234\OCOTE-Releases\<version>\offline-payload\` | Staging desktop de ejemplo fuera de Git; el builder exige salida nueva. No reutilizar si contiene `failed.json`/`building.json`. |
 | `desktop\dist\OCOTE-Setup.exe` | Salida por defecto de Inno; usar `/O` para ubicarla fuera de Git, como se muestra abajo. |
-| `C:\OCOTE\app\` | Release del CMD Web actual; su Python esperado es `backend\.venv\Scripts\python.exe`. |
+| `C:\OCOTE\versions\<hash-manifest>\release\` | Aplicación Web verificada, separada por versión. Su Python está en `backend\.venv\Scripts\python.exe`. No se instala en una carpeta fija `app`. |
+| `C:\OCOTE\web-profile.json` | Registro de rutas de la instalación Web. TI lo consulta; no debe inventar ni editar sus identidades. |
+| `C:\OCOTE\delivery\<hash-manifest>\` | Copia persistente del ZIP, firma y pública de la versión. |
 | `C:\OCOTE\state\` | Estado Web elegido por CMD; debe ser **inexistente antes de Setup**. No crearlo anticipadamente. |
-| `C:\OCOTE\tls\{ca.crt,server.crt,server.key}` | TLS del ejemplo Web; TI debe prepararlo con permisos y confianza adecuados. No equiparar su generador actual con el bootstrap desktop nuevo. |
+| `C:\OCOTE\tls\{ca.crt,server.crt,server.key}` | Certificados y llave del servidor. Para localhost el bootstrap usa CA y servidor distintos; para un dominio empresarial TI prepara y aprueba HTTPS. No se instala confianza Web automáticamente. |
 | `C:\OCOTE\logs\setup.log` | Log técnico del Setup iniciado por el CMD. |
-| `C:\OCOTE\evidencia-upgrade\complete.json` | Ruta fija del recibo que busca `reabrir` en ese CMD. La carpeta de evidencia tiene que ser nueva antes de `upgrade`. |
-| `C:\OCOTE\plantillas\operations\` | Plantillas generadas por `plantillas`, no tareas ya instaladas. |
+| `C:\OCOTE\evidencia-upgrade\<UUID>\complete.json` | Resultado de un intento de actualización; cada intento tiene carpeta propia. |
+| `C:\OCOTE\pending-update.json` | Seguimiento de una actualización hasta su reapertura verificada. No borrarlo para repetir el intento. |
+| `C:\OCOTE\plantillas\<UUID>\operations\` | Plantillas de operación generadas, no tareas ya instaladas. |
 | `%LOCALAPPDATA%\Programs\OCOTE Desktop\<DesktopVersion>\` | Instalación desktop por defecto de Inno, con `python`, `desktop`, `delivery`, manifiestos y SBOM. |
 | `%LOCALAPPDATA%\OCOTE\desktop-config.json` | Configuración atómica desktop, sin credenciales de usuario o SQL. |
 | `%LOCALAPPDATA%\OCOTE\desktop\launcher.log` | Log del lanzador. Mismo directorio para `instance.json` y `browser-profile`. No publicar estos archivos. |
@@ -185,42 +216,52 @@ git branch --show-current
 git status --short
 ```
 
-Prerequisitos: código revisado en la rama aprobada, Git limpio en todo el repositorio, locks intactos/revisados, `.venv` y `node_modules` preparados, PostgreSQL portable aprobado si se incluye Local, llave privada/pública reales bajo custodia, copia revisada del CMD y versión/salida nuevas. No ejecutar release desde una rama pendiente de aceptación. **Este manual temporal sin seguimiento hace que `release.sh` rechace la liberación**: retirarlo a custodia documental fuera del repositorio en una operación posterior autorizada, sin hacer `git clean`, reset destructivo ni un commit automático del manual.
+Antes de generar una entrega: código revisado en la rama aprobada, Git limpio, bibliotecas aprobadas, entorno Python313 y herramientas Angular preparados, PostgreSQL portable aprobado si se ofrece Local, claves de firma bajo custodia y versión nueva. Si este manual u otro archivo aparece como cambio pendiente, resolverlo mediante el proceso de revisión acordado; no borrarlo ni hacer un commit automático para forzar el build.
 
-Wrapper real, solo para una futura liberación autorizada y limpia:
+Comando recomendado, solo para una futura entrega autorizada:
 
 ```bash
-bash ~/OCOTE-Releases/release.sh v1.2.0
+bash ~/OCOTE-Releases/build-web.sh v1.2.0-rc3
 ```
 
-`v1.2.0` es un ejemplo: comprobar que la versión/tag y `~/OCOTE-Releases/v1.2.0` no existan y elegir otra si ya se usaron. El wrapper recibe solo `<version> [--tag]`; **no recibe `--postgres-dir`**. Incluye PostgreSQL desde `database/postgres` en su comando interno.
+`v1.2.0-rc3` es un ejemplo de versión de prueba, no una versión reservada ni aprobada aquí. Comprobar que no exista antes de usarla y elegir otra si ya fue utilizada. `release.sh` llama al mismo generador Web. Los generadores reciben `<version> [--tag]`, no `--postgres-dir`; cuando crean un ZIP nuevo incluyen el PostgreSQL portable de `database/postgres`.
 
-Secuencia real: Ruff, `pip check`, PG0, build Architect con `delivery_build.cjs`, package con PostgreSQL/SBOM, sign, verify-signature, copia de pública y CMD. No ejecuta la suite Angular completa: esa suite sigue siendo un gate aparte. No crea una publicación de GitHub ni sube assets. `--tag`, si se aprueba expresamente, crea tag anotado y ejecuta `git push origin <version>`; sin esa opción no etiqueta ni publica.
+Resultado: `~/OCOTE-Releases/v1.2.0-rc3/web/`, con ZIP, firma, pública, comando Web y lista de huellas. Si no existe un ZIP compatible de esa versión, primero comprueba código/dependencias y pruebas locales, construye Angular y crea/firma un ZIP en una carpeta de trabajo privada. Si ya existe un ZIP, comprueba firma, Python3.13.12 y capacidad de instalación antes de reutilizarlo. La suite Angular completa sigue siendo una revisión previa aparte. Nunca renombrar un ZIP312 para hacerlo pasar por313.
+
+`--tag` solo se usa con autorización de publicación: crea una etiqueta Git y la envía a `origin`. No fusiona ramas ni crea por sí solo una publicación de GitHub con archivos adjuntos. Sin esa opción no etiqueta ni publica.
 
 Equivalente directo del empaquetado/firma, desde la misma carpeta y con salida nueva ya elegida. Los nombres de privada/pública siguientes son los producidos por `keygen`; confirmar las rutas de la custodia real sin imprimir la privada:
 
 ```bash
-OUT="$HOME/OCOTE-Releases/v1.2.0"
+set -euo pipefail
+OUT="$HOME/OCOTE-Releases/v1.2.0-rc3/web"
 KEY_DIR="${OCOTE_SIGNING_DIR:-$LOCALAPPDATA/OCOTE/release-signing}"
-mkdir "$OUT"
+if [[ -e "$OUT" ]]; then printf '%s\n' 'La salida ya existe; elige otra versión'; exit 1; fi
+mkdir -p "$OUT"
 NG_CLI_ANALYTICS=false NG_BUILD_PARALLEL_TS=0 NG_BUILD_MAX_WORKERS=1 \
   node backend/tools/delivery_build.cjs
 env -u PGPASSWORD PYTHONPATH=backend backend/.venv/Scripts/python -m tools.delivery package \
   --build dist/ocote-app/browser --postgres-dir database/postgres \
-  --output "$OUT/ocote-v1.2.0.zip"
+  --output "$OUT/ocote-v1.2.0-rc3.zip"
 env -u PGPASSWORD PYTHONPATH=backend backend/.venv/Scripts/python -m tools.delivery sign \
-  "$OUT/ocote-v1.2.0.zip" --private-key "$KEY_DIR/signing-private.pem" \
-  --signature "$OUT/ocote-v1.2.0.zip.sig"
+  "$OUT/ocote-v1.2.0-rc3.zip" --private-key "$KEY_DIR/signing-private.pem" \
+  --signature "$OUT/ocote-v1.2.0-rc3.zip.sig"
 env -u PGPASSWORD PYTHONPATH=backend backend/.venv/Scripts/python -m tools.delivery verify \
-  "$OUT/ocote-v1.2.0.zip"
+  "$OUT/ocote-v1.2.0-rc3.zip"
 env -u PGPASSWORD PYTHONPATH=backend backend/.venv/Scripts/python -m tools.delivery verify-signature \
-  "$OUT/ocote-v1.2.0.zip" --public-key "$KEY_DIR/signing-public.pem" \
-  --signature "$OUT/ocote-v1.2.0.zip.sig"
+  "$OUT/ocote-v1.2.0-rc3.zip" --public-key "$KEY_DIR/signing-public.pem" \
+  --signature "$OUT/ocote-v1.2.0-rc3.zip.sig"
 cp "$KEY_DIR/signing-public.pem" "$OUT/ocote-release-public.pem"
-cp "$HOME/OCOTE-Releases/ocote-cliente.cmd" "$OUT/ocote-cliente.cmd"
+env -u PGPASSWORD backend/.venv/Scripts/python -I -B \
+  "$HOME/OCOTE-Releases/ocote_release_tools.py" render-web
+cp "$HOME/OCOTE-Releases/ocote-web-instalar.cmd" "$OUT/ocote-web-instalar.cmd"
+pushd "$OUT"
+sha256sum ocote-v1.2.0-rc3.zip ocote-v1.2.0-rc3.zip.sig \
+  ocote-release-public.pem ocote-web-instalar.cmd > SHA256SUMS.txt
+popd
 ```
 
-No ejecutar el wrapper y este bloque sobre la misma salida. `verify` comprueba estructura/integridad; `verify-signature` agrega autenticidad contra la pública explícita. Si no se ofrece Local portable, el CLI directo permite omitir `--postgres-dir`; el wrapper actual no ofrece ese modo y el builder desktop sí exige portable incluido.
+El bloque directo es una alternativa avanzada, no otro paso después del generador. Usa una salida y versión nuevas, la misma clave pública aprobada en el verificador y el ZIP. Antes de entregar, crea también la lista de huellas de sus cuatro archivos. `verify` comprueba contenido; `verify-signature` comprueba la firma. Para evitar olvidos, se recomienda el generador Web. El CLI directo permite omitir `--postgres-dir` si TI proveerá la base; el generador actual no ofrece esa opción y el escritorio offline exige portable.
 
 Primera creación de claves, **solo si se aprueba crear una autoridad nueva y no existe la custodia**:
 
@@ -233,28 +274,38 @@ No recrear claves para resolver que falta acceso a una privada existente. `keyge
 
 ### 2.3. Preparar OCOTE-Setup.exe offline
 
-**Antes de compilar:** falta en el estado documentado un runtime redistribuible limpio con inventario/huella/licencias aprobados, el wheelhouse completo y un ZIP nuevo firmado. Inno7 y `Spanish.isl` están disponibles. Python3.12.0 instalado en el equipo del desarrollador **no se adopta** como redistribuible por copiarlo.
+**Antes de compilar:** ya hay una copia limpia de Python3.13.12/Tcl-Tk8.6.15 y60 bibliotecas verificadas, con inventarios, huellas y licencias, en `offline-inputs/python31312`. Se prepararon a partir del Python corporativo para pruebas, no como una distribución comercial aprobada. Falta aprobar su procedencia/redistribución y generar un ZIP nuevo firmado313. Inno7 y `Spanish.isl` estaban disponibles en el corte documentado; el responsable debe comprobarlos en su equipo de construcción.
 
 Insumos obligatorios:
 
 1. ZIP Web vigente firmado con cadena `20261130_0012`, portable PG y backend que contenga `Setup.prepare_evidence` de Punto1; SIG y pública aprobada. El builder comprueba esa capacidad. La capa desktop de Punto3 se copia por separado desde el código actual: no se afirma que `tools.delivery package` incluya `desktop/` dentro del ZIP Web. Para entregar el estado actual también debe incluirse la UI/nombres de Punto4 y la orientación de formularios.
-2. CPython3.12 x64 portable completo con Tcl/Tk8.6: `python.exe`, `pythonw.exe`, `python312.dll`, `DLLs/_tkinter.pyd`, `DLLs/tcl86t.dll`, `DLLs/tk86t.dll`, `tcl/tcl8.6/init.tcl`, `tcl/tk8.6/tk.tcl`, bibliotecas y licencias reales. No una venv ni un embeddable sin Tk.
-3. Inventario `format=ocote-python312-tk-v1`, `python_version`, `files` por ruta con `bytes`/`sha256`, `components` con `name`/`version`/`license_files`, incluyendo CPython/Tcl/Tk y dependencias nativas. SHA256 del inventario aprobado independientemente. Base sin paquetes ajenos en `Lib/site-packages`.
+2. Python3.13.12 de64 bits completo, con Tcl/Tk8.6 y `python313.dll`. Debe abrir sus ventanas usando únicamente archivos dentro de su propia carpeta. No sirve una `.venv` ni un Python mínimo sin soporte de ventanas.
+3. Inventario `format=ocote-python313-tk-v1`, `python_version=3.13.12`, archivos con tamaños/huellas y componentes con licencias reales. La huella se aprueba por un canal independiente. Python base no contiene paquetes ajenos; se añaden las bibliotecas aprobadas durante la preparación del instalador.
 4. Wheelhouse compatible con todos los pins/hashes del `backend/requirements.lock` **incluido en el ZIP**; solo `.whl`, sin sdists, con licencias reales. El lock actual abarca también herramientas de pruebas/build: el builder no lo reduce silenciosamente.
-5. Host release Windows x64/Python3.12 con dependencias de build disponibles e Inno Setup7 con `Languages\Spanish.isl`. Aprobar también redistribución, avisos legales y riesgos de seguridad.
+5. Equipo de construcción Windows de64 bits/Python3.13.12 con herramientas aprobadas e Inno Setup7 en español. Aprobar distribución, avisos legales y riesgos de seguridad.
+
+**Camino recomendado, después de aprobar los insumos:** desde `ocoteApp`, Git Bash y Git limpio:
+
+```bash
+bash ~/OCOTE-Releases/build-desktop.sh v1.2.0-rc3
+```
+
+Prepara/verifica el paquete y compila el EXE; no instala ni ejecuta ese EXE. Guarda el resultado en `~/OCOTE-Releases/v1.2.0-rc3/desktop/`. Los componentes actuales están marcados para piloto: el generador solo permite versiones de prueba como `-rc3`, no una versión final sin ese sufijo. No quitar esa marca para evitar la aprobación. Web y desktop pueden compartir el ZIP de una misma versión, pero cada salida debe ser nueva.
+
+**Alternativa manual para el responsable técnico:** los siguientes pasos muestran preparación e Inno por separado. No ejecutarlos además del generador sobre la misma salida.
 
 **Desde `ocoteApp`, Git Bash**, usar una salida nueva. Sustituir `HUELLA_SHA256_APROBADA` por64 caracteres hexadecimales aprobados; no es un valor ejecutable de ejemplo:
 
 ```bash
 backend/.venv/Scripts/python desktop/installer/prepare_payload.py \
-  --artifact "C:/Users/XML0234/OCOTE-Releases/v1.2.0/ocote-v1.2.0.zip" \
-  --signature "C:/Users/XML0234/OCOTE-Releases/v1.2.0/ocote-v1.2.0.zip.sig" \
-  --public-key "C:/Users/XML0234/OCOTE-Releases/v1.2.0/ocote-release-public.pem" \
-  --python-runtime "C:/OCOTE-Inputs/python312-tk" \
-  --runtime-inventory "C:/OCOTE-Inputs/python312-inventory.json" \
+  --artifact "C:/Users/XML0234/OCOTE-Releases/v1.2.0-rc3/web/ocote-v1.2.0-rc3.zip" \
+  --signature "C:/Users/XML0234/OCOTE-Releases/v1.2.0-rc3/web/ocote-v1.2.0-rc3.zip.sig" \
+  --public-key "C:/Users/XML0234/OCOTE-Releases/v1.2.0-rc3/web/ocote-release-public.pem" \
+  --python-runtime "C:/Users/XML0234/OCOTE-Releases/offline-inputs/python31312/python-runtime" \
+  --runtime-inventory "C:/Users/XML0234/OCOTE-Releases/offline-inputs/python31312/python-runtime-inventory.json" \
   --runtime-inventory-sha256 HUELLA_SHA256_APROBADA \
-  --wheelhouse "C:/OCOTE-Inputs/wheels-win312" \
-  --output "C:/Users/XML0234/OCOTE-Releases/v1.2.0/offline-payload"
+  --wheelhouse "C:/Users/XML0234/OCOTE-Releases/offline-inputs/python31312/wheelhouse" \
+  --output "C:/Users/XML0234/OCOTE-Releases/v1.2.0-rc3/offline-payload"
 ```
 
 El builder verifica firma/ZIP antes de preparar dependencias, copia/verifica runtime, instala wheels offline con hashes, compara pins/licencias y ejecuta sonda de parche Python exacto/x64/Tcl/imports y `pip check`. Produce `python/`, `desktop/`, `delivery/{release.zip,release.zip.sig,public.pem}`, `runtime-inventory.json`, `sbom.cdx.json`, `offline-manifest.json` y `desktop/offline-anchor.sha256`. Un intento con `building.json` o `failed.json` no se distribuye ni reutiliza.
@@ -264,7 +315,7 @@ El builder verifica firma/ZIP antes de preparar dependencias, copia/verifica run
 ```bash
 backend/.venv/Scripts/python desktop/installer/build_icon.py \
   --source public/logos/ocote-icon.png \
-  --output "C:/Users/XML0234/OCOTE-Releases/v1.2.0/staging/ocote.ico"
+  --output "C:/Users/XML0234/OCOTE-Releases/v1.2.0-rc3/staging/ocote.ico"
 ```
 
 **Compilación, desde `ocoteApp`, Git Bash**, únicamente con el payload aprobado y completo:
@@ -272,18 +323,18 @@ backend/.venv/Scripts/python desktop/installer/build_icon.py \
 ```bash
 ISCC='C:/Users/XML0234/AppData/Local/Programs/Inno Setup 7/ISCC.exe'
 MSYS_NO_PATHCONV=1 "$ISCC" \
-  /DDesktopVersion=1.2.0 \
-  '/DOfflinePayload=C:/Users/XML0234/OCOTE-Releases/v1.2.0/offline-payload' \
-  '/OC:/Users/XML0234/OCOTE-Releases/v1.2.0' \
+  /DDesktopVersion=1.2.0-rc3 \
+  '/DOfflinePayload=C:/Users/XML0234/OCOTE-Releases/v1.2.0-rc3/offline-payload' \
+  '/OC:/Users/XML0234/OCOTE-Releases/v1.2.0-rc3/desktop' \
   desktop/installer/ocote-desktop.iss
 ```
 
 Banderas `/D` vigentes de esta plantilla: **`DesktopVersion` y `OfflinePayload`**. `/O` es la opción de Inno para salida. No acepta las antiguas definiciones de ZIP/SIG/pública/CMD por separado. `Spanish.isl` se resuelve desde `compiler:Languages\Spanish.isl`. El instalador copia el payload, crea accesos del usuario y puede abrir OCOTE al terminar; no importa tareas, ejecuta CMD oculto ni migra una instalación existente por compilar.
 
-Resultado del ejemplo: `C:\Users\XML0234\OCOTE-Releases\v1.2.0\OCOTE-Setup.exe`. Después del proceso Authenticode aprobado, calcular la huella del archivo **final ya firmado**, en Git Bash:
+Resultado del ejemplo: `C:\Users\XML0234\OCOTE-Releases\v1.2.0-rc3\desktop\OCOTE-Setup.exe`. Después de aplicar la firma Windows aprobada, calcular la huella del archivo **final ya firmado**, en Git Bash:
 
 ```bash
-cd /c/Users/XML0234/OCOTE-Releases/v1.2.0
+cd /c/Users/XML0234/OCOTE-Releases/v1.2.0-rc3/desktop
 sha256sum OCOTE-Setup.exe > OCOTE-Setup.exe.sha256
 sha256sum --check OCOTE-Setup.exe.sha256
 ```
@@ -294,17 +345,21 @@ La firma Authenticode modifica el EXE: no conservar como definitiva una huella c
 
 Una versión nueva `v1.x.y` significa build/paquete/firma/recibos nuevos; no renombrar un ZIP anterior. El código actual admite fuentes `20261126_0011` y `20261130_0012` hacia `20261130_0012`, con no-op si ya está aplicado. Eso no autoriza ejecutar código0012 contra un origen0011 sin el upgrade controlado.
 
-Protocolo obligatorio: aprobar ventana y operador; verificar ancla/firma/compatibilidad; detener escritores propios mediante procedimiento aprobado; lock persistente/mantenimiento; respaldo cifrado y descifrado autenticado; restauración en base aislada; ensayo de migración/no-op allí; migración autorizada del destino real; integridad/ACL/permisos/bóveda/raíces/historia; recibo autenticado; desplegar aplicación/dependencias de la versión correspondiente conservando estado/TLS/evidencias; arrancar en mantenimiento; comprobar salud TLS e identidad; ejecutar `reopen`. Fallo conserva mantenimiento y evidencia, no autoriza rollback o restauración destructiva.
+**Regla principal:** no actualizar una empresa mientras haya personas o procesos escribiendo datos, ni sin comprobar que el respaldo realmente se puede recuperar. La actualización debe conservar datos, archivos adjuntos, historial, contraseñas protegidas y certificados. Un fallo deja la instalación bloqueada para revisión; no autoriza a restaurar sobre los datos reales ni a quitar el mantenimiento manualmente.
 
-**La base de verificación tiene formato exacto `ocote_f2_restore_` más32 hexadecimales**, por ejemplo generado por `uuid.uuid4().hex`; nunca el origen ni el nombre sugerido `ocote_restore_check` del CMD. **`--evidence` debe señalar una carpeta que no exista**, y el marker `--maintenance` tampoco debe existir al iniciar un intento nuevo. No borrar intentos anteriores para conseguirlo.
+El nuevo comando Web genera una base temporal con el nombre exigido (`ocote_f2_restore_` más32 caracteres hexadecimales) y una carpeta nueva por intento. El responsable no debe sustituirlos por la base real ni borrar un intento fallido para empezar de nuevo.
 
-**Limitaciones observadas del wrapper Web actual:**
+**Proceso actual, explicado sin comandos:**
 
-- `instalar` extrae e instala con pip antes de verificar firma, crea `STATE_DIR` antes de llamar a un Setup que rechaza cualquier directorio de estado existente, y su TLS automático reutiliza un único certificado CA/servidor sin el proceso privado del desktop.
-- `actualizar` ejecuta desde la instalación ya existente, crea `EVIDENCE_DIR` antes del CLI que exige carpeta nueva y propone un nombre de restore que no cumple el patrón. No incluye una fase explícita de desplegar el frontend/backend nuevo; un mensaje de upgrade de BD no acredita actualización de archivos.
-- `reabrir` busca un recibo fijo y usa el runtime/artefacto configurados: requiere correspondencia verificada de código, ancla, instancia y CA; no basta con arrancar cualquier API.
+1. TI aprueba la ventana, el operador y la versión; prepara una copia recuperable de todos los datos y materiales de recuperación.
+2. Detiene la API y los procesos programados que escriben. El actualizador no los fuerza ni los detiene por sí mismo.
+3. El comando Web verifica el paquete nuevo, prepara su aplicación y bibliotecas en una carpeta de versión distinta y conserva la versión anterior.
+4. El proceso de actualización comprueba un respaldo cifrado y su recuperación en una base temporal antes de modificar el destino autorizado; conserva historial, evidencias, configuración y claves.
+5. Guarda el resultado y deja registro de la actualización pendiente. Un fallo conserva registros/mantenimiento: se investiga, no se borra el estado.
+6. TI inicia **la API de la nueva carpeta** en mantenimiento, siguiendo las rutas que muestra el comando y el perfil registrado. No se inicia automáticamente por terminar la actualización.
+7. Ejecuta `reabrir`. Solo se retira el mantenimiento si coinciden versión, instancia, resultado y salud HTTPS.
 
-**Por ello no se debe usar esta copia del wrapper como instalador/actualizador homologado en cliente hasta corregirla y probarla bajo otra autorización.** Este manual no la modifica ni propone saltarse sus cercos. Tampoco asegura que un verificador viejo acepte un target nuevo: verificar la versión del código que ejecutará la actualización.
+Los fallos del CMD antiguo descritos en versiones anteriores de este manual no describen los scripts maestros actuales: fueron reemplazados. Las copias antiguas dentro de entregas312 siguen siendo históricas. **El flujo nuevo todavía requiere pruebas reales de cliente/recuperación y aprobación de operación.** En particular, no se da por probada aquí una actualización de una instalación312 existente a313: necesita su propio plan compatible; no se reemplaza su verificador ni su estado a mano.
 
 El CLI directo de `tools.delivery upgrade` sí declara estas banderas actuales, para que un operador prepare un runbook autorizado. Ejecutarlo desde el **release firmado compatible elegido**, con su Python y `PYTHONPATH=backend`, nunca desde un checkout de desarrollo contra un cliente. Plantilla de sintaxis para Git Bash; todos los marcadores `__...__` requieren datos aprobados, y `__EVIDENCIA_NUEVA__` no debe existir:
 
@@ -342,9 +397,9 @@ Esta es la conducta implementada prevista para el nuevo EXE, aún pendiente de v
 
 1. Recibir el EXE aprobado y su hash, comprobar editor/firma y procedencia por canal confiable. No instalar el rc1 antiguo como si incluyera el nuevo bootstrap offline.
 2. Ejecutar por doble clic `OCOTE-Setup.exe`. El asistente de Inno está en español y utiliza privilegios del usuario. Python/Tk/dependencias ya van incluidos; Edge/Chrome sigue siendo requisito.
-3. Abrir **OCOTE**. El bootstrap comprueba el inventario del runtime y la firma Ed25519 del ZIP antes de habilitar `site` e importar/extraer la aplicación. La raíz de confianza sigue siendo el instalador/interprete/verificador aprobados; el hash adyacente no se autofirma.
-4. Preparar TLS privado y las nueve rutas automáticas. La CA es distinta del servidor; se verifica vigencia, llave y SAN `localhost`. No hay regeneración silenciosa ante un TLS parcial o expirado.
-5. Responder al consentimiento de instalar `ca.crt` en **ROOT/CurrentUser**. Rechazar no instala confianza ni baja TLS; el navegador puede bloquear hasta que se apruebe la confianza. No se usa LocalMachine automáticamente. Existe el acceso **Confiar CA local de OCOTE** para volver a solicitar consentimiento.
+3. Abrir **OCOTE**. Antes de iniciar la aplicación, comprueba que Python y el paquete firmado sean los aprobados y no estén alterados. La seguridad depende también de haber recibido un instalador confiable.
+4. Dejar que prepare sus carpetas y certificados privados para HTTPS local. Si encuentra un certificado incompleto, vencido o diferente, se detiene para revisión; no lo sustituye a escondidas.
+5. Responder a la solicitud de confiar en el certificado local para **el usuario Windows actual**. Rechazar no baja la seguridad y puede impedir que el navegador abra el sitio. El acceso **Confiar CA local de OCOTE** permite volver a solicitarlo. No cambia automáticamente la confianza de todo el equipo.
 6. Si el estado no existe, OCOTE muestra `/instalacion` en su misma ventana App y presenta localmente el código temporal de15min. Introducirlo en el Wizard; no enviarlo por chat ni pegarlo en una URL. La carpeta de evidencias se prepara usando el UUID real que asigna Setup, no una identidad ficticia del instalador.
 7. Elegir Local o Servidor externo. Local propone puerto5432, carpeta relativa `postgres-data`, base fija `ocoteAppDatabase` y tres contrasenas distintas fuertes para postgres/migrador/runtime. Externo requiere datos y roles del DBA/CA `verify-full`. El puerto HTTPS8443 no es el puerto PG.
 8. Validar o probar; capturar nombre/correo/contrasena/confirmación del primer Administrador, zona horaria oficial y motivo; revisar y confirmar el destino nuevo y sellado. No se precargan personas, catálogos ni configuración de negocio.
@@ -353,57 +408,47 @@ Esta es la conducta implementada prevista para el nuevo EXE, aún pendiente de v
 
 **Configurar OCOTE (avanzado)** es opcional, no un requisito de captura de nueve rutas. El perfil del navegador es exclusivo; no usar el perfil personal ni eludir advertencias TLS con flags de navegador.
 
-### 3.2. Web/Servidor: recepción y comandos existentes
+### 3.2. Web/Servidor: qué hace TI y qué hace el administrador
 
-El operador prepara carpeta de recepción con **un solo ZIP de la versión**, su SIG, pública aprobada y CMD. El CMD localiza `ocote-*.zip` junto a sí mismo; no mezclar varias versiones porque no ofrece un selector inequívoco.
+**Antes de instalar, TI prepara:** una cuenta Windows persistente, Python3.13.12 de64 bits, la biblioteca `cryptography` aprobada para comprobar firmas, HTTPS y la conexión a PostgreSQL. Si no habrá Internet, prepara también todas las bibliotecas del paquete en una carpeta offline. El verificador no descarga sus propios requisitos desde un ZIP todavía sin comprobar.
 
-Ejemplo de posición, **cmd**, desde la carpeta de recepción:
+Recibir juntos los cinco archivos descritos en1.4, con **un solo ZIP** por carpeta. Comprobar emisor, firma y huellas; no usar los comandos de una entrega anterior con un paquete nuevo ni sustituir la pública por otra sin aprobación.
 
-```bat
-cd /d C:\OCOTE\entregas\v1.2.0
-ocote-cliente.cmd instalar
-```
-
-**No ejecutar hoy ese ejemplo en cliente:** es la sintaxis real, pero la copia inspeccionada tiene los bloqueos descritos en2.4. Debe corregirse/homologarse antes de convertirlo en paso operativo. No se corrige borrando `state`, aceptando TLS inseguro o verificando después de instalar código no autenticado.
-
-Los otros subcomandos existen y se invocan desde la misma carpeta, cada uno en su momento y con permisos propios:
+Para una futura instalación autorizada, abrir **Símbolo del sistema (`cmd`)** en la carpeta recibida. Ejemplo de ubicación elegida por TI:
 
 ```bat
-ocote-cliente.cmd plantillas
-ocote-cliente.cmd actualizar
-ocote-cliente.cmd reabrir
+cd /d C:\OCOTE\entregas\v1.2.0-rc3\web
+ocote-web-instalar.cmd instalar
 ```
 
-No es un bloque para ejecutar consecutivamente. `plantillas` genera archivos, no importa tareas; `actualizar` exige ventana de mantenimiento/escritores detenidos y también está bloqueado por las incompatibilidades del wrapper; `reabrir` solo corresponde después de upgrade, despliegue y salud verificados. El CMD no ofrece subcomando `iniciar`: el runtime se inicia mediante el CLI o supervisor aprobado.
+El proceso comprueba el paquete, prepara una carpeta por versión y sus bibliotecas, configura las rutas privadas y abre el asistente de instalación. El estado debe ser nuevo: **no crear `C:\OCOTE\state` anticipadamente**. Introducir el código temporal solo en el asistente, después los datos de conexión y del primer Administrador. No enviar ese código ni contraseñas por chat. Una instalación interrumpida se investiga; no se repite borrando sus carpetas.
 
-Para un runbook Web preparado por TI, la interfaz directa de Setup, desde la raíz de un release ya verificado y con `.venv` preparada, es:
+La instalación nueva termina con un estado protegido y una cuenta Administrador. TI debe disponer el inicio posterior de la API mediante su supervisor aprobado; cerrar el asistente no instala automáticamente un servicio permanente. El comando Web no tiene una opción `iniciar`.
 
-```bat
-set "PYTHONPATH=C:\OCOTE\app\backend"
-C:\OCOTE\app\backend\.venv\Scripts\python.exe -m tools.delivery setup ^
-  --state "C:\OCOTE\state" --port 8443 --origin "https://localhost:8443" ^
-  --tls-cert "C:\OCOTE\tls\server.crt" --tls-key "C:\OCOTE\tls\server.key" ^
-  --log-file "C:\OCOTE\logs\setup.log" ^
-  --artifact "C:\OCOTE\entregas\v1.2.0\ocote-v1.2.0.zip" ^
-  --signature "C:\OCOTE\entregas\v1.2.0\ocote-v1.2.0.zip.sig" ^
-  --public-key "C:\OCOTE\entregas\v1.2.0\ocote-release-public.pem"
-```
+Los demás comandos tienen momentos distintos; **no se ejecutan todos seguidos**:
 
-Precondiciones: TLS y logs privados preparados por TI; **`C:\OCOTE\state` aún no existe**; sin `.env`/`.local` heredados en el paquete ni `DATABASE_URL`/`PGPASSWORD` de desarrollo heredados; firma verificada antes de extraer/instalar dependencias por un bootstrap confiable; identidad Windows aprobada. No es un procedimiento de reset ni una solución para el origen del desarrollador. Abrir `https://localhost:8443/instalacion`, no solo la raíz; el código de un uso se muestra en la consola local del Setup Web y no debe registrarse/compartirse como log de soporte.
+| Acción | Comando en la carpeta de entrega | Cuándo usarlo |
+| --- | --- | --- |
+| Preparar tareas de operación | `ocote-web-instalar.cmd plantillas` | Genera archivos para que TI los revise e instale; no activa tareas por sí solo. |
+| Actualizar | `ocote-web-instalar.cmd actualizar` | Solo con instalación completa, versión nueva aprobada y API/procesos programados detenidos. Sigue el proceso de2.4. |
+| Volver a permitir trabajo | `ocote-web-instalar.cmd reabrir` | Después de una actualización válida y con la API nueva funcionando en mantenimiento. |
 
-Runtime sellado, con las mismas rutas de firma/TLS y sin `--origin`:
+**Ajustes que administra TI antes de instalar:**
 
-```bat
-C:\OCOTE\app\backend\.venv\Scripts\python.exe -m tools.delivery runtime ^
-  --state "C:\OCOTE\state" --port 8443 ^
-  --tls-cert "C:\OCOTE\tls\server.crt" --tls-key "C:\OCOTE\tls\server.key" ^
-  --log-file "C:\OCOTE\logs\api.log" ^
-  --artifact "C:\OCOTE\entregas\v1.2.0\ocote-v1.2.0.zip" ^
-  --signature "C:\OCOTE\entregas\v1.2.0\ocote-v1.2.0.zip.sig" ^
-  --public-key "C:\OCOTE\entregas\v1.2.0\ocote-release-public.pem"
-```
+| Variable | Para qué sirve |
+| --- | --- |
+| `OCOTE_WEB_HOME` | Carpeta privada de instalación; por defecto `C:\OCOTE`. No cambia las rutas de una instalación existente por sí sola. |
+| `OCOTE_WEB_ORIGIN` | Dirección HTTPS del sitio; por defecto `https://localhost:8443`. |
+| `OCOTE_WEB_PORT` | Puerto local de la API. Por defecto el indicado en la dirección HTTPS, o443 si no aparece. |
+| `OCOTE_WEB_BEHIND_PROXY` | `1` solo cuando TI preparó un intermediario HTTPS aprobado; `0` para HTTPS directo. |
+| `OCOTE_WEB_WHEELHOUSE` | Carpeta offline de bibliotecas aprobadas. Sin ella se usa PyPI para instalarlas. |
+| `OCOTE_WEB_PG_BIN` | Binarios PostgreSQL aprobados para actualizar si el paquete no incluye los propios. |
 
-**Proxy empresarial:** TI puede publicar, por ejemplo, `https://ocote.empresa.example` en443 y dejar el proceso solo en `127.0.0.1:8000`. En el CLI elegir `--port 8000 --behind-approved-proxy` en lugar de `--tls-cert/--tls-key`; en Setup, `--origin https://ocote.empresa.example`. El proxy debe estar aprobado, conservar el origen/HTTPS y no registrar secretos. El flag no configura proxy, DNS ni confianza. No cambiar solo `BEHIND_PROXY=1` en el CMD y dejar sus valoreslocalhost/8443 para una instalación empresarial real; requiere runbook y prueba propios. Nunca publicar el upstream HTTP ni la base PG directamente a los usuarios.
+Para una empresa, TI elige dominio, certificado, red y supervisor. Ejemplo: usuarios en `https://ocote.empresa.example`, proceso interno en `127.0.0.1:8000`. Se configuran origen, puerto e intermediario juntos; encender una variable no crea HTTPS ni DNS. Nunca exponer directamente el puerto interno HTTP ni PostgreSQL a los usuarios.
+
+El administrador y los usuarios entran en la dirección HTTPS acordada. No necesitan Python en sus puestos de navegador. Las instrucciones técnicas de inicio/actualización están en [la guía de entrega](docs/05-paquetizacion-instalacion-y-actualizaciones.md) y [la guía backend](backend/README.md); TI debe prepararlas con las rutas reales del perfil, no con una carpeta fija antigua `C:\OCOTE\app`.
+
+**Estado de aprobación:** el flujo nuevo tiene comprobaciones locales y lectura de código, pero no instalación/actualización de cliente certificada. Este ejemplo explica el procedimiento futuro; actualizar el manual no autoriza ejecutarlo.
 
 ### 3.3. Posinstalación obligatoria, en orden
 
@@ -437,7 +482,7 @@ La recomendación es una elección operativa inicial, no un nuevo default en BD 
 
 **Planes → Objetivos → Tareas/Subtareas:** planear resultados y periodos reales, asignar responsables y compromisos. **Evidencias → Kanban:** adjuntar archivos de la misma tarea; mover por transiciones permitidas y requisitos. **Timeline:** consultar periodo/fechas originales y vigentes, no reprogramar por arrastre. **Solicitudes de fecha:** justificar un cambio y esperar la decisión de alguien con facultades, distinto de quien lo solicita al aprobar. **Analítica/Evaluaciones:** revisar el corte permitido y finalizar solo un periodo concluido con datos y resumen; una foto final no se recalcula por cambios posteriores.
 
-| Facultad resumida | `admin` | `gerente` | `lider` | `colaborador` |
+| Facultad resumida | Administrador | Gerente | Líder | Colaborador |
 | --- | --- | --- | --- | --- |
 | Configuración, personas, proveedores | Global, excepcional y auditada | No | No | No |
 | Crear/gestionar planes y objetivos | Global | Global | Consulta dentro de su alcance | Solo contexto mínimo en sus tareas |
@@ -450,15 +495,15 @@ La recomendación es una elección operativa inicial, no un nuevo default en BD 
 | Analítica/exportación | Global | Global | Su departamento | No |
 | Crear/finalizar evaluaciones | Global | Global | Solo consulta de finales propias | No |
 
-Las capacidades empresariales siguen además módulo/alcance y responsabilidad; no se deducen del botón visible. Un UUID conocido no concede acceso. API devuelve404 para un recurso ajeno/inexistente y403 para una acción prohibida sobre un recurso visible. Los nombres legibles nuevos son de presentación: UUIDs, enums y versiones permanecen como referencias de API/estado, con detalles secundarios para soporte.
+Ver un botón o conocer el identificador de una tarea no concede permisos. El servidor comprueba el rol y qué información pertenece a cada usuario. Para soporte, los códigos de rol son `admin`, `gerente`, `lider` y `colaborador`;404 significa que el recurso no existe o no es accesible, y403 que la acción no está permitida. Los identificadores internos siguen existiendo, pero el usuario ve nombres legibles.
 
 ### 3.5. Respaldo y soporte
 
-Respaldar coordinadamente: BD, evidencias/objetos y sus hashes, copias cifradas con metadatos/DEK envuelta, estado sellado/identidad y material de recuperación autorizado de la raíz, configuración TLS/llave privada del servidor bajo custodia, artefacto firmado y pública aprobada, configuración de supervisor y recibos. Mantener copia fuera del host y custodios independientes. No copiar `database/data` en vivo como si fuera un backup PostgreSQL consistente.
+**Un respaldo completo no es solo una copia de la base.** Debe incluir también evidencias/adjuntos, configuración, estado de instalación, material autorizado para recuperar las claves, certificados del servidor, paquete firmado y registros de actualización. Guardar una copia cifrada fuera del equipo y asignar titular y suplente que sepan recuperarla. No copiar la carpeta de PostgreSQL mientras funciona como sustituto de un respaldo consistente.
 
-Un dump aislado no garantiza recuperar bóveda/evidencias. Una copia `master.dpapi` o `bootstrap.dpapi` no es portable por sí sola a otra identidad/equipo: DPAPI requiere un procedimiento de recuperación/re-sellado aprobado y ensayado. No distribuir material de otro cliente o del desarrollador para resolverlo. La retención no autoriza purgar historia de negocio.
+Windows liga ciertas claves al usuario/equipo (DPAPI). Copiar esos archivos a otra PC no garantiza que puedan abrirse: TI debe probar la recuperación y la protección de las claves en el equipo nuevo. No usar claves ni datos del desarrollador o de otro cliente. Conservar historia de negocio; una política de retención no concede permiso para borrarla.
 
-Objetivos históricos D06: RPO≤24h/RTO≤4h, **no SLA**. Medirlos con un restore real aislado y comprobar BD+objetos+permisos+descifrado+salud/negativos. Una tarea diaria o un hash no prueban recuperación. El agente de backup/restore y custodia off-host reales siguen pendientes de homologación.
+Los objetivos documentados son perder **como máximo24 horas de trabajo** y recuperar el servicio en **hasta4 horas**, pero **no son una garantía comercial ni un SLA**. Se tienen que medir recuperando una copia en un destino de prueba y comprobando datos, archivos, permisos y funcionamiento. Tener una tarea diaria o una huella correcta no demuestra recuperación. El programa de respaldos y la custodia fuera del equipo todavía necesitan aprobación y pruebas reales.
 
 | Caso | Qué revisar y qué no hacer |
 | --- | --- |
@@ -469,7 +514,7 @@ Objetivos históricos D06: RPO≤24h/RTO≤4h, **no SLA**. Medirlos con un resto
 | Certificado no confiable/expirado/SAN distinto | Comprobar origen exacto y CA/llave/cadena/vigencia con TI. Desktop solicita solo CurrentUser y consentimiento. No desactivar validación ni bajar Secure; TLS parcial/expirado no se regenera silenciosamente. |
 | Archivos no disponibles | Verificar carpeta privada, permisos, mismo usuario Windows, Guardar → Probar → Activar y validador activo; después permisos/estado de la tarea. No publicar la carpeta ni mover objetos sin procedimiento. |
 | Estado parcial o mantenimiento | Conservar estado/markers/recibos y pedir recuperación. No borrar `state`, regenerar claves, repetir Setup ni quitar manualmente maintenance. |
-| Setup Web no abre | Revisar `C:\OCOTE\logs\setup.log`, TLS y el rechazo de estado preexistente; aplicar las advertencias del CMD. No es un motivo para borrar datos. |
+| Setup Web no abre | Revisar `C:\OCOTE\logs\setup.log`, requisitos Python/verificador, certificados y estado previo. No borrar datos ni repetir el asistente sobre una instalación existente. |
 | “Configuración incompleta” | Revisar los cuatro parámetros, los cinco horizontes, prioridad normal y caminos del grafo a terminal; recargar el diagnóstico. No inventar transiciones ni cambiar grants. |
 
 Compartir solo código seguro, referencia de solicitud/instancia y un extracto saneado por canal aprobado. No enviar perfiles, cookies, tokens, contrasenas, claves, DSN, cuerpos completos ni logs privados sin revisión. El código de emparejamiento no es dato de soporte para copiar a chats.
@@ -480,7 +525,7 @@ Compartir solo código seguro, referencia de solicitud/instancia y un extracto s
 
 ### 4.1. Retomar en otra máquina
 
-Requisitos: Git y Git Bash, CPython3.12 para herramientas, Node/npm compatibles con Angular21, Chrome para tests, PostgreSQL18 Windows con bin/lib/share aprobados y cluster nuevo autorizado cuando corresponda; Inno7/Spanish para desktop. Referencia de entorno documentada: Node22.21.1/npm10.9.4. Lock inspeccionado: Angular core21.2.26, CLI21.2.31, TypeScript5.9.3. Los rangos de `package.json` no sustituyen los pins reales del lock. El Python redistribuible desktop es un insumo distinto del Python de desarrollo.
+Requisitos del desarrollador: Git/Git Bash, **Python3.13.12 de64 bits**, Node/npm compatibles con Angular21 y Chrome para pruebas. PostgreSQL18 e Inno7 se preparan únicamente para las operaciones autorizadas que los necesitan. Referencia de entorno: Node22.21.1/npm10.9.4; Angular core21.2.26/CLI21.2.31/TypeScript5.9.3. Las versiones aprobadas de bibliotecas se conservan en los archivos de dependencias; no se eligen otras automáticamente. El Python incluido para cliente es un insumo separado del entorno del desarrollador.
 
 No clonar una `.venv`, `node_modules`, cluster activo, `.env` o DPAPI ajeno como método de instalación. El clon no incluye automáticamente los wrappers externos, claves de firma ni sus permisos. Obtener el URL/canal del repositorio autorizado; no inventar uno.
 
@@ -489,13 +534,16 @@ Desde la raíz `ocoteApp`, Git Bash, en un clon nuevo y después de revisar los 
 ```bash
 git branch --show-current
 git status --short
-py -3.12 -m venv backend/.venv
-backend/.venv/Scripts/python -m pip install --require-hashes -r backend/requirements.lock
+py -3.13 -I -c "import struct,sys; assert sys.version_info[:3]==(3,13,12) and struct.calcsize('P')==8"
+py -3.13 -m venv backend/.venv
+backend/.venv/Scripts/python -m pip install --only-binary=:all: --require-hashes -r backend/requirements.lock
 backend/.venv/Scripts/python -m pip check
 npm ci
 ```
 
-Crear `.venv` solo si no existe; no sobrescribir un entorno vigente sin decidirlo. No regenerar locks ni usar `npm update`/`pip install -U` para resolver un conflicto. En otro SO cambian rutas/binaries y se requiere validación propia, no una promesa de portabilidad por cambiar `/Scripts` por `/bin`.
+Crear `.venv` solo si no existe; no sobrescribir un entorno vigente. El comando inicial comprueba la versión exacta y los64 bits. El lock actual se preparó para Windows313: no demuestra compatibilidad en Linux/nube. Para instalar sin Internet, añadir `--no-index --find-links` con la carpeta313 aprobada. No regenerar versiones ni usar `npm update`/`pip install -U` para resolver un conflicto.
+
+**Detalle solo para mantenimiento de dependencias:** se conservaron60 versiones. `pip-tools7.5.2` no funciona directamente con `pip26.3`; el lock se generó en un entorno temporal3.13.12 con pip25.3 y restricciones de las versiones originales. Para regenerarlo bajo autorización, reproducir ese compilador aislado y los hashes; no cambiar versiones ni parchear bibliotecas para hacer que arranque. [Acta33](docs/03-estado-actual-y-roadmap.md#33-migracion-controlada-a-python31312-2026-12-01) conserva los detalles.
 
 Preparar configuración local privada con el operador, no copiando ni mostrando secretos del otro host. `app_env`, conexión `ocote_runtime`, claves auth y origen deben corresponder al entorno. El helper no carga `.env` ni actualiza Alembic. Antes de una operación backend/PG autorizada, no por una tarea documental:
 
@@ -543,26 +591,26 @@ Abrir `https://localhost:8443/login`; no `http://localhost:4200` ni `https://127
 | `scripts/` | Helpers locales Bash y sus pruebas con dobles. |
 | `docs/` y `AGENTS.md` | Contratos y evidencia; las actas antiguas conservan su contexto, no sustituyen el estado reciente. |
 
-Stack actual: Angular21/Material/CDK, SCSS, Source Sans3 e iconos locales, ECharts y vis-timeline; FastAPI/Pydanticv2/SQLAlchemy2/psycopg3/Alembic/Python3.12; PostgreSQL18. `pyproject.toml` define dependencias/rangos y el lock fija versiones/hashes. Node no se ejecuta en el cliente de producción.
+**Cómo se organiza, en palabras sencillas:** Angular21 dibuja las pantallas; el servidor Python3.13.12 aplica permisos y reglas; PostgreSQL18 guarda los datos; la capa desktop abre la misma aplicación en una ventana propia. No hay una segunda aplicación con datos diferentes para escritorio. Para el relevo técnico: FastAPI/Pydanticv2/SQLAlchemy2/psycopg3/Alembic, Material/CDK, ECharts y vis-timeline. Node se usa para construir, no para operar el paquete cliente.
 
-Autenticación: JWT RS256 y token CSRF solo en memoria de Angular; refresh en cookie HttpOnly/Secure, no JSON/localStorage. Web Locks más coordinación entre pestañas; sin coordinación falla cerrado. Un401 permite un reintento de sesión controlado; otro401 limpia identidad. Origin/Referer los genera el navegador, no se falsifican. Autorización en servidor por rol **y** alcance antes de consultar/paginar/agregar.
+**Sesiones y permisos:** el navegador conserva el acceso temporal en memoria y usa una cookie protegida para renovar la sesión. Las pestañas coordinan el acceso; si esa coordinación falta, se bloquea. El servidor comprueba rol y departamento/tareas autorizadas, aunque el usuario conozca una dirección o identificador. No guardar accesos en archivos ni bajar la protección HTTPS para solucionar un error.
 
-Bóveda AES-256-GCM: secretos write-only, nonce/AAD y versiones controlados; GET no devuelve plaintext/ciphertext/DEK/raíz. Raíz sellada en Windows mediante DPAPI y ligada a identidad de instancia; firma Ed25519 de release es otra clave y otro propósito. Cuenta SQL `ocote_runtime` para operación; `ocote_migrador` para migraciones autorizadas, jamás el superusuario en runtime. Nube usa `verify-full` y CA/hostname verificados; migración/lock por endpoint directo.
+**Secretos y base:** la bóveda cifra credenciales y no las devuelve al consultar configuración. Windows protege su clave con DPAPI, ligado al usuario y a la instalación. Esa clave es distinta de la que firma las entregas. `ocote_runtime` opera; `ocote_migrador` actualiza bajo autorización. No se utiliza el superusuario para el trabajo diario. Una base externa exige certificado y nombre del servidor verificados.
 
 ### 4.3. Reglas que el relevo no debe romper
 
-1. **Fail-closed:** fallo de permiso, configuración, certificado, antivirus, secreto, versión o identidad no activa un fallback permisivo ni convierte una base caída en virgen.
-2. **Cero semillas de negocio automáticas:** no usuarios/demo/admin, catálogos, calendarios, flags o proveedores inventados. Las decisiones operativas se capturan explícitamente.
-3. **Historia inmutable:** conservar `original_due_date`, `task_history`, `audit_events`, decisiones terminales, cierres y fotos finales. No cambiar fechas de hijos en cascada ni reabrir trabajo cerrado para ocultar un error.
-4. **Comandos y permisos:** códigos/enums/UUID son referencias estables. Las etiquetas españolas no se envían en su lugar. `expected_version`, reason y alcance se validan en servidor;409 conserva/bloquea hasta descarte y recarga.
-5. **Migraciones:** no `create_all`, DDL manual, `stamp head`, truncado o edición de revisiones publicadas. Nueva revisión aditiva, expand/backfill/validate/contract y segunda aplicación no-op comprobada. Fallo conserva mantenimiento y evidencia; preferir fix-forward autorizado, no restore destructivo.
-6. **Archivos protegidos:** respetar los límites vigentes de AGENTS para revisiones0001-0012, helpers históricos, `scripts/`, logos y locks; otra autorización es necesaria para cambiarlos. No copiar data/binarios/secretos al Git, ni usar `git reset --hard`/checkout destructivo para limpiar cambios de otro.
-7. **Windows:** no introducir `powershell.exe` en scripts/herramientas para sortear la política. Usar APIs Win32 permitidas y permisos privados desde creación. No cambiar ACL de carpetas ajenas ni crear amplio y luego fingir privacidad.
-8. **Secretos:** no imprimir contrasenas, `PGPASSWORD`, entorno completo, tokens, DSN o llaves; no pedirlos por chat. Un proceso supervisor autorizado puede pasarlos en memoria/entorno temporal a un hijo y revocarlos después, nunca guardarlos en XML/CLI/logs.
-9. **PostgreSQL propio:** cierre cooperativo con comprobación PID/instante/directorio/puerto/imagen y `pg_ctl fast/wait`; nunca forzar PG, borrar su PID o detener un cluster preexistente. La ausencia de una ventana no demuestra que PG haya terminado.
-10. **Entrega:** misma aplicación y cadena de confianza para Web/desktop; no CMD oculto, runtime de desarrollo adoptado como portable ni EXE publicado por tener tests verdes. No renovar excepciones por documentar o cambiar de fase.
+1. **Detenerse ante dudas:** un error de permisos, certificado, antivirus, versión o identidad no se resuelve quitando protección. Una base que no responde no se considera vacía.
+2. **No inventar datos:** usuarios, catálogos, calendarios, módulos y proveedores se configuran con decisiones reales; no añadir ejemplos al cliente automáticamente.
+3. **Conservar historia:** no borrar fechas originales, auditoría, decisiones, cierres ni evaluaciones finales; tampoco cambiar fechas de tareas hijas automáticamente.
+4. **Respetar permisos y conflictos:** nombres visibles en español no reemplazan identificadores internos. El servidor comprueba rol, alcance y versión; un409 exige conservar, descartar/recargar y decidir, no sobrescribir.
+5. **Actualizar la base de forma controlada:** usar una nueva revisión aprobada y probarla en una copia aislada. No cambiar revisiones publicadas, crear tablas por fuera del proceso ni marcar como aplicado lo que no se ejecutó. Prohibidos `create_all`, DDL manual y `stamp head`.
+6. **Respetar archivos protegidos:** revisiones0001-0012, herramientas históricas, `scripts/`, logos y versiones de bibliotecas requieren sus autorizaciones. No publicar datos/secretos ni deshacer cambios de otra persona para limpiar Git.
+7. **Respetar Windows:** no usar PowerShell para eludir la política. Las carpetas privadas deben serlo desde su creación; no cambiar permisos de carpetas ajenas.
+8. **No exponer secretos:** contraseñas, tokens, conexiones y claves no van por chat, argumentos, archivos de tareas ni logs. Solo el operador los introduce en la entrada privada aprobada.
+9. **Cerrar solo lo propio:** comprobar a quién pertenece cada proceso y pedir un cierre normal. Nunca forzar PostgreSQL, borrar su archivo PID ni apagar un servicio que ya estaba funcionando.
+10. **No confundir prueba con entrega:** Web y desktop usan la misma aplicación verificada. Unas pruebas verdes no aprueban distribución, piloto ni producción; las excepciones no se renuevan automáticamente.
 
-### 4.4. Pruebas y gates: comandos vigentes
+### 4.4. Pruebas: referencia para el responsable técnico
 
 Todos los comandos de este apartado se documentan **desde `ocoteApp`, Git Bash**, pero **no se ejecutaron para crear el manual**.
 
@@ -619,7 +667,7 @@ Validación documental: comprobar un único H1, fences Markdown/JSON válidos, e
 
 ### 4.5. Estado exacto y pendientes
 
-La rama actual es `feature/desktop-app`; `master` existe y, en el corte inspeccionado, está dos commits detrás y sin commits exclusivos frente a la feature. El último commit observado es `9e50362`. Esto es evidencia de Git, no un tag comercial, build firmado o instalación cliente.
+La rama inspeccionada es `feature/desktop-app`, commit `d6ff811`, que registra la migración313. No se da por aprobada una fusión a `master`, una publicación o una instalación cliente. La relación entre ramas se vuelve a consultar antes de publicar; no se conserva como hecho vigente el conteo de commits del manual anterior.
 
 | Superficie | Estado documentado |
 | --- | --- |
@@ -628,19 +676,23 @@ La rama actual es `feature/desktop-app`; `master` existe y, en el corte inspecci
 | Punto3 | Código de bootstrap/instalador offline/Wizard integrado implementado; requiere insumos aprobados y piloto. No hay nuevo EXE autocontenido acreditado. |
 | Orientación | `FormNoteComponent` y `FieldHelpComponent` en formularios, tokens OCOTE, ayudas sin submit, foco/contraste probados localmente. |
 | Punto4 | Implementado y validado localmente según acta32: español/nombres, soporte secundario y campos backend de lectura aditivos. No es pendiente de reprogramación. |
+| Python313 | Migración completada: entorno3.13.12,60 versiones conservadas, scripts y componentes offline separados de312. |
+| Componentes offline | Python3.13.12/Tcl-Tk8.6.15,60 bibliotecas y licencias/inventarios preparados para piloto. Falta aprobación de distribución comercial. |
+| Entrega Web | Scripts maestros reemplazados por el verificador nuevo; versiones en carpetas separadas. Las copias312 antiguas no se actualizan por sí solas. |
 | Código de esquema | Head `20261130_0012`, compatible para upgrade desde0011 o no-op0012. |
 | Base origen | Último inventario documentado0011/72 tablas/12 releases terminales; no se consultó ni actualizó para este manual y no se afirma salud actual. |
-| Gates históricos vigentes de acta32 | Angular252/252, Architect production `success=true`, PG0854/109 omitidas/13 advertencias y Ruff backend; no repetidos en esta tarea. No equivalen a PG1/cliente limpio. |
+| Pruebas locales más recientes, acta33 | Backend863 aprobadas/109 omitidas/13 advertencias;82 pruebas desktop incluidas. Ruff backend y dependencias correctos; sintaxis externa y runtime313 verificados. No repetidos al editar este manual. |
+| Pruebas de pantallas, acta32 | Angular252/252 y construcción de producción aprobadas antes de la migración. No se repitieron aquí ni acreditan instalación cliente. |
 
 Pendientes reales antes de una entrega oficial:
 
-1. Completar runtime CPython/Tk redistribuible limpio, inventario/hash/licencias y wheelhouse real del lock; revisar avisos de seguridad sin cambiar dependencias o excepciones sin autorización.
-2. Corregir y homologar los wrappers Web externos antes de usarlos como guía automática de instalación/actualización; resolver orden de confianza, estado nuevo, TLS/ACL, evidencia de upgrade, restore y despliegue de archivos. No se cambiaron en esta tarea.
-3. Construir un ZIP firmado nuevo con el código autorizado y el bundle/EXE nuevo; no renombrar rc1 ni reutilizar manifiestos. Firma/procedencia reales, pública independiente y Authenticode según la política del proveedor.
-4. Autorizar y ejecutar la validación real0012/actualización/no-op/preservación en destino aislado; no suponer que la base0011 del desarrollador es virgen ni aplicar ahí por tener un manual.
-5. Piloto en PC Windows limpia sin Python ni Internet para instalación desktop, con consentimientos/credenciales humanos; comprobar TLS/CA, estados nuevo/sellado/parcial, evidencias, cierre/reapertura y recuperación. Revisar visualmente Punto4 con datos/roles permitidos en ese piloto y corregir solo hallazgos autorizados.
-6. Homologar, donde se contraten, antivirus, proveedores, SMTP/SSO, supervisor/agente, custodia independiente, copia off-host, restauración y capacidad. No extrapolar mocks o excepciones locales a producción.
-7. Aprobar aceptación, fusionar a `master` y crear/publicar tag oficial y assets correctos por el proceso acordado. La relación actual permitiría estudiar un fast-forward, pero no se hace automáticamente ni se fuerza una rama si cambió. `release.sh --tag` empuja el tag; no fusiona ni publica una Release con assets.
+1. **Proveedor:** aprobar procedencia, distribución y licencias de los componentes313 ya preparados; decidir tratamiento de avisos de seguridad. No repetir su preparación ni alterar versiones sin una razón y autorización nuevas.
+2. **Responsable de entrega:** elegir una versión inédita y generar un ZIP firmado313 con las mejoras actuales. Los rc1/rc2 anteriores no se renombran ni se presentan como313.
+3. **Desarrollador y operador:** autorizar y probar instalación/actualización0012, repetición sin cambios y conservación de datos en un destino aislado. Para migrar una instalación312 existente, aprobar también el paso de intérprete/verificador a313.
+4. **Responsable de escritorio:** compilar el EXE nuevo, aplicar firma Windows cuando la política lo requiera y calcular la huella final. No ejecutado por actualizar este manual.
+5. **Operador del piloto:** probar en PC limpia sin Python/Internet; comprobar asistente, consentimiento HTTPS, evidencias, nombres en español, cierre/reapertura y recuperación, incluidos intentos interrumpidos.
+6. **TI y custodios:** probar Web, antivirus y los servicios externos contratados; disponer supervisor, respaldo fuera del equipo, suplente capacitado y restauración real. Acordar capacidad según usuarios/datos; no vender mínimos inventados.
+7. **Titular del proyecto:** aprobar aceptación y publicación; revisar ramas, fusionar cuando corresponda y publicar versión/archivos correctos. `--tag` solo envía una etiqueta: no fusiona ni publica los archivos automáticamente.
 
 Las excepciones históricas con vencimiento2026-12-24 no se renuevan por este documento ni autorizan productivo. No presentar ausencia de suplente, un certificado autofirmado o vulnerabilidades conocidas como resueltos por generar un SBOM.
 
@@ -653,7 +705,7 @@ Las excepciones históricas con vencimiento2026-12-24 no se renuevan por este do
 | Quiero hacer X | Me posiciono en Y | Terminal | Comando Z | Resultado W |
 | --- | --- | --- | --- | --- |
 | Ver rama/cambios | `ocoteApp` | Git Bash | `git branch --show-current` y `git status --short -- .` | Estado local de Git; no conecta BD. |
-| Preparar Python en clon nuevo | `ocoteApp` | Git Bash | `py -3.12 -m venv backend/.venv` y `backend/.venv/Scripts/python -m pip install --require-hashes -r backend/requirements.lock` | Entorno local; no repetir sobre uno existente. |
+| Preparar Python en clon nuevo | `ocoteApp` | Git Bash | Comprobar versión exacta y ejecutar el bloque de4.1 con `py -3.13` y `--only-binary=:all: --require-hashes` | Entorno3.13.12 de64 bits; no repetir sobre uno existente. |
 | Preparar frontend desde lock | `ocoteApp` | Git Bash | `npm ci` | `node_modules`; no cambia el lock deliberadamente. |
 | Comprobar PG de desarrollo autorizado | `ocoteApp` | Git Bash | `bash scripts/init-dev.sh --check` | Diagnóstico real PG; no documental, no cliente. |
 | Arrancar PG local autorizado | `ocoteApp` | Git Bash | `bash scripts/init-dev.sh` y después `--check` | Desarrollo validado; no migra ni permite retirar PID. |
@@ -667,19 +719,21 @@ Las excepciones históricas con vencimiento2026-12-24 no se renuevan por este do
 | Build producción | `ocoteApp` | Git Bash | `NG_CLI_ANALYTICS=false NG_BUILD_PARALLEL_TS=0 NG_BUILD_MAX_WORKERS=1 node backend/tools/delivery_build.cjs` | `dist/ocote-app/browser` y `architect-result.json`. |
 | Planificar PG1 | `ocoteApp` | Git Bash | Sintaxis `tools.delivery_cut2` de4.4, solo con manifest/plan/autorización nuevos | Captura DPAPI/UUID/gates/recibos privados; no autorización por sí misma. |
 | Crear una autoridad de firma nueva | `ocoteApp` | Git Bash | `PYTHONPATH=backend backend/.venv/Scripts/python -m tools.delivery keygen --directory "$LOCALAPPDATA/OCOTE/release-signing"` | Par nuevo privado; no sobrescribir ni distribuir privada. |
-| Liberar Web | `ocoteApp`, Git limpio | Git Bash | `bash ~/OCOTE-Releases/release.sh v1.2.0` con versión inédita y gates previos | Cuatro archivos en `~/OCOTE-Releases/v1.2.0`; CMD requiere corrección/homologación. |
-| Empaquetar Web directamente | `ocoteApp` | Git Bash | Bloque completo de2.2: `tools.delivery package`, `sign`, `verify-signature` | ZIP/SIG/publica/CMD; no confundir verify con firma. |
+| Preparar entrega Web | `ocoteApp`, Git limpio | Git Bash | `bash ~/OCOTE-Releases/build-web.sh v1.2.0-rc3`, con versión nueva y autorización | Cinco archivos en `~/OCOTE-Releases/v1.2.0-rc3/web/`; todavía requiere piloto/aprobación. |
+| Empaquetar Web directamente | `ocoteApp` | Git Bash | Alternativa avanzada de2.2; verificar clave del comando Web y generar huellas | ZIP, firma, pública, comando Web y huellas; no usar además del generador sobre la misma salida. |
 | Preparar desktop offline | `ocoteApp` | Git Bash | Comando completo de2.3 de `prepare_payload.py` | Payload externo nuevo, inventario/SBOM/ancla; exige insumos aprobados. |
-| Compilar desktop | `ocoteApp` | Git Bash | Comando ISCC de2.3 con `/DDesktopVersion`, `/DOfflinePayload`, `/O` | `OCOTE-Setup.exe` fuera de Git, todavía sujeto a firma/piloto. |
+| Compilar desktop | `ocoteApp`, Git limpio | Git Bash | `bash ~/OCOTE-Releases/build-desktop.sh v1.2.0-rc3`, con insumos/versión aprobados; alternativa Inno en2.3 | EXE y huella en `~/OCOTE-Releases/v1.2.0-rc3/desktop/`; no instala ni ejecuta el EXE. |
 | Comprobar EXE recibido | Carpeta del EXE | `cmd` | `certutil -hashfile OCOTE-Setup.exe SHA256` | Comparación con huella confiable, sin PowerShell. |
 | Instalar desktop nuevo | Carpeta del EXE aprobado | Explorador Windows | Doble clic `OCOTE-Setup.exe`, después icono OCOTE | Bootstrap/Wizard humano y estado privado, no una base existente reinicializada. |
-| Conocer instalación Web por CMD | Carpeta con cuatro archivos | `cmd` | `ocote-cliente.cmd instalar` | Sintaxis existente, **bloqueada para cliente por los problemas de2.4**. |
-| Generar plantillas Web | Carpeta de entrega compatible | `cmd` | `ocote-cliente.cmd plantillas` | `C:\OCOTE\plantillas\operations`; no instala tareas. |
-| Solicitar actualización Web | Carpeta de entrega nueva | `cmd` | `ocote-cliente.cmd actualizar` | Sintaxis existente, requiere corrección/homologación del wrapper y ventana aprobada. |
-| Reabrir tras upgrade válido | Carpeta de entrega correcta | `cmd` | `ocote-cliente.cmd reabrir` | Valida recibo/TLS/instancia y retira mantenimiento solo si todo coincide. |
+| Instalar Web | Carpeta con los cinco archivos recibidos | `cmd` | `ocote-web-instalar.cmd instalar` | Verifica firma/Python antes de preparar la aplicación; necesita requisitos de TI y autorización. |
+| Generar plantillas Web | Carpeta de entrega compatible | `cmd` | `ocote-web-instalar.cmd plantillas` | Carpeta nueva dentro de `C:\OCOTE\plantillas`; TI debe revisar e instalar las tareas. |
+| Solicitar actualización Web | Carpeta de entrega nueva | `cmd` | `ocote-web-instalar.cmd actualizar` | Prepara versión nueva y proceso de2.4; exige procesos detenidos y ventana aprobada. |
+| Reabrir tras actualización válida | Carpeta de entrega correcta | `cmd` | `ocote-web-instalar.cmd reabrir` | Con API nueva en mantenimiento, comprueba resultado, HTTPS e identidad antes de permitir trabajo. |
 | Revisar whitespace | `ocoteApp` | Git Bash | `git diff --check` | Diagnóstico de cambios versionados; no valida por sí solo un archivo nuevo sin seguimiento. |
-| Verificar que este manual sea el único cambio | `ocoteApp` | Git Bash | `git status --short -- .` | Debe mostrar solo `?? MANUAL-MAESTRO-OCOTE.md` al terminar esta tarea. |
+| Revisar cambios del manual | `ocoteApp` | Git Bash | `git status --short -- .` y `git diff -- MANUAL-MAESTRO-OCOTE.md` | Solo se edita este documento; puede aparecer modificado, sin seguimiento o no aparecer si Git lo excluye. No cambiar exclusiones automáticamente. |
 
 ### Cierre documental
 
-Este archivo es una fotografía temporal del código y de sus límites, no una certificación de instalación ni una autorización para probar los comandos anteriores. Para una operación futura volver a validar versión, locks, wrappers, ancla pública, permisos, cuenta Windows y runbook aplicable. Ante contradicción, conservar estado y evidencia y solicitar la decisión correspondiente; nunca improvisar una opción del CLI o completar un dato real con un ejemplo de este manual.
+**En resumen:** Python313 y los componentes de prueba están preparados; la entrega firmada313, el EXE nuevo, el piloto y la aprobación del cliente siguen siendo pasos separados. Esta actualización solo cambia el manual: no instaló, compiló, firmó, publicó ni conectó una base de datos.
+
+Antes de operar, el responsable confirma versión, bibliotecas, firma, permisos, cuenta Windows y procedimiento aplicable. Si hay un error o una contradicción, conserva datos y registros y pide la decisión correspondiente. No inventa contraseñas, personas, rutas ni opciones para continuar.

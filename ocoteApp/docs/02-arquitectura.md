@@ -1,5 +1,19 @@
 # OCOTE: arquitectura y modelo de datos
 
+### Arquitectura Vigente Y Fronteras De Confianza (2026-12-01)
+
+En palabras sencillas: Angular21 presenta las pantallas, Python3.13.12 aplica reglas/permisos y PostgreSQL18 guarda los datos. El escritorio abre esa misma aplicacion, no una segunda base ni un backend duplicado. [Acta33](03-estado-actual-y-roadmap.md#33-migracion-controlada-a-python31312-2026-12-01) gobierna el runtime; [entrega17](05-paquetizacion-instalacion-y-actualizaciones.md#17-entrega-vigente-con-python31312-2026-12-01) gobierna empaquetado/rutas actuales. Los bloques fechados anteriores conservan evidencia y contratos de su incremento, con312 sustituido como requisito operativo.
+
+**Runtime:** >=3.13,<3.14 en pyproject y Ruff py313; herramientas/builder/scripts externos comprueban CPython3.13.12 x64 exacto.60 pins originales/lock con hashes Windows313, sin deps nuevas. Compilador del lock aislado3.13.12/pip25.3 por incompatibilidad pip-tools7.5.2/pip26.3, no parchear dependencias. Linux/nube y otros parches requieren validacion propia.
+
+**Cadena de confianza:** firma Ed25519/ancla publica aprobada, manifest/arbol y target se verifican antes de extraer/importar aplicacion. Web exige Python/cryptography confiables previos y guarda cada version en C:/OCOTE/versions/hash/release, con perfil/estado/TLS fuera de esa version. Desktop incluye Python/Tk/wheels en el bundle aprobado; no necesita Python previo ni descarga al abrir el icono. Runtime/inventario ocote-python313-tk-v1/python313.dll y parche exacto; no mezclar312 ni reutilizar rc2 como313. Firma del ZIP no sustituye firma/procedencia del EXE.
+
+**Permisos Windows:** mkdir(mode=0o700) en313 puede crear OWNER RIGHTS (S-1-3-4). El verificador obtiene propietario real y DACL; admite esa ACE solo si el propietario coincide con el SID actual. SYSTEM/Administradores conservados, propietario distinto/Everyone siguen rechazados. No reparacion de ACL ajenas ni relajacion para sortear fallos. Creacion privada de evidencias/TLS y pruebas nativas de rechazo conservadas.
+
+**Negocio y esquema:** head de codigo20261130_0012, doce revisiones inmutables; ultimo origen conocido0011/72/12, sin consulta nueva. Campos de nombres son lecturas autorizadas aditivas, no endpoints/permisos ni cambios de escritura. Mantener sesiones/CSRF/Web Locks, control de version/409, roles SQL separados, boveda AEAD/DPAPI y preservacion de originales/historia/finales. Upgrade y paso312->313 requieren plan/restore aislado/aprobacion; una base no disponible nunca es virgen.
+
+**Estado de verificacion:** PG0863/109 omitidas/13 advertencias,82 desktop incluidas y Ruff/pip aprobados en acta33. Insumos313/Tcl-Tk8.6.15/wheels/licencias preparados para piloto; ZIP313/EXE/host cliente/recuperacion/proveedores reales pendientes. Esta pasada solo alinea documentos; no acredita nuevos gates ni instala servicios.
+
 ### Bootstrap Desktop Y Raiz De Confianza Offline (2026-12-01)
 
 [Contrato16](05-paquetizacion-instalacion-y-actualizaciones.md#16-instalador-desktop-autosuficiente-y-offline-2026-12-01) separa bootstrap confiable de aplicacion: el EXE aprobado distribuye CPython3.12/Tk, verificador criptografico y dependencias preinstaladas offline en release, sin modificar tools.delivery. Entrada -I -S -B valida inventario completo vinculado al ancla incluida; habilita solo la ruta necesaria del verificador, comprueba Ed25519/ZIP y despues site/aplicacion. La huella incluida detecta corrupcion, no reemplaza procedencia/firma independiente del EXE ni autentica al propio interprete frente a un atacante del mismo usuario. ZIP solo se extrae a version nueva privada o se reutiliza tras comparar su arbol exacto/recibo; Python/Tk/licencias/componentes y todos los archivos del runtime quedan en SBOM CycloneDX1.6/inventario. Setup desktop usa create_setup_app y RuntimeDispatch existentes, no CLI web setup ni CMD oculto; captura propiedad PG desde prepare y conserva cierre cooperativo. Estado/TLS fuera del release, Win32 DACL al crear, CA privada separada del servidor, consentimiento CurrentUser explicito y nueve rutas atomicas. No cambios de API/esquema/lock ni nuevas dependencias, no PG1/SQL real; ver [acta31](03-estado-actual-y-roadmap.md#31-bootstrap-e-instalador-desktop-offline-2026-12-01).
@@ -150,16 +164,16 @@ F3: configuracion compartida y locks departamento -> usuarios UUID ordenados -> 
 
 | Area          | Decision objetivo                                                               | Restriccion                                                                                            |
 | ------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Frontend      | Angular 18.2 standalone, SPA sin SSR, SCSS y Material 3 custom                  | Node compatible con Angular 18; seguridad/soporte pendiente D07                                        |
+| Frontend      | Angular21 standalone, SPA sin SSR, SCSS y Material 3 custom                     | Node y peers del lock aprobados; no actualizacion automatica ni renovacion de D07                      |
 | Interaccion   | Angular Animations, CDK drag-drop, vis-timeline                                 | Alternativa teclado al drag; Timeline de lectura/formulario                                            |
 | Graficas      | Apache ECharts mediante ngx-echarts                                             | Validar peers y API con versiones del lockfile, no asumir compatibilidad por estar instalados          |
-| API           | Python 3.12, FastAPI, Pydantic v2                                               | DTOs estrictos separados de modelos ORM                                                                |
+| API           | Python3.13.12 x64, FastAPI, Pydantic v2                                         | DTOs estrictos separados de modelos ORM; lock Windows313, otros SO no homologados                       |
 | Persistencia  | SQLAlchemy 2.0.x sincrono, psycopg 3 y Alembic                                  | Endpoints de acceso sincrono `def` o ejecucion en threadpool; no bloquear event loop                   |
 | BD            | Desarrollo 18.4/cluster 18; cliente PostgreSQL 18 local/contenedor o gestionado | Probar minor/proveedor y btree_gist; otra mayor requiere decision y homologacion, no editar PG_VERSION |
 | Base objetivo | Nombre exacto ocoteAppDatabase, incluidas mayusculas                            | init-dev solo desarrollo loopback; aprovisionamiento cliente separado y autorizado                     |
 | Seguridad     | Argon2id y JWT access/refresh con rotacion                                      | Sin contrasenas reversibles ni tokens en localStorage                                                  |
 | Despliegue    | Reverse proxy HTTPS, SPA estatica, FastAPI y PostgreSQL privado                 | Mismo origen; la LAN no se considera confiable                                                         |
-| Tema          | Tokens canonicos SDD/paletas M3 completas aplicados en F4                    | Sass publico18.2; no variables privadas, mapas incompletos ni otras versiones                           |
+| Tema          | Tokens canonicos OCOTE/paletas M3 conservados en Angular21                     | APIs Sass publicas de la version instalada; el diseno18.2 anterior es antecedente, no otro tema         |
 
 ### Vista logica
 

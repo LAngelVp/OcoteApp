@@ -1,5 +1,22 @@
 # OCOTE: estado actual y roadmap
 
+### Estado Vigente Y Como Leer Las Actas (2026-12-01)
+
+Para saber que hacer hoy, empezar por [acta33](#33-migracion-controlada-a-python31312-2026-12-01), [entrega17](05-paquetizacion-instalacion-y-actualizaciones.md#17-entrega-vigente-con-python31312-2026-12-01) y [entorno vigente](04-entorno-y-portabilidad.md#entorno-operativo-vigente-python31312-2026-12-01). Las actas conservan el resultado de cada fecha: un pendiente antiguo no reabre una fase ya cerrada ni convierte su permiso administrativo en vigente. No se reescriben hashes, conteos ni evidencias de F1-F12/F7.
+
+| Superficie | Situacion vigente documentada |
+| --- | --- |
+| Runtime | Python3.13.12 x64/Tcl-Tk8.6.15,60 versiones conservadas y lock Windows313 con hashes; compilador pip-tools aislado con pip25.3. |
+| Mejoras de escritorio y presentacion | Puntos1/2/3/4 y ayuda de formularios implementados; no pendientes de reprogramacion general. |
+| Componentes offline |60 wheels/runtime limpio/licencias/inventarios en offline-inputs/python31312, separados de312; preparados para piloto, no redistribucion homologada. |
+| Entrega Web | Generador actual entrega cinco archivos en version/web; ocote-web-instalar.cmd verifica firma/target antes de extraer. release.sh y ocote-cliente.cmd maestros delegan al flujo nuevo. |
+| Entrega desktop | Generador prepara/compila a version/desktop; requiere ZIP313 nuevo e insumos aprobados. No nuevo EXE acreditado por esta alineacion. |
+| Codigo y origen | Head de codigo0012/doce revisiones; ultimo origen documentado0011/72 tablas/12 releases terminales, sin medicion ni apply nuevos. |
+| Gates mas recientes | Acta33: PG0863 aprobadas/109 omitidas/13 advertencias,82 desktop incluidas/Ruff/pip aprobados. Angular252/Architect aprobados en acta32 anterior; no repetidos por docs. |
+| Lo que falta | Aprobar redistribucion/riesgos, ZIP firmado313/EXE, ensayo real0012/actualizacion/paso de cliente312 a313, piloto limpio y recuperacion/proveedores/custodia/supervisor/capacidad reales. |
+
+Esta alineacion es documental: no build, firma, instalacion, PG1/SQL, administracion, servicios, nuevos permisos ni renovacion de excepciones. El [manual](../MANUAL-MAESTRO-OCOTE.md) explica esos pasos por tipo de usuario; no es una autorizacion para ejecutarlos.
+
 ## 33. Migracion Controlada A Python3.13.12 (2026-12-01)
 
 **Runtime operativo migrado en feature/desktop-app por autorizacion explicita del titular.** Fase1 sin cambios del repo: Git limpio, CPython corporativo3.13.12 x64 localizado, Tk8.6.15 funcional y60 wheels binarias de los pins existentes verificadas contra hashes oficiales PyPI/no yanked. Instalacion temporal estricta e imports xmlsec/psycopg/lxml/cryptography/pydantic-core/Pillow/argon2/SQLAlchemy/SAML/LDAP/Authlib aprobados, sin SQL.

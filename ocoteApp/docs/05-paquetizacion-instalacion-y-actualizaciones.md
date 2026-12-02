@@ -1,5 +1,75 @@
 # OCOTE: paquetizacion, instalacion y actualizaciones
 
+## 17. Entrega Vigente Con Python3.13.12 (2026-12-01)
+
+Esta seccion alinea las instrucciones operativas con [acta33](03-estado-actual-y-roadmap.md#33-migracion-controlada-a-python31312-2026-12-01) y [la guia desktop](../desktop/README.md). Sustituye referencias anteriores a Python312, cuatro archivos Web y wrappers antiguos; conserva las actas y resultados de sus fechas. La [seccion7](#7-actualizacion-controlada) sigue siendo la fuente unica del protocolo de actualizacion. Actualizar estos documentos no autoriza construir, firmar, instalar, publicar, conectar PostgreSQL ni reutilizar capturas administrativas.
+
+### Requisitos Y Estado Actual
+
+- Windows de64 bits, Python3.13.12 exacto para las herramientas y el runtime incluido. pyproject permite >=3.13,<3.14 y Ruff usa py313; el builder y los scripts externos comprueban el parche3.13.12. Otro SO o parche requiere validacion propia.
+- Las60 versiones de bibliotecas se conservaron. El lock se regenero con hashes de wheels Windows313 y se instala con --require-hashes/--only-binary, sin compilar fuentes ni actualizar versiones. No acredita compatibilidad Linux/nube.
+- Python3.13.12/Tcl-Tk8.6.15,60 wheels, licencias e inventarios ya estan preparados para pruebas en OCOTE-Releases/offline-inputs/python31312. No se mezclan con312. Procedencia/redistribucion, piloto y operacion cliente siguen pendientes; pilot_only=true y production_approved=false no se cambian para saltar esa aprobacion.
+- El codigo incluye doce revisiones y head20261130_0012. Ultimo origen documentado0011/72 tablas/12 releases terminales; no se consulto para esta alineacion. Upgrade0011->0012 o no-op0012 requiere el protocolo y una autorizacion nueva, no otro Setup sobre origen.
+- Puntos1/2/3/4 y orientacion de formularios estan implementados. Los nombres espanoles no reemplazan UUID/codigos en comandos ni amplian permisos. Pruebas locales mas recientes: PG0863 aprobadas/109 omitidas/13 advertencias,82 desktop incluidas, Ruff backend/pip aprobados; no se repiten por editar documentos.
+- pip-tools7.5.2 no funciona con la API interna de pip26.3. El lock se compilo en un entorno aislado3.13.12/pip25.3, conservando el pin pip26.3 del proyecto; regeneraciones autorizadas deben reproducir ese compilador y las restricciones de los pins originales, no parchear dependencias.
+
+### Construir Una Entrega
+
+Comandos para una operacion futura autorizada, desde ocoteApp en Git Bash, con Git limpio, claves aprobadas y una version nueva. v1.2.0-rc3 es solo ejemplo; comprobar que no exista antes de usarla:
+
+```bash
+bash ~/OCOTE-Releases/build-web.sh v1.2.0-rc3
+```
+
+Salida: OCOTE-Releases/v1.2.0-rc3/web/, con **cinco archivos**: ocote-v1.2.0-rc3.zip, su .zip.sig, ocote-release-public.pem, ocote-web-instalar.cmd y SHA256SUMS.txt. Los primeros cuatro permiten instalar; el quinto registra huellas. Publica/fingerprint y huellas se confirman por un canal independiente. release.sh delega a build-web.sh; ambos aceptan version y --tag, **no --postgres-dir**. Cuando crean un ZIP nuevo incluyen database/postgres mediante tools.delivery package. Solo ese CLI directo permite elegir u omitir --postgres-dir. No copiar data/logs/secretos.
+
+```bash
+bash ~/OCOTE-Releases/build-desktop.sh v1.2.0-rc3
+```
+
+Salida: OCOTE-Releases/v1.2.0-rc3/desktop/, con OCOTE-Setup.exe y su huella. El generador comprueba ZIP/insumos y compila Inno; no instala ni ejecuta el EXE. Los insumos piloto solo permiten versiones de prueba con sufijo. Web y desktop pueden compartir el ZIP de una version compatible, pero cada salida debe ser nueva. La suite Angular completa sigue siendo un gate previo aparte; reutilizar un ZIP exige firma/target/capacidad verificados, no reemplaza esas revisiones. --tag requiere permiso propio y solo envia una etiqueta Git: no fusiona ramas ni publica assets automaticamente.
+
+Builder desktop exige inventario ocote-python313-tk-v1/python_version=3.13.12, python313.dll, arbol exacto/licencias, wheels completas y ZIP firmado que declare python=3.13.12. Sonda Python exacto/x64/Tcl/imports/pip check antes de emitir payload final. Inno exige DLL313; archivo faltante, building.json o failed.json bloquean. Originales312 y rc1/rc2 anteriores se conservan; no renombrar ni reetiquetar como313. Las instrucciones manuales vigentes estan en [desktop/README](../desktop/README.md#preparar-y-compilar-ocote-setupexe).
+
+### Instalar Web Y Mantener Las Rutas
+
+TI prepara una cuenta Windows persistente, Python3.13.12 x64 y cryptography confiable **antes** de verificar la entrega, ademas de HTTPS, PostgreSQL y permisos. El bootstrap no instala su verificador desde un ZIP sin autenticar. En cmd, dentro de la carpeta recibida con un solo ZIP:
+
+```bat
+ocote-web-instalar.cmd instalar
+```
+
+Comprueba ancla/firma/integridad/target antes de extraer a una carpeta por version y preparar sus bibliotecas. ocote-cliente.cmd maestro solo delega al nuevo comando y lo necesita junto a el; las copias antiguas de entregas312 siguen siendo historicas. Estado nuevo inexistente antes de Setup, administrador/contrasenas/emparejamiento humanos, sin seeds. No borrar estado parcial para repetir la instalacion.
+
+| Ubicacion Web por defecto | Funcion |
+| --- | --- |
+| C:/OCOTE/versions/<hash-manifest>/release | Aplicacion verificada; su Python esta en backend/.venv/Scripts/python.exe. No una carpeta fija app. |
+| C:/OCOTE/web-profile.json | Rutas e identidad de la instalacion; no inventarlas ni editar estado a mano. |
+| C:/OCOTE/delivery/<hash-manifest> | Copia persistente del ZIP/firma/publica. |
+| C:/OCOTE/state y tls | Estado privado separado de versiones y certificados; no crear state antes de Setup. |
+| C:/OCOTE/logs | Logs tecnicos privados, sin credenciales. |
+| C:/OCOTE/evidencia-upgrade/<UUID>/complete.json | Recibo de un intento nuevo, nunca carpeta fija reutilizada. |
+| C:/OCOTE/pending-update.json | Actualizacion pendiente hasta reapertura verificada; no borrarlo para reintentar. |
+| C:/OCOTE/plantillas/<UUID>/operations | Plantillas nuevas para revision de TI; generarlas no instala tareas. |
+
+OCOTE_WEB_HOME elige carpeta privada antes de instalar (default C:/OCOTE); ORIGIN/PORT/BEHIND_PROXY, con prefijo OCOTE_WEB_, definen juntos origen HTTPS y puerto interno del proxy aprobado. OCOTE_WEB_WHEELHOUSE permite --no-index/--find-links con todas las wheels aprobadas; sin ella se descargan bibliotecas de PyPI, nunca automaticamente al abrir el icono desktop. OCOTE_WEB_PG_BIN selecciona binarios aprobados para actualizar si no vienen en el paquete. Para localhost el bootstrap usa CA distinta del servidor y no instala confianza Web automaticamente; dominio empresarial/TLS/red/supervisor los prepara TI. Ver [entorno vigente](04-entorno-y-portabilidad.md#entorno-operativo-vigente-python31312-2026-12-01).
+
+### Actualizar Sin Perder Datos
+
+El proceso nuevo prepara la aplicacion313 en otra carpeta de version, conserva la anterior y aplica la seccion7: aprobar ventana/responsable, detener API y procesos que escriben, autenticar respaldo cifrado y comprobar restore aislado, actualizar destino autorizado, verificar preservacion y guardar recibo. El comando no detiene procesos por fuerza ni inicia automaticamente la API nueva.
+
+```bat
+ocote-web-instalar.cmd plantillas
+ocote-web-instalar.cmd actualizar
+ocote-web-instalar.cmd reabrir
+```
+
+Estas tres ordenes son referencias para momentos distintos, **no un bloque para ejecutar consecutivamente**. plantillas solo genera archivos; actualizar exige estado sellado/escritores detenidos/version nueva y genera UUID/recibo propios; antes de reabrir TI inicia la API de la nueva carpeta en mantenimiento, usando rutas del perfil/salida. reabrir valida recibo autenticado, instancia, artefacto y salud HTTPS antes de retirar mantenimiento. Fallo conserva estado/evidencia. Paso de una instalacion312 existente a313 necesita plan compatible y pruebas propias del verificador/interprete; no se acredita por la migracion local ni se cambian a mano perfiles/claves.
+
+### Pendientes Para El Cliente
+
+Aprobar redistribucion y riesgos; construir un ZIP firmado313 nuevo y EXE; autorizar pruebas reales0012/actualizacion/no-op/preservacion y piloto en PC limpia sin Python/Internet; homologar Web, antivirus/proveedores contratados, supervisor, custodia independiente, copia fuera del equipo y recuperacion. Firma Ed25519 no firma el EXE Windows: Authenticode y huella final corresponden al proceso del proveedor. No nuevos gates/SQL/servicios por esta pasada documental, ni renovacion de excepciones2026-12-24.
+
 ## 16. Instalador Desktop Autosuficiente Y Offline (2026-12-01)
 
 [Acta31](03-estado-actual-y-roadmap.md#31-bootstrap-e-instalador-desktop-offline-2026-12-01)/[procedimiento de build](../desktop/README.md#preparar-y-compilar-ocote-setupexe). Autorizacion del Punto3 tras cierre de Puntos1/2, sin iniciar Punto4 ni PG1/origen. Sustituye para el instalador nuevo los requisitos historicos de Python del sistema/estado sellado previo de contrato14, sin alterar tools.delivery, su CLI web/servidor o el protocolo de actualizacion. No se copia ni invoca ocote-cliente.cmd desde escritorio.
@@ -48,7 +118,7 @@ Solo Administrador usa PUT /api/v1/admin/integrations/{kind}, POST /test y POST 
 
 Evidencia conserva extension/tamano BD/MIME/firma basica; imagenes de logos se verifican/recodifican con Pillow y CSV/XLSX conservan parser/limites propios. Metadatos de archivos incluyen validation_mode, antimalware_verified y validation_label; scan_version inicia ClamAV, WindowsDefender o StructuralOnly y evidencia scan_engine coincide. Salud avisa escaneo antimalware desactivado; errores de validacion se registran sin contenido/rutas/password. Fallo/amenaza/error/timeout del motor elegido nunca habilita formato automatico. La prueba Defender actual ejecuta una sonda limpia para verificar disponibilidad; no acredita deteccion real por una prueba simulada ni instala/actualiza el motor del SO.
 
-Los flags de tools.delivery y la entrega de cuatro archivos permanecen iguales. Para release.sh usar version nueva v1.2.0 y --postgres-dir cuando se ofrece Local; el package incluye0012 y su matriz firmada. Para ocote-cliente.cmd conservar --execute/quietud/backup/UUID/receipt/CA/identidad y paso separado de reopen; --pg-bin mantiene su default solo del arbol firmado coincidente. Inspeccion estatica de wrappers locales no detecto hardcodes0011/once revisiones ni ClamAV; no se modificaron ni ejecutaron. No hay requisito nuevo de instalar ClamAV, pedir rutas de MpCmdRun o activar StructuralOnly automaticamente. Si otra copia del wrapper fija heads, verifica once archivos o interpreta schema_change=false, debe adaptarse y probarse antes de entregar. v1.1.0/manifests/evidencias anteriores no se sobreescriben.
+Los argumentos del CLI tools.delivery se conservan; la entrega vigente de seccion17 contiene cinco archivos Web. build-web.sh/release.sh aceptan version nueva y --tag autorizado, no --postgres-dir: esa opcion pertenece al CLI package, que incluye0012 y su matriz firmada. ocote-web-instalar.cmd conserva confianza/quietud/backup/UUID/recibo/CA/identidad y paso separado de reabrir; ocote-cliente.cmd maestro solo delega. --pg-bin tiene default unicamente desde el arbol firmado coincidente. La inspeccion original de acta28 no modifico ni ejecuto wrappers; su reemplazo posterior se registro en acta33. No requisito nuevo de ClamAV, rutas libres de MpCmdRun ni StructuralOnly automatico. Otras copias antiguas requieren plan/adaptacion/pruebas antes de entregar; no se sobreescriben v1.1.0/manifests/evidencias anteriores.
 
 Gates locales: PG0 766/109 omitidas/13 advertencias, Angular239/239/Architect434.15kB/Ruff/pip; [acta28](03-estado-actual-y-roadmap.md#28-validacion-de-archivos-y-revision0012-2026-11-30). Nueva instalacion/migracion0012 en host limpio requiere otra autorizacion de operacion y gates reales; no promocion automatica por estos resultados.
 
@@ -64,7 +134,7 @@ Runtime Local portable inicia ordenadamente su cluster firmado antes de API/work
 
 ### Parametros Para Release Y Cliente
 
-Desde la raiz fuente, con build Architect aprobado, release.sh puede anadir exclusivamente --postgres-dir al comando package existente. El directorio indicado debe contener bin/lib/share nuevos del proveedor, no un cluster. El empaquetador lo lee, no ejecuta binarios PostgreSQL; debe revisarse su procedencia/licencias antes de distribuirlo.
+Desde la raiz fuente, con build Architect aprobado, el CLI tools.delivery package acepta --postgres-dir. release.sh/build-web.sh no aceptan esa bandera externa: al crear el ZIP usan database/postgres en su comando interno. El directorio indicado al CLI debe contener bin/lib/share aprobados del proveedor, no un cluster. El empaquetador lo lee, no ejecuta binarios PostgreSQL; revisar procedencia/licencias antes de distribuirlo.
 
 ```bash
 PYTHONPATH=backend backend/.venv/Scripts/python -m tools.delivery package --build dist/ocote-app/browser --postgres-dir database/postgres --output __RELEASE_NUEVO__.zip
@@ -72,7 +142,7 @@ PYTHONPATH=backend backend/.venv/Scripts/python -m tools.delivery package --buil
 
 Omitir --postgres-dir genera la variante sin runtime; no se autodetecta database/postgres. Cada archivo portable queda como componente file de CycloneDX con SHA256 exacto, ademas de1034 componentes lock; identidad por contenido no es version/procedencia homologada del proveedor. verify exige cobertura SBOM/manifest completa y el mismo proceso sign/verify-signature de seccion11. No copiar data/logs/backups/exports ni un lock de arranque;1583 rutas previas se retiraron del indice solo por autorizacion visible y .gitignore se reactivo, conservando disco.
 
-ocote-cliente.cmd mantiene los argumentos explicitos de confianza/estado/origen; no agrega credenciales SQL ni comandos initdb/pg_ctl. Desde backend del paquete nuevo extraido, para **un cliente nuevo autorizado**, el contrato de CLI es:
+El comando actual ocote-web-instalar.cmd gestiona confianza/estado/origen mediante perfil privado; ocote-cliente.cmd maestro solo delega y no se entrega solo. No agrega credenciales SQL en argumentos ni comandos initdb/pg_ctl libres. Despues de verificar/extraer el paquete por un bootstrap confiable, desde backend y para **un cliente nuevo autorizado**, el contrato del CLI directo sigue siendo:
 
 ```text
 python -m tools.delivery setup --state "__ESTADO_NUEVO_PRIVADO_FUERA_DEL_RELEASE__" --origin "__ORIGEN_HTTPS_APROBADO__" --artifact "__RELEASE_NUEVO__.zip" --signature "__RELEASE_NUEVO__.zip.sig" --public-key "__ANCLA_INDEPENDIENTE__.pem" --behind-approved-proxy
@@ -91,7 +161,7 @@ upgrade conserva todos sus argumentos/confirmaciones de seccion10-11. --pg-bin a
 
 ### Comandos De Construccion Y Confianza
 
-Desde la raiz fuente, PYTHONPATH=backend; en paquete extraido, ejecutar desde backend con Python3.12 aprobado. La clave privada pertenece a ingenieria de release y **no se entrega al servidor cliente**. Los siguientes valores __...__ son campos obligatorios a reemplazar por el operador, no destinos/identidades ya aprobados. No ejecutar estos comandos de instalacion en el origen del desarrollador.
+Desde la raiz fuente, PYTHONPATH=backend; en paquete autenticado/extraido, ejecutar desde backend con Python3.13.12 x64 aprobado. La clave privada pertenece a ingenieria de release y **no se entrega al servidor cliente**. Los siguientes valores __...__ son campos obligatorios a reemplazar por el operador, no destinos/identidades ya aprobados. No ejecutar estos comandos de instalacion en el origen del desarrollador. Las pruebas de Etapa2 conservan su version historica; requisitos actuales en seccion17.
 
 ```text
 python -m tools.delivery keygen --directory __DIRECTORIO_NUEVO_PRIVADO_FUERA_DEL_GIT_ROOT__
@@ -106,7 +176,7 @@ package exige recibo Architect success/production y hashes exactos del dist; si 
 
 ### Procedimiento De Reapertura
 
-1. Drenar escritores y completar upgrade firmado aprobado; guardar complete.json/backup verificado y state/maintenance.json bajo ACL privada. No usar recibos historicos sin MAC ni fabricar verified_at. El nuevo upgrade es compatible solo0011->0011 y conserva datos/raiz/admin, no aplica una revision nueva.
+1. Drenar escritores y completar upgrade firmado aprobado; guardar complete.json/backup verificado y state/maintenance.json bajo ACL privada. No usar recibos historicos sin MAC ni fabricar verified_at. Etapa2 original probo0011->0011; codigo actual admite0011->0012 y no-op0012 con preservacion/restore previo, sin autorizar su ejecucion por esta guia. Para instalacion312->313 tambien se aprueba el plan de interprete/verificador; no cambiar estado a mano.
 2. Arrancar API nueva desde release firmado/estado sellado y workers bajo mantenimiento. El runtime distribuible nuevo responde503 a negocio mientras exista **state/maintenance.json**, pero permite health/live y health/ready monitor autenticado para probar componentes; el proxy tambien cerca escrituras. No bajar Secure/TLS ni quitar marker para probar ready. El marcador legacy backend/.local/maintenance.json sigue bloqueando ready; no se omite ni se borra como bypass, requiere contingencia de ese perfil.
 3. Verificar origen HTTPS y CA real, instancia esperada y clave publica independiente. reopen lee bootstrap/raiz local existente (no captura), autentica recibo HMAC, SHA de marker/paquete/manifest, release/request_id/head/backup, GET live200/ready autenticado200 y cabeceras X-OCOTE-Instance/Head/Manifest. Cualquier fallo deja marcador; no SQL ni parada de procesos.
 4. Reopen registra intent y despues archiva marker en el directorio de evidencia del upgrade/reopened-maintenance.json y emite reopen.json con operador/fecha/request_id/hash/salud. Mantener ambos directorios en el mismo volumen para rename atomico; si falla recibo final restaura marker y exige investigar. El proxy/supervisor debe observar ese marcador o aplicar su aprobacion de apertura solo tras recibo, no por una pantalla de login.
@@ -133,9 +203,9 @@ python -m tools.delivery record-restore --proof __RECIBO_RESTORE_VERIFICADO__.js
 
 1. Obtener nueva autorizacion del host/ventana/modalidad/destinos y responsable; decidir remediacion o aceptacion de21 moderadas npm y2 avisos setuptools, con vencimiento y exposicion explicitos. Si se remedia, pedir permiso antes de cambiar locks/pin de build y reconstruir/repetir gates, no trasladar la excepcion local al cliente.
 2. Aprobar identidad de firma/custodios y canal independiente del ancla publica. Firmar artefacto candidato exacto con clave real protegida fuera del repo; entregar ZIP/SIG/SBOM/fingerprint, sin privados. La firma de prueba de esta etapa no se promociona como identidad autorizada.
-3. Preparar Windows x64/Python3.12/PG18 por TI y DBA, roles/base exacta/btree_gist/red/CA/cuotas, wheels offline aprobados por SO desde hashes de lock, cuenta dedicada/ACL y perfil DPAPI persistente. No init-dev del desarrollador, fallback local ni reusar su cluster/secretos. No instalar dependencias desde Internet al arrancar: aprovisionar wheelhouse separado y ejecutar pip install --no-index --find-links __WHEELHOUSE__ --require-hashes -r requirements.lock bajo cambio aprobado.
+3. Preparar Windows x64/Python3.13.12/PG18 por TI y DBA, roles/base exacta/btree_gist/red/CA/cuotas, wheels offline Windows313 aprobadas por hashes, cuenta dedicada/ACL y perfil DPAPI persistente. Python y cryptography confiable antes de autenticar Web; desktop los incluye solo en el EXE aprobado. No init-dev del desarrollador, fallback local ni reusar cluster/secretos. Aprovisionar wheels separadas e instalar --no-index --find-links __WHEELHOUSE__ --only-binary=:all: --require-hashes bajo cambio aprobado; no descargar dependencias al arrancar.
 4. Verificar firma con ancla independiente antes de extraer en release nuevo; validar el arbol con el CLI del paquete. Configurar DNS/proxy/certificado HTTPS real/puerto interno y directorios persistentes separados (estado/logs/evidencias/backups). No confianza global o --ignore-certificate-errors. Completar contactos titular/suplente/referencias de aprobacion, sin datos demo.
-5. Ejecutar install.cmd con --state __DIRECTORIO_NUEVO__ --origin __HTTPS__ --port __PUERTO_INTERNO__ --behind-approved-proxy --artifact __ZIP__ --signature __SIG__ --public-key __ANCLA__. Usar la misma cuenta Windows aprobada para setup/runtime/workers, no cambiar usuario despues de sellar. Emparejar/probar ambos roles/instalar0011/no-op/admin elegido y comprobar bloqueo posterior; conservar recibos. Nunca apuntar al ocoteAppDatabase del desarrollador.
+5. Preparar las variables OCOTE_WEB_HOME/ORIGIN/PORT/BEHIND_PROXY y usar ocote-web-instalar.cmd instalar, segun seccion17; no pasarle banderas del CLI antiguo ni crear state anticipadamente. Usar la misma cuenta Windows aprobada para setup/runtime/workers. Emparejar/probar ambos roles/instalar codigo0012/no-op/admin elegido y comprobar bloqueo posterior en destino nuevo autorizado; conservar recibos. Nunca apuntar al ocoteAppDatabase del desarrollador. El acceso desktop utiliza su Wizard incluido, no CMD oculto.
 6. Configurar funcionalidad real por admin/UI, sin seeds/autoactivacion, y ejecutar E2E navegador con certificado confiable/RBAC/CSRF/Web Locks/errores409 y flujos reales autorizados. Integraciones/ClamAV/almacenamiento/agente que se usen deben homologarse con pruebas positivas y negativas antes de cargas o datos reales.
 7. Completar/importar tareas nativas, comprobar reboot/autorestart/worker maintenance/idempotencia/log rotation/alertas sin elevar runtime, backup cifrado off-host y restore aislado medido con ambos custodios; ensayar update firmado y reopen positivo/negativo conservando datos/raiz/historia. Cualquier fallo conserva mantenimiento/evidencia y exige contingencia aprobada, no reset o restore sobre origen.
 8. Firmar acta de aceptacion cliente con version/commit/hash/ancla/instancia/modalidad/RPO-RTO medidos/proveedores/custodia/soporte y limites. Solo entonces considerar promocion productiva bajo autorizacion propia. Ninguno de esos pasos se ejecuta por el cierre local Etapa2.
