@@ -299,9 +299,10 @@ def dispose_application(app):
 
 def start_server(arguments):
     import uvicorn
-    from app.core.evidence import private_root
     from fastapi import HTTPException
     from fastapi.responses import FileResponse
+
+    from app.core.evidence import private_root
     from tools.delivery_runtime import runtime_app
 
     if "PGPASSWORD" in os.environ:
