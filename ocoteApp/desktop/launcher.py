@@ -12,6 +12,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -164,11 +165,13 @@ def silent_process(arguments, **options):
 
 
 def port_open(port):
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=1):
-            return True
-    except OSError:
-        return False
+    for host in ("127.0.0.1", "::1"):
+        try:
+            with socket.create_connection((host, port), timeout=1):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -224,10 +227,19 @@ class RuntimeSession:
         self.stop_requested = False
         self.progress = "starting"
         self.setup_code = None
+        self.setup_expires_at = None
+        self.setup_mode = False
+        self.setup_generation = 0
+        self.setup_renewal_pending = False
+        self.setup_notice = ""
+        self.control_lock = threading.RLock()
 
     @property
     def entry_url(self):
-        return self.config.origin + "/instalacion" if self.setup_code else self.config.url
+        return (
+            self.config.origin + "/instalacion"
+            if self.setup_mode or self.setup_code else self.config.url
+        )
 
     @property
     def state(self):
@@ -255,39 +267,19 @@ class RuntimeSession:
         from bootstrap import installation_state
 
         try:
-            phase = installation_state(Path(self.config.local["state_directory"]))
+            installation_state(Path(self.config.local["state_directory"]))
         except (ValueError, OSError):
             raise DesktopError(
                 "DESKTOP_RECOVERY_REQUIRED",
                 "El estado es parcial o esta en mantenimiento. Requiere recuperacion aprobada.",
             ) from None
         if port_open(self.config.port):
-            if phase == "NEW":
-                raise DesktopError("PORT_OCCUPIED", "El puerto esta ocupado; no se inicio Setup.")
-            if not live_health(self.config):
-                raise DesktopError(
-                    "PORT_OCCUPIED",
-                    "El puerto esta ocupado o su certificado no es confiable. "
-                    "No se detuvo ningun proceso.",
-                )
-            result = subprocess.run(
-                self.command(check=True),
-                creationflags=NO_WINDOW,
-                shell=False,
-                env=runtime_environment(),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=30,
-                check=False,
+            raise DesktopError(
+                "PORT_OCCUPIED",
+                "El puerto " + str(self.config.port) + " esta ocupado por otro servidor. "
+                "No se abrio el navegador ni se detuvo ese proceso. "
+                "Cierra la instancia anterior mediante su cierre seguro; no borres state.",
             )
-            if result.returncode:
-                raise DesktopError(
-                    "FOREIGN_RUNTIME",
-                    "El servicio del puerto no coincide con la instalacion firmada y sellada.",
-                )
-            self.lifecycle.transition("RUNNING")
-            return "reused"
         local = self.config.local
         if any(not Path(local[name]).exists() for name in LOCAL_FIELDS - {"state_directory"}):
             raise DesktopError(
@@ -348,8 +340,28 @@ class RuntimeSession:
             if message.get("event") == "setup_ready":
                 code = message.get("code")
                 if isinstance(code, str) and 32 <= len(code) <= 128:
-                    self.setup_code = code
+                    with self.control_lock:
+                        self.setup_code = code
+                        self.setup_expires_at = message.get("expires_at")
+                        self.setup_mode = True
+                        self.setup_generation += 1
+                        self.setup_renewal_pending = False
+                        self.setup_notice = ""
                     self.ready.set()
+            if message.get("event") == "setup_sealed":
+                with self.control_lock:
+                    self.setup_mode = False
+                    self.setup_code = None
+                    self.setup_renewal_pending = False
+                    self.setup_notice = "Instalacion sellada; no se puede generar otro codigo."
+            if message.get("event") == "setup_renewal_rejected":
+                with self.control_lock:
+                    self.setup_renewal_pending = False
+                    self.setup_notice = (
+                        "Instalacion ocupada; espera y reintenta."
+                        if message.get("code") == "SETUP_BUSY"
+                        else "Renovacion bloqueada; se requiere recuperacion de la instalacion."
+                    )
             if message.get("event") == "lifecycle" and message.get("phase") in {
                 "server_stopping",
                 "postgres_stopping",
@@ -357,6 +369,26 @@ class RuntimeSession:
                 "stop_pending",
             }:
                 self.progress = message["phase"]
+
+    def can_renew_pairing(self):
+        return (
+            self.setup_mode and not self.setup_renewal_pending and self.state == "RUNNING"
+            and not any((Path(self.config.local["state_directory"]) / name).exists() for name in (
+                "installing.json", "sealed.json", "local-failure.json", "maintenance.json",
+            ))
+        )
+
+    def renew_pairing(self):
+        with self.control_lock:
+            if (
+                not self.can_renew_pairing() or self.process is None
+                or self.process.poll() is not None
+            ):
+                raise DesktopError("SETUP_RENEWAL_REJECTED", "No se puede renovar en este estado.")
+            self.process.stdin.write("RENEW_SETUP\n")
+            self.process.stdin.flush()
+            self.setup_renewal_pending = True
+            self.setup_notice = "Generando codigo nuevo..."
 
     def close(self):
         if self.closed:
@@ -466,7 +498,70 @@ def browser_executable(choice):
     )
 
 
-def app_window(pid, focus=False, close=False):
+def browser_owns_window(pid, executable, profile):
+    from ctypes import wintypes
+
+    pointer = ctypes.c_void_p
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    native = ctypes.WinDLL("ntdll")
+    shell = ctypes.WinDLL("shell32")
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = pointer
+    kernel.CloseHandle.argtypes = [pointer]
+    kernel.QueryFullProcessImageNameW.argtypes = [pointer, wintypes.DWORD, wintypes.LPWSTR,
+                                                ctypes.POINTER(wintypes.DWORD)]
+    native.NtQueryInformationProcess.argtypes = [pointer, ctypes.c_int, pointer, wintypes.ULONG,
+                                               ctypes.POINTER(wintypes.ULONG)]
+    native.NtQueryInformationProcess.restype = ctypes.c_long
+    shell.CommandLineToArgvW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+    shell.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+    kernel.LocalFree.argtypes = [pointer]
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return False
+
+    class UnicodeString(ctypes.Structure):
+        _fields_ = [("length", wintypes.USHORT), ("maximum", wintypes.USHORT), ("buffer", pointer)]
+
+    try:
+        image, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
+        if not kernel.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(size)):
+            return False
+        if Path(image.value).resolve() != Path(executable).resolve():
+            return False
+        length = wintypes.ULONG()
+        native.NtQueryInformationProcess(handle, 60, None, 0, ctypes.byref(length))
+        if not ctypes.sizeof(UnicodeString) <= length.value <= 1048576:
+            return False
+        buffer = ctypes.create_string_buffer(length.value)
+        if native.NtQueryInformationProcess(handle, 60, buffer, length.value, None):
+            return False
+        command = UnicodeString.from_buffer(buffer)
+        if (not command.buffer or command.length % 2
+                or not ctypes.addressof(buffer) <= command.buffer
+                or command.buffer + command.length > ctypes.addressof(buffer) + len(buffer)):
+            return False
+        count = ctypes.c_int()
+        arguments = shell.CommandLineToArgvW(
+            ctypes.wstring_at(command.buffer, command.length // 2), ctypes.byref(count)
+        )
+        if not arguments:
+            return False
+        try:
+            values = [arguments[index] for index in range(count.value)]
+            for index, value in enumerate(values):
+                if value.startswith("--user-data-dir="):
+                    return Path(value.split("=", 1)[1]).resolve() == Path(profile).resolve()
+                if value == "--user-data-dir" and index + 1 < len(values):
+                    return Path(values[index + 1]).resolve() == Path(profile).resolve()
+            return False
+        finally:
+            kernel.LocalFree(ctypes.cast(arguments, pointer))
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def app_window(pid, focus=False, close=False, *, executable=None, profile=None):
     from ctypes import wintypes
 
     user = ctypes.WinDLL("user32", use_last_error=True)
@@ -485,9 +580,12 @@ def app_window(pid, focus=False, close=False):
         kind = ctypes.create_unicode_buffer(256)
         user.GetClassNameW(window, kind, len(kind))
         if (
-            owner.value == pid
-            and user.IsWindowVisible(window)
+            user.IsWindowVisible(window)
             and kind.value == "Chrome_WidgetWin_1"
+            and (
+                browser_owns_window(owner.value, executable, profile)
+                if profile is not None else owner.value == pid
+            )
         ):
             found.append(window)
         return True
@@ -504,7 +602,27 @@ def app_window(pid, focus=False, close=False):
     return bool(found)
 
 
+class BrowserSession:
+    def __init__(self, process, executable, profile):
+        self.process, self.executable, self.profile = process, executable, profile
+        self.pid = process.pid
+
+    def visible(self, *, focus=False, close=False):
+        return app_window(
+            self.pid, focus=focus, close=close, executable=self.executable, profile=self.profile
+        )
+
+
 def close_browser(process):
+    if isinstance(process, BrowserSession):
+        process.visible(close=True)
+        deadline = time.monotonic() + 10
+        waiting = threading.Event()
+        while process.visible():
+            if time.monotonic() >= deadline:
+                raise DesktopError("BROWSER_CLOSE_PENDING", "La ventana propia sigue cerrando.")
+            waiting.wait(0.1)
+        return
     if process is None or process.poll() is not None:
         return
     app_window(process.pid, close=True)
@@ -515,6 +633,84 @@ def close_browser(process):
             "BROWSER_CLOSE_PENDING",
             "La ventana sigue cerrando. No se forzo el navegador; cierra sus dialogos y reintenta.",
         ) from None
+
+
+class PairingDialog:
+    def __init__(self, root, session):
+        import tkinter as tk
+        from tkinter import ttk
+
+        self.session = session
+        self.window = tk.Toplevel(root)
+        self.window.title("OCOTE - Emparejamiento")
+        self.window.geometry("560x230")
+        self.window.resizable(False, False)
+        self.code = tk.StringVar()
+        self.validity = tk.StringVar()
+        self.notice = tk.StringVar()
+        self.generation = -1
+        self.closed = False
+        self.window.protocol("WM_DELETE_WINDOW", self.window.withdraw)
+        ttk.Label(self.window, text="Codigo de emparejamiento", font=("Segoe UI", 14)).pack(pady=12)
+        self.entry = ttk.Entry(self.window, textvariable=self.code, state="readonly", width=54)
+        self.entry.pack(padx=18, fill="x")
+        ttk.Label(self.window, textvariable=self.validity).pack(pady=10)
+        actions = ttk.Frame(self.window)
+        actions.pack()
+        ttk.Button(actions, text="Copiar c\u00f3digo", command=self.copy_code).pack(
+            side="left", padx=5
+        )
+        self.renew_button = ttk.Button(
+            actions, text="Generar nuevo c\u00f3digo", command=self.renew
+        )
+        self.renew_button.pack(side="left", padx=5)
+        ttk.Label(self.window, textvariable=self.notice, wraplength=520).pack(pady=10)
+        self.sync()
+
+    def copy_code(self):
+        if self.code.get():
+            self.window.clipboard_clear()
+            self.window.clipboard_append(self.code.get())
+            self.notice.set("Copiado")
+
+    def renew(self):
+        try:
+            self.session.renew_pairing()
+        except (DesktopError, OSError, ValueError):
+            self.notice.set("No se pudo renovar. Conserva el estado y solicita revision.")
+        self.sync()
+
+    def sync(self):
+        if self.generation != self.session.setup_generation:
+            self.generation = self.session.setup_generation
+            self.code.set(self.session.setup_code or "")
+            try:
+                expiry = datetime.fromisoformat(self.session.setup_expires_at).astimezone()
+                self.validity.set(
+                    "Vigencia: 15 minutos. Expira a las " + expiry.strftime("%H:%M:%S")
+                )
+            except (TypeError, ValueError):
+                self.validity.set("Vigencia: 15 minutos; comprueba la hora del servidor.")
+            self.notice.set("")
+        if not self.session.setup_mode:
+            self.code.set("")
+        if self.session.setup_notice:
+            self.notice.set(self.session.setup_notice)
+        self.renew_button.configure(
+            state="normal" if self.session.can_renew_pairing() else "disabled"
+        )
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            if self.code.get() and self.window.clipboard_get() == self.code.get():
+                self.window.clipboard_clear()
+        except Exception:
+            pass
+        self.code.set("")
+        self.window.destroy()
 
 
 class SingleInstance:
@@ -860,6 +1056,7 @@ def main():
         closing = False
         window_seen = False
         browser_deadline = None
+        pairing_dialog = None
 
         def start():
             try:
@@ -875,6 +1072,8 @@ def main():
             closing = True
             application_lifecycle.transition("CLOSING")
             show_shutdown(splash, status, spinner)
+            if pairing_dialog is not None:
+                pairing_dialog.close()
 
             def finish():
                 try:
@@ -905,14 +1104,16 @@ def main():
             )
 
         def poll():
-            nonlocal browser, window_seen, browser_deadline
+            nonlocal browser, window_seen, browser_deadline, pairing_dialog
             while not instance.requests.empty():
                 instance.requests.get()
                 if closing and splash.winfo_exists():
                     splash.deiconify()
                     splash.lift()
                 elif browser is not None:
-                    app_window(browser.pid, focus=True)
+                    browser.visible(focus=True)
+                    if pairing_dialog is not None:
+                        pairing_dialog.window.deiconify()
                 elif splash.winfo_exists():
                     splash.lift()
             while not events.empty():
@@ -920,9 +1121,9 @@ def main():
                 if event == "ready":
                     application_lifecycle.transition("RUNNING")
                     try:
-                        profile = private / "browser-profile"
+                        profile = private / "browser-profile" / uuid4().hex
                         private_directory(profile)
-                        browser = silent_process(
+                        process = silent_process(
                             [
                                 str(executable),
                                 "--app=" + session.entry_url,
@@ -936,16 +1137,11 @@ def main():
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,
                         )
+                        browser = BrowserSession(process, executable, profile)
                         browser_deadline = time.monotonic() + 30
                         status.configure(text="Abriendo ventana de OCOTE...")
                         if session.setup_code:
-                            code, session.setup_code = session.setup_code, None
-                            messagebox.showinfo(
-                                "OCOTE - Emparejamiento temporal",
-                                "Introduce este codigo de un solo uso en el asistente "
-                                "(vigencia de15 minutos):\n\n" + code,
-                                parent=root,
-                            )
+                            pairing_dialog = PairingDialog(root, session)
                     except Exception as error:
                         report(error)
                         shutdown()
@@ -966,14 +1162,16 @@ def main():
                     root.quit()
                     return
             if browser is not None and not closing:
-                visible = app_window(browser.pid)
+                if pairing_dialog is not None:
+                    pairing_dialog.sync()
+                visible = browser.visible()
                 if visible:
                     window_seen = True
                     if splash.winfo_exists():
                         splash.withdraw()
                 elif window_seen:
                     shutdown()
-                elif browser.poll() is not None or time.monotonic() > browser_deadline:
+                elif time.monotonic() > browser_deadline:
                     report(
                         DesktopError(
                             "BROWSER_WINDOW_FAILED",

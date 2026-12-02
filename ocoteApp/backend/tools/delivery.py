@@ -281,6 +281,11 @@ def verify_directory(root):
             raise ValueError("Extracted distribution integrity failure")
 
 
+def pairing_event(setup, *, renew=False):
+    details = setup.renew_pairing() if renew else setup.pairing_details()
+    return {"event": "setup_ready", **details}
+
+
 def start_server(arguments):
     import uvicorn
     from fastapi import HTTPException

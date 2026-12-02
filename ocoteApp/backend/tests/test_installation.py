@@ -392,6 +392,70 @@ def test_pairing_code_is_consumed_once_without_renewal(setup):
         setup.pair()
 
 
+def test_expired_pairing_renewal_invalidates_code_and_session(setup):
+    original = setup.code
+    session_code = setup.pair()["session_code"]
+    setup.expires = 0
+    setup.tested = ("synthetic-old-test",)
+    result = setup.renew_pairing()
+    assert result["code"] not in {original, session_code}
+    setup.authorize(result["code"], setup.origin)
+    for previous in (original, session_code):
+        with pytest.raises(CommandError):
+            setup.authorize(previous, setup.origin)
+    assert not setup.paired and setup.tested is None
+    assert not (setup.directory / "paired.json").exists()
+    assert result["code"] not in (setup.directory / "prepared.json").read_text()
+    assert setup.pair()["session_code"] != result["code"]
+
+
+@pytest.mark.parametrize("checkpoint", [
+    "installing.json", "sealed.json", "local-failure.json", "maintenance.json",
+])
+def test_pairing_renewal_rejects_installation_or_recovery_checkpoint(setup, checkpoint):
+    code, expires = setup.code, setup.expires
+    prepared = (setup.directory / "prepared.json").read_bytes()
+    (setup.directory / checkpoint).write_text("{}")
+    with pytest.raises(CommandError):
+        setup.renew_pairing()
+    assert (setup.code, setup.expires) == (code, expires)
+    assert (setup.directory / "prepared.json").read_bytes() == prepared
+
+
+def test_pairing_renewal_is_busy_without_mutation(setup):
+    code = setup.code
+    setup.lock = MagicMock()
+    setup.lock.acquire.return_value = False
+    with pytest.raises(CommandError) as error:
+        setup.renew_pairing()
+    assert error.value.code == "SETUP_BUSY" and setup.code == code
+    setup.lock.release.assert_not_called()
+
+
+def test_pairing_persistence_failure_invalidates_capabilities(setup, monkeypatch):
+    from app.services import installation
+
+    previous = setup.code
+    monkeypatch.setattr(
+        installation.os, "replace", MagicMock(side_effect=PermissionError("synthetic"))
+    )
+    with pytest.raises(CommandError):
+        setup.renew_pairing()
+    with pytest.raises(CommandError):
+        setup.authorize(previous, setup.origin)
+    assert setup.closed and not list(setup.directory.glob("prepared-*.tmp"))
+
+
+def test_setup_mode_is_minimal_and_never_exposes_pairing_code(setup):
+    app = create_setup_app(setup)
+    with TestClient(app, client=("127.0.0.1", 12345)) as client:
+        result = client.get("/api/v1/setup-mode")
+        assert result.json() == {"mode": "setup"}
+        assert setup.code not in result.text
+        setup.closed = True
+        assert client.get("/api/v1/setup-mode").json() == {"mode": "setup"}
+
+
 def test_existing_type_without_tables_is_not_a_virgin_database():
     from app.services.installation import inspect_role
 

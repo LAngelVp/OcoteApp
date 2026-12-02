@@ -14,6 +14,11 @@ from app.services.installation import HEAD, Setup
 closed_router = APIRouter()
 
 
+@closed_router.get("/api/v1/setup-mode", include_in_schema=False)
+def runtime_mode():
+    return {"mode": "runtime"}
+
+
 @closed_router.api_route(
     "/api/v1/setup/{path:path}", methods=["GET", "POST", "PUT", "DELETE"], include_in_schema=False
 )
@@ -46,6 +51,12 @@ def create_setup_app(setup: Setup) -> FastAPI:
     app.add_middleware(RuntimeDispatch, state=app.state)
     install_error_handlers(app)
 
+    @app.get("/api/v1/setup-mode", include_in_schema=False)
+    def setup_mode(request: Request):
+        if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
+            raise CommandError(403, "SETUP_LOOPBACK_REQUIRED")
+        return {"mode": "runtime" if app.state.runtime is not None else "setup"}
+
     def authorize(request, *, require_pair=True):
         if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
             raise CommandError(403, "SETUP_LOOPBACK_REQUIRED")
@@ -64,8 +75,8 @@ def create_setup_app(setup: Setup) -> FastAPI:
 
     @app.post("/api/v1/setup/pair")
     def pair(request: Request):
-        authorize(request, require_pair=False)
         with setup.lock:
+            authorize(request, require_pair=False)
             return {**setup.pair(),
                     "local_portable_available": (
                         setup.portable_directory / "bin/initdb.exe"
@@ -74,32 +85,35 @@ def create_setup_app(setup: Setup) -> FastAPI:
 
     @app.post("/api/v1/setup/connection-tests")
     def test(body: Connection, request: Request):
-        authorize(request)
         with setup.lock:
+            authorize(request)
             return setup.test(body)
 
     @app.post("/api/v1/setup/local-checks")
     def local_check(body: PortableLocal, request: Request):
-        authorize(request)
         with setup.lock:
+            authorize(request)
             return setup.local_check(body)
+
+    def complete_install(body, request, method):
+        if not setup.lock.acquire(blocking=False):
+            raise CommandError(409, "SETUP_BUSY")
+        try:
+            authorize(request)
+            result = method(body, request)
+            activate = getattr(app.state, "activate_runtime", None)
+            if activate is not None:
+                app.state.runtime = activate()
+            return result
+        finally:
+            setup.lock.release()
 
     @app.post("/api/v1/setup/local-install")
     def local_install(body: LocalInstall, request: Request):
-        authorize(request)
-        result = setup.install_local(body, request)
-        activate = getattr(app.state, "activate_runtime", None)
-        if activate is not None:
-            app.state.runtime = activate()
-        return result
+        return complete_install(body, request, setup.install_local)
 
     @app.post("/api/v1/setup/install")
     def install(body: Install, request: Request):
-        authorize(request)
-        result = setup.install(body, request)
-        activate = getattr(app.state, "activate_runtime", None)
-        if activate is not None:
-            app.state.runtime = activate()
-        return result
+        return complete_install(body, request, setup.install)
 
     return app

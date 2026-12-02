@@ -772,13 +772,13 @@ describe('F5 binary transport', () => {
 describe('F4 direct route guards', () => {
   for (const role of ['gerente','lider','colaborador'] as Role[]) {
     it('denies administration by direct URL to ' + role, async () => {
-      TestBed.configureTestingModule({ providers:[provideRouter(routes),provideNoopAnimations(),{ provide:Session,useValue:{ restore:async () => {},user:signal({ role,display_name:'Synthetic',permissions:permissions[role] }),has:(permission:string) => permissions[role].includes(permission) } }] });
+      TestBed.configureTestingModule({ providers:[provideRouter(routes),provideNoopAnimations(),{ provide:Session,useValue:{ checkBackendMode:async () => 'runtime',restore:async () => {},user:signal({ role,display_name:'Synthetic',permissions:permissions[role] }),has:(permission:string) => permissions[role].includes(permission) } }] });
       const harness = await RouterTestingHarness.create(); await harness.navigateByUrl('/administracion/usuarios');
       expect(harness.routeNativeElement?.textContent).toContain('Acceso no disponible');
     });
   }
   it('denies planning and date requests by direct URL to a collaborator', async () => {
-    TestBed.configureTestingModule({ providers:[provideRouter(routes),provideNoopAnimations(),{ provide:Session,useValue:{ restore:async () => {},user:signal({ role:'colaborador',display_name:'Synthetic',permissions:permissions.colaborador }),has:(permission:string) => permissions.colaborador.includes(permission) } }] });
+    TestBed.configureTestingModule({ providers:[provideRouter(routes),provideNoopAnimations(),{ provide:Session,useValue:{ checkBackendMode:async () => 'runtime',restore:async () => {},user:signal({ role:'colaborador',display_name:'Synthetic',permissions:permissions.colaborador }),has:(permission:string) => permissions.colaborador.includes(permission) } }] });
     const harness = await RouterTestingHarness.create();
     for (const path of ['/planes','/objetivos/foreign','/solicitudes-fecha']) { await harness.navigateByUrl(path); expect(harness.routeNativeElement?.textContent).toContain('Acceso no disponible'); }
   });

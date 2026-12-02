@@ -252,6 +252,7 @@ def setup_application(root, state, origin, monitor):
         sealed = read_bootstrap(state)
         monitor.update({name: sealed[name] for name in ("instance", "health_token")})
         sealed.clear()
+        print('{"event":"setup_sealed"}', flush=True)
         return runtime
 
     app.state.activate_runtime = activate
@@ -275,7 +276,7 @@ def run(config, check_running=False):
     import uvicorn
     from app.services import portable_postgres
     from bootstrap import installation_state
-    from tools.delivery import logging_profile, start_server
+    from tools.delivery import logging_profile, pairing_event, start_server
     from tools.delivery_runtime import read_bootstrap
 
     state = Path(config.local["state_directory"])
@@ -291,6 +292,10 @@ def run(config, check_running=False):
         if phase != "SEALED" or not runtime_identity(config, monitor, manifest_hash):
             raise DesktopError("FOREIGN_RUNTIME", "El servicio no corresponde a esta instalacion.")
         return
+    from launcher import port_open
+
+    if port_open(config.port):
+        raise DesktopError("PORT_OCCUPIED", "El puerto HTTP esta ocupado; no se inicio OCOTE.")
     stop = threading.Event()
     server_holder = []
     owned = OwnedPostgres()
@@ -301,6 +306,14 @@ def run(config, check_running=False):
         for line in sys.stdin:
             if line.strip() == "STOP":
                 break
+            if line.strip() == "RENEW_SETUP" and setup is not None and not stop.is_set():
+                try:
+                    print(json.dumps(pairing_event(setup, renew=True)), flush=True)
+                except Exception as error:
+                    code = getattr(error, "code", "SETUP_RECOVERY_REQUIRED")
+                    if code not in {"SETUP_BUSY", "SETUP_RECOVERY_REQUIRED"}:
+                        code = "SETUP_RECOVERY_REQUIRED"
+                    print(json.dumps({"event": "setup_renewal_rejected", "code": code}), flush=True)
         stop.set()
         lifecycle_event("server_stopping")
         if server_holder:
@@ -316,7 +329,7 @@ def run(config, check_running=False):
             while not stop.wait(0.2):
                 try:
                     if server.started and setup is not None:
-                        print(json.dumps({"event": "setup_ready", "code": setup.code}), flush=True)
+                        print(json.dumps(pairing_event(setup)), flush=True)
                         return
                     if server.started and runtime_identity(config, monitor, manifest_hash):
                         print('{"event":"ready"}', flush=True)
@@ -386,6 +399,7 @@ if __name__ == "__main__":
     except Exception as error:
         code = getattr(error, "code", "DESKTOP_RUNTIME_FAILED")
         allowed = {
+            "PORT_OCCUPIED",
             "PACKAGE_REQUIRED",
             "CONFIG_INVALID",
             "RELEASE_REJECTED",

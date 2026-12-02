@@ -37,8 +37,33 @@ describe('First-run setup', () => {
   });
   it('redirects sealed instances and disables irreversible resubmission', async () => {
     const pending = page.ngOnInit(); http.expectOne('/api/v1/setup/status').flush({ code: 'SETUP_SEALED' }, { status: 403, statusText: 'Forbidden' });
+    await Promise.resolve(); await Promise.resolve();
+    http.expectOne('/api/v1/setup-mode').flush({ mode: 'runtime' });
     await pending; expect(page.blocked()).toBeTrue(); expect(router.navigateByUrl).toHaveBeenCalledWith('/login', { replaceUrl: true });
     await page.test(); http.expectNone('/api/v1/setup/connection-tests'); http.expectNone('/api/v1/setup/local-checks');
+  });
+  it('does not redirect to login when a sealed error still reports Setup', async () => {
+    const pending = page.ngOnInit();
+    http.expectOne('/api/v1/setup/status').flush({ code: 'SETUP_SEALED' }, { status: 403, statusText: 'Forbidden' });
+    await Promise.resolve(); await Promise.resolve();
+    http.expectOne('/api/v1/setup-mode').flush({ mode: 'setup' });
+    await pending;
+    expect(page.blocked()).toBeTrue(); expect(router.navigateByUrl).not.toHaveBeenCalled();
+    http.expectNone('/api/v1/auth/sso/providers');
+  });
+  it('returns expired pairing to the first step without login or runtime calls', async () => {
+    page.pairing.controls.code.setValue('expired-synthetic-code');
+    const pending = page.pair();
+    http.expectOne('/api/v1/setup/pair').flush({ code: 'SETUP_CAPABILITY_INVALID' }, { status: 403, statusText: 'Forbidden' });
+    await pending;
+    expect(page.step()).toBe(0); expect(page.blocked()).toBeFalse();
+    expect(page.issue()?.message).toContain('Generar nuevo codigo');
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    page.pairing.controls.code.setValue('renewed-synthetic-code');
+    const renewed = page.pair();
+    http.expectOne('/api/v1/setup/pair').flush({ session_code: 'renewed-session' });
+    await renewed; expect(page.step()).toBe(1);
+    http.expectNone('/api/v1/auth/sso/providers'); http.expectNone('/api/v1/auth/login');
   });
   it('does not send external secrets without CA', async () => {
     credentials(); page.connection.controls.mode.setValue('managed'); await page.test(); http.expectNone('/api/v1/setup/connection-tests'); expect(page.issue()).not.toBeNull();

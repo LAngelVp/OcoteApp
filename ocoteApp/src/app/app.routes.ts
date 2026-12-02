@@ -1,9 +1,9 @@
 import { Routes } from '@angular/router';
-import { permitted, signedIn } from './core/session';
+import { permitted, runtimeOnly, signedIn } from './core/session';
 
 export const routes: Routes = [
 	{ path: 'instalacion', loadComponent: () => import('./auth/setup.page').then(module => module.SetupPage) },
-	{ path: 'login', loadComponent: () => import('./auth/auth.pages').then(module => module.LoginPage) },
+	{ path: 'login', canActivate: [runtimeOnly], loadComponent: () => import('./auth/auth.pages').then(module => module.LoginPage) },
 	{ path: '', loadComponent: () => import('./shell').then(module => module.Shell), canActivate: [signedIn], children: [
 		{ path: 'administracion/infraestructura', loadComponent: () => import('./admin/platform.page').then(module => module.PlatformPage), canActivate: [permitted], data: { permission: 'administration:manage' } },
 		{ path: 'administracion/configuracion', loadComponent: () => import('./admin/enterprise.page').then(module => module.EnterprisePage), canActivate: [permitted], data: { permission: 'administration:manage' } },

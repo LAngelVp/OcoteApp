@@ -796,7 +796,7 @@ def test_postgres_observers_are_restored_on_error(host):
     assert portable.PortablePostgres.prepare is original_prepare
 
 
-def test_healthy_existing_runtime_is_checked_and_reused(desktop, tmp_path, monkeypatch):
+def test_healthy_existing_runtime_is_not_adopted(desktop, tmp_path, monkeypatch):
     config = desktop.Configuration.parse(local_values(tmp_path))
     state = Path(config.local["state_directory"])
     state.mkdir()
@@ -806,8 +806,9 @@ def test_healthy_existing_runtime_is_checked_and_reused(desktop, tmp_path, monke
     process = MagicMock(return_value=MagicMock(returncode=0))
     monkeypatch.setattr(desktop.subprocess, "run", process)
     session = desktop.RuntimeSession(config, tmp_path / "config.json", tmp_path / "log")
-    assert session.start() == "reused"
-    assert "--check-running" in process.call_args.args[0]
+    with pytest.raises(desktop.DesktopError, match="puerto"):
+        session.start()
+    process.assert_not_called()
     session.close()
     assert session.process is None
 
@@ -892,6 +893,155 @@ def test_shutdown_redisplays_splash_and_runs_indeterminate_indicator(desktop):
     splash.lift.assert_called_once()
     spinner.start.assert_called_once_with(40)
     status.configure.assert_called_once_with(text="Cerrando OCOTE y deteniendo servicios...")
+
+
+def test_child_browser_window_survives_parent_and_closes_cooperatively(desktop, monkeypatch):
+    parent = MagicMock(pid=9999)
+    parent.poll.return_value = 0
+    window = MagicMock(side_effect=[True, True, False])
+    monkeypatch.setattr(desktop, "app_window", window)
+    browser = desktop.BrowserSession(parent, Path("edge.exe"), Path("private-profile"))
+    assert browser.visible()
+    desktop.close_browser(browser)
+    assert window.call_args_list[1].kwargs["close"] is True
+    assert window.call_args_list[1].kwargs["profile"] == Path("private-profile")
+    parent.terminate.assert_not_called()
+    parent.kill.assert_not_called()
+    parent.wait.assert_not_called()
+
+
+def test_profile_matching_uses_native_process_argv(desktop, tmp_path):
+    import os
+    import subprocess
+
+    if os.name != "nt":
+        pytest.skip("Native Windows process identity required")
+    profile = tmp_path / "private-profile"
+    process = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", "import sys; sys.stdin.readline()",
+         "--user-data-dir=" + str(profile)],
+        stdin=subprocess.PIPE, text=True,
+    )
+    try:
+        assert desktop.browser_owns_window(process.pid, Path(sys.executable), profile)
+        assert not desktop.browser_owns_window(
+            process.pid, Path(sys.executable), tmp_path / "other"
+        )
+    finally:
+        process.stdin.write("STOP\n")
+        process.stdin.flush()
+        process.stdin.close()
+        process.wait(timeout=10)
+
+
+def test_port_check_includes_ipv6(desktop, monkeypatch):
+    connection = MagicMock()
+    connection.side_effect = [OSError(), MagicMock()]
+    monkeypatch.setattr(desktop.socket, "create_connection", connection)
+    assert desktop.port_open(8443)
+    assert connection.call_args.args[0] == ("::1", 8443)
+
+
+def test_private_renewal_command_and_dialog_copy(desktop, tmp_path):
+    session = desktop.RuntimeSession(
+        desktop.Configuration.parse(local_values(tmp_path)), tmp_path / "config", tmp_path / "log"
+    )
+    session.lifecycle.transition("RUNNING")
+    session.setup_mode = True
+    session.process = MagicMock()
+    session.process.poll.return_value = None
+    session.renew_pairing()
+    session.process.stdin.write.assert_called_once_with("RENEW_SETUP\n")
+    session.process.terminate.assert_not_called()
+    dialog = desktop.PairingDialog.__new__(desktop.PairingDialog)
+    dialog.code, dialog.notice, dialog.window = MagicMock(), MagicMock(), MagicMock()
+    dialog.code.get.return_value = "synthetic-private-pairing"
+    dialog.copy_code()
+    dialog.window.clipboard_append.assert_called_once_with("synthetic-private-pairing")
+    dialog.notice.set.assert_called_once_with("Copiado")
+
+
+@pytest.mark.parametrize("checkpoint", [
+    "installing.json", "sealed.json", "local-failure.json", "maintenance.json",
+])
+def test_desktop_does_not_request_renewal_after_checkpoint(desktop, tmp_path, checkpoint):
+    config = desktop.Configuration.parse(local_values(tmp_path))
+    state = Path(config.local["state_directory"])
+    state.mkdir()
+    (state / checkpoint).write_text("{}")
+    session = desktop.RuntimeSession(config, tmp_path / "config", tmp_path / "log")
+    session.lifecycle.transition("RUNNING")
+    session.setup_mode = True
+    session.process = MagicMock()
+    with pytest.raises(desktop.DesktopError):
+        session.renew_pairing()
+    session.process.stdin.write.assert_not_called()
+
+
+def test_host_stop_closes_server_then_owned_postgres(host, desktop, tmp_path, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    import uvicorn
+
+    from tools import delivery
+
+    config = desktop.Configuration.parse(local_values(tmp_path))
+    root = tmp_path / "release"
+    root.mkdir()
+    started = threading.Event()
+    order = []
+
+    class Input:
+        def __iter__(self):
+            assert started.wait(5)
+            yield "STOP\n"
+
+    class Server:
+        def __init__(self, _config):
+            self.started = False
+            self.should_exit = False
+
+        def run(self):
+            self.started = True
+            started.set()
+            waiting = threading.Event()
+            for _attempt in range(100):
+                if self.should_exit:
+                    order.append("http_stopped")
+                    return
+                waiting.wait(0.02)
+            raise AssertionError("Server did not receive cooperative STOP")
+
+    owner = MagicMock(record="owned-synthetic-pg")
+    owner.close.side_effect = lambda: order.append("postgres_stopped")
+    monkeypatch.setattr(host, "verify_release", lambda _config: (root, "synthetic-manifest"))
+    monkeypatch.setattr(host, "setup_application", lambda *_args: (object(), SimpleNamespace()))
+    monkeypatch.setattr(host, "OwnedPostgres", lambda: owner)
+    monkeypatch.setitem(sys.modules, "launcher", desktop)
+    monkeypatch.setattr(desktop, "port_open", lambda _port: False)
+    monkeypatch.setattr(host.sys, "stdin", Input())
+    monkeypatch.setattr(uvicorn, "Config", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(uvicorn, "Server", Server)
+    monkeypatch.setattr(delivery, "logging_profile", lambda *_args: {})
+    host.run(config)
+    assert order == ["http_stopped", "postgres_stopped"]
+    owner.close.assert_called_once()
+
+
+def test_host_port_race_is_rejected_before_setup_or_postgres(host, desktop, tmp_path, monkeypatch):
+    config = desktop.Configuration.parse(local_values(tmp_path))
+    monkeypatch.setattr(host, "verify_release", lambda _config: (tmp_path, "synthetic-manifest"))
+    monkeypatch.setitem(sys.modules, "launcher", desktop)
+    monkeypatch.setattr(desktop, "port_open", lambda _port: True)
+    setup = MagicMock()
+    owner = MagicMock()
+    monkeypatch.setattr(host, "setup_application", setup)
+    monkeypatch.setattr(host, "OwnedPostgres", owner)
+    with pytest.raises(host.DesktopError):
+        host.run(config)
+    setup.assert_not_called()
+    owner.assert_not_called()
 
 
 def test_app_mode_browser_cleanup_cannot_touch_runtime(desktop, monkeypatch):

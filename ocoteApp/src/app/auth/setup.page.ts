@@ -11,7 +11,7 @@ import { MatStepper, MatStepperModule } from '@angular/material/stepper';
 import { Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
 import { Problem, problem } from '../core/problem';
-import { NO_SESSION } from '../core/session';
+import { NO_SESSION, Session } from '../core/session';
 import { Feedback } from '../shared/feedback';
 import { FormNoteComponent } from '../shared/form-note';
 import { FieldHelpComponent } from '../shared/field-help';
@@ -26,7 +26,7 @@ export function localPasswordValid(value: string): boolean {
     MatIconModule, MatInputModule, MatSelectModule, MatStepperModule, Feedback, FormNoteComponent, FieldHelpComponent],
   template: `<main class="setup-page"><header><img src="/logos/ocote-complete.webp" width="240" height="132" alt="OCOTE"><h1>Instalacion inicial</h1></header>
     <ocote-feedback [issue]="issue()" />
-    @if (blocked()) { <section role="status"><h2>Instalacion no disponible</h2><a mat-button href="/login"><mat-icon>login</mat-icon>Ir a acceso</a></section> }
+    @if (blocked()) { <section role="status"><h2>Instalacion no disponible</h2></section> }
     @else { <mat-stepper orientation="vertical" [selectedIndex]="step()" linear>
       <mat-step [completed]="step() > 0" [editable]="false"><ng-template matStepLabel>Emparejar equipo</ng-template>
         <form (ngSubmit)="pair()" [formGroup]="pairing"><ocote-form-note text="Vincula este asistente con el equipo que estas preparando. Emparejar comprueba el codigo temporal y permite continuar; todavia no instala ni crea cuentas." /><div class="field-with-help"><mat-form-field><mat-label>Capacidad de instalacion</mat-label><input matInput type="password" autocomplete="off" formControlName="code"></mat-form-field><ocote-field-help label="Capacidad de instalacion" text="Introduce el codigo temporal que muestra OCOTE en este equipo o te entrega el responsable de la instalacion. Confirma que puedes preparar esta instalacion; no es una contrasena de usuario." /></div>
@@ -73,6 +73,7 @@ export function localPasswordValid(value: string): boolean {
 })
 export class SetupPage implements OnInit, OnDestroy {
   private readonly http = inject(HttpClient);
+  private readonly session = inject(Session);
   private readonly router = inject(Router);
   private readonly injector = inject(Injector);
   private readonly wizard = viewChild(MatStepper);
@@ -120,8 +121,11 @@ export class SetupPage implements OnInit, OnDestroy {
   private options() { return { context: new HttpContext().set(NO_SESSION, true), headers: { 'X-Setup-Code': this.code } }; }
   async ngOnInit(): Promise<void> {
     this.applyMode();
-    try { await firstValueFrom(this.http.get('/api/v1/setup/status', this.options())); }
-    catch (error) { if (!(error instanceof HttpErrorResponse && error.error?.code === 'SETUP_CAPABILITY_INVALID')) { this.blocked.set(true); await this.fail(error); } }
+    try { await firstValueFrom(this.http.get('/api/v1/setup/status', this.options())); this.session.backendMode.set('setup'); }
+    catch (error) {
+      if (error instanceof HttpErrorResponse && error.error?.code === 'SETUP_CAPABILITY_INVALID') this.session.backendMode.set('setup');
+      else { this.blocked.set(true); await this.fail(error); }
+    }
   }
   async pair(): Promise<void> {
     this.code = this.pairing.controls.code.value;
@@ -177,19 +181,32 @@ export class SetupPage implements OnInit, OnDestroy {
     const values = this.admin.getRawValue();
     try {
       const admin = { email: values.email, display_name: values.display_name, password: values.password, role: 'admin', reason: values.reason };
-      await firstValueFrom(this.http.post(local ? '/api/v1/setup/local-install' : '/api/v1/setup/install', local ? {
+      const result = await firstValueFrom(this.http.post<{ state: string }>(local ? '/api/v1/setup/local-install' : '/api/v1/setup/install', local ? {
         local: this.testedConnection, organization_timezone: values.timezone, admin,
       } : { connection: this.testedConnection, test_id: this.testId, organization_timezone: values.timezone, admin }, this.options()));
-      this.clear(); this.blocked.set(true); await this.router.navigateByUrl('/login', { replaceUrl: true });
-    } catch (error) { this.clear(); this.blocked.set(true); await this.fail(error); }
+      if (result.state !== 'sealed') throw new HttpErrorResponse({ status: 503, error: { code: 'SETUP_RECOVERY_REQUIRED' } });
+      this.session.backendMode.set('runtime'); this.clear(); this.blocked.set(true); await this.router.navigateByUrl('/login', { replaceUrl: true });
+    } catch (error) {
+      if (!(error instanceof HttpErrorResponse && error.error?.code === 'SETUP_CAPABILITY_INVALID')) {
+        this.clear(); this.blocked.set(true);
+      }
+      await this.fail(error);
+    }
     finally { this.busy.set(false); }
   }
   private async fail(error: unknown): Promise<void> {
     this.issue.set(problem(error));
     const code = error instanceof HttpErrorResponse ? error.error?.code : '';
+    if (code === 'SETUP_CAPABILITY_INVALID') {
+      this.session.backendMode.set('setup'); this.clear(); this.blocked.set(false); this.advance(0);
+      return;
+    }
     if (['SETUP_SEALED', 'SETUP_DATABASE_NOT_EMPTY', 'SETUP_RECOVERY_REQUIRED', 'SETUP_LOCAL_EXISTING_STATE', 'SETUP_LOCAL_RECOVERY_REQUIRED'].includes(code)) {
       this.clear(); this.blocked.set(true);
-      if (code === 'SETUP_SEALED') await this.router.navigateByUrl('/login', { replaceUrl: true });
+      if (code === 'SETUP_SEALED') {
+        try { if (await this.session.checkBackendMode(true) === 'runtime') await this.router.navigateByUrl('/login', { replaceUrl: true }); }
+        catch { this.session.backendMode.set('setup'); }
+      }
     }
   }
   private advance(index: number): void {
