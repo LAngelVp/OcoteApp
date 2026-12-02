@@ -18,6 +18,17 @@ def managed_version(bundle):
     bundle = Path(bundle).absolute()
     root = managed_root().absolute()
     bootstrap.plain_path(bundle)
+    if bundle == root:
+        import zipfile
+
+        artifact = bundle / "delivery/release.zip"
+        if not artifact.is_file():
+            return None
+        with zipfile.ZipFile(artifact) as archive:
+            value = json.loads(archive.read("manifest.json")).get("application_version")
+        if not isinstance(value, str):
+            raise DesktopError("VERSION_UNVERIFIED", "Falta version en el paquete firmado.")
+        return Version(value)
     if bundle.parent != root:
         return None
     try:
@@ -86,10 +97,18 @@ def plan_transition(bundle, base, config):
     if values.mode == "remote":
         return None
     previous_bundle = Path(values.local["python_executable"]).parent.parent
+    if previous_bundle != managed_root() and previous_bundle.parent != managed_root():
+        return None
     previous_version = managed_version(previous_bundle)
+    home = base / "desktop-installation"
+    binding = home / "desktop-binding.json"
+    saved = json.loads(binding.read_text(encoding="utf-8")) if binding.is_file() else None
+    if saved is not None:
+        from packaging.version import Version
+
+        previous_version = Version(saved["version"])
     if previous_version is None:
         return None
-    home = base / "desktop-installation"
     state, tls = home / "state", home / "tls"
     expected = {
         "state_directory": state, "ca_file": tls / "ca.crt",
@@ -105,7 +124,6 @@ def plan_transition(bundle, base, config):
         raise DesktopError("MANAGED_PATH_REJECTED", "La ruta de aplicacion no es gestionada.")
     for path in (*expected.values(), release, home):
         bootstrap.plain_path(path)
-    binding = home / "desktop-binding.json"
     anchor = home / "signing-public.pem"
     if binding.exists():
         saved = json.loads(binding.read_text(encoding="utf-8"))
@@ -180,7 +198,9 @@ def plan_transition(bundle, base, config):
             raise DesktopError(
                 "PARTIAL_INSTALL_BLOCKED", "El intento contiene datos o marcas."
             ) from None
-    if previous_bundle == bundle and (binding.exists() or legacy_unchanged):
+    if previous_bundle == bundle and version == previous_version and (
+        binding.exists() or legacy_unchanged
+    ):
         return None
     if port_open(values.port):
         raise DesktopError("PORT_OCCUPIED", "Cierra OCOTE antes de cambiar de version.")

@@ -4,10 +4,14 @@ import json
 import os
 import shutil
 import ssl
+import sys
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
+
+sys.dont_write_bytecode = True
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 
 def canonical(value):
@@ -159,7 +163,7 @@ def activate_bundle(directory):
     site.main()
 
 
-def _windows_directory(path, create):
+def _windows_directory(path, create, *, repair=False):
     import ctypes
     from ctypes import wintypes
 
@@ -227,6 +231,32 @@ def _windows_directory(path, create):
             if not kernel.CreateDirectoryW(str(path), ctypes.byref(attributes)):
                 if ctypes.get_last_error() != 183:
                     raise ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
+        if repair:
+            if descriptor:
+                kernel.LocalFree(descriptor)
+                descriptor = pointer()
+            if not security.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                "D:P(A;OICI;FA;;;" + current_sid + ")", 1, ctypes.byref(descriptor), None
+            ):
+                raise ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
+            present, defaulted, replacement = wintypes.BOOL(), wintypes.BOOL(), pointer()
+            security.GetSecurityDescriptorDacl.argtypes = [
+                pointer, ctypes.POINTER(wintypes.BOOL), ctypes.POINTER(pointer),
+                ctypes.POINTER(wintypes.BOOL),
+            ]
+            security.SetNamedSecurityInfoW.argtypes = [
+                wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD, pointer, pointer, pointer, pointer,
+            ]
+            security.SetNamedSecurityInfoW.restype = wintypes.DWORD
+            if not security.GetSecurityDescriptorDacl(
+                descriptor, ctypes.byref(present), ctypes.byref(replacement),
+                ctypes.byref(defaulted),
+            ) or not present.value:
+                raise ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
+            if security.SetNamedSecurityInfoW(
+                str(path), 1, 0x80000004, None, None, replacement, None
+            ):
+                raise ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
         if (
             security.GetNamedSecurityInfoW(
                 str(path),
@@ -282,12 +312,53 @@ def private_directory(path):
     return path
 
 
+def normal_directory(path):
+    path = plain_path(Path(path).absolute())
+    path.mkdir(parents=True, exist_ok=True)
+    if not path.is_dir():
+        raise ValueError("DESKTOP_PARENT_DIRECTORY_REJECTED")
+    return path
+
+
+def normalize_private(path):
+    path = plain_path(Path(path).absolute())
+    if not path.exists():
+        raise ValueError("DESKTOP_PRIVATE_PATH_MISSING")
+    if os.name == "nt":
+        _windows_directory(path, False, repair=True)
+    else:
+        path.chmod(0o700 if path.is_dir() else 0o600)
+    return path
+
+
+def normalize_profile(base):
+    base = normal_directory(base)
+    desktop = normal_directory(base / "desktop")
+    home = base / "desktop-installation"
+    targets = [desktop]
+    if (desktop / "launcher.log").is_file():
+        targets.append(desktop / "launcher.log")
+    if home.exists():
+        targets.append(home)
+        for name in ("state", "tls", "app"):
+            target = home / name
+            if target.exists():
+                targets.append(target)
+    config = base / "desktop-config.json"
+    if config.exists():
+        targets.append(config)
+    for target in targets:
+        normalize_private(target)
+    return base
+
+
 def atomic_json(path, value):
     path = plain_path(Path(path).absolute())
-    private_directory(path.parent)
+    normal_directory(path.parent)
     temporary = path.with_name(uuid4().hex + ".tmp")
     try:
         with temporary.open("xb") as stream:
+            normalize_private(temporary)
             stream.write(canonical(value))
             stream.flush()
             os.fsync(stream.fileno())
@@ -297,9 +368,10 @@ def atomic_json(path, value):
 
 
 class StartupError(ValueError):
-    def __init__(self, stage):
+    def __init__(self, stage, error_code="UNAVAILABLE"):
         self.stage = stage
-        super().__init__("DESKTOP_UNAVAILABLE:" + stage)
+        self.error_code = error_code
+        super().__init__("DESKTOP_UNAVAILABLE:" + stage + ":" + error_code)
 
 
 def startup_check(stage, action):
@@ -309,7 +381,7 @@ def startup_check(stage, action):
         if getattr(error, "code", None):
             error.stage = stage
             raise
-        raise StartupError(stage) from None
+        raise StartupError(stage, type(error).__name__.upper()) from None
 
 
 def installation_state(directory, *, allow_maintenance=False):
@@ -561,6 +633,7 @@ def trust_current_user_ca(directory, *, consent=False):
 
 def configure_installed(bundle, base, *, update_sealed=None):
     bundle, base = Path(bundle).absolute(), Path(base).absolute()
+    startup_check("PRIVATE_DATA_ACL", lambda: normalize_profile(base))
     manifest = startup_check("RUNTIME_INVENTORY", lambda: verify_bundle(bundle))
     home = base / "desktop-installation"
     state, tls, config = home / "state", home / "tls", base / "desktop-config.json"

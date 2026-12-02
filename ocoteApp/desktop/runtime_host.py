@@ -3,6 +3,7 @@ import base64
 import hashlib
 import importlib
 import json
+import os
 import ssl
 import subprocess
 import sys
@@ -13,6 +14,9 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
+
+sys.dont_write_bytecode = True
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 launcher = importlib.import_module("launcher")
@@ -153,7 +157,7 @@ class OwnedPostgres:
                     cluster.binaries,
                 )
 
-    def close(self):
+    def close(self, *, timeout=10, stop_binary=None):
         if self.record is None:
             return
         from app.services.portable_postgres import (
@@ -182,8 +186,8 @@ class OwnedPostgres:
                 "PostgreSQL cambio de identidad; no se detuvo ni se borro su PID.",
             )
         native_command(
-            binaries / "bin/pg_ctl.exe",
-            ["-D", data, "-m", "fast", "-w", "-t", "10", "stop"],
+            stop_binary or binaries / "bin/pg_ctl.exe",
+            ["-D", data, "-m", "fast", "-w", "-t", str(timeout), "stop"],
             state,
             label="desktop-safe-stop",
         )
@@ -272,7 +276,9 @@ def setup_application(root, state, origin, monitor):
 
 
 def run(config, check_running=False, allow_maintenance=False):
-    root, manifest_hash = verify_release(config)
+    from bootstrap import startup_check
+
+    root, manifest_hash = startup_check("APP_MANIFEST", lambda: verify_release(config))
     sys.path.insert(0, str(root / "backend"))
     import uvicorn
     from app.services import portable_postgres
@@ -282,7 +288,9 @@ def run(config, check_running=False, allow_maintenance=False):
     from bootstrap import installation_state
 
     state = Path(config.local["state_directory"])
-    phase = installation_state(state, allow_maintenance=allow_maintenance)
+    phase = startup_check("STATE_CLASSIFICATION", lambda: installation_state(
+        state, allow_maintenance=allow_maintenance
+    ))
     monitor = {}
     if phase == "SEALED":
         bootstrap = read_bootstrap(state)
@@ -483,5 +491,6 @@ if __name__ == "__main__":
             "POSTGRES_IDENTITY_CHANGED",
         }
         code = code if code in allowed else "DESKTOP_RUNTIME_FAILED"
-        print(json.dumps({"event": "error", "code": code}), flush=True)
+        print(json.dumps({"event": "error", "code": code,
+                  "stage": getattr(error, "stage", "RUNTIME_START")}), flush=True)
         raise SystemExit(1) from None

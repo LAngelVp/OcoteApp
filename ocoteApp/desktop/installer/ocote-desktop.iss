@@ -16,10 +16,11 @@
 #endif
 
 [Setup]
-AppId=OCOTE.Desktop.{#DesktopVersion}
+AppId=OCOTE.Desktop
 AppName=OCOTE
 AppVersion={#DesktopVersion}
-DefaultDirName={localappdata}\Programs\OCOTE Desktop\{#DesktopVersion}
+DefaultDirName={localappdata}\Programs\OCOTE Desktop
+DisableDirPage=yes
 UsePreviousAppDir=no
 DefaultGroupName=OCOTE
 PrivilegesRequired=lowest
@@ -39,13 +40,14 @@ DisableProgramGroupPage=yes
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Files]
+Source: "{#OfflinePayload}\python\*"; DestDir: "{tmp}\ocote-maintenance\python"; Flags: dontcopy recursesubdirs createallsubdirs
+Source: "{#OfflinePayload}\desktop\*"; DestDir: "{tmp}\ocote-maintenance\desktop"; Flags: dontcopy recursesubdirs createallsubdirs
+Source: "{#OfflinePayload}\delivery\*"; DestDir: "{tmp}\ocote-maintenance\delivery"; Flags: dontcopy recursesubdirs createallsubdirs
 Source: "{#OfflinePayload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autodesktop}\OCOTE {#DesktopVersion}"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
-Name: "{group}\{#DesktopVersion}\OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
-Name: "{group}\{#DesktopVersion}\Configurar OCOTE (avanzado)"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"" --configure"; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
-Name: "{group}\{#DesktopVersion}\Confiar CA local de OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"" --trust-ca"; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
+Name: "{autodesktop}\OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
+Name: "{group}\OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
 
 [Run]
 Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; Description: "Abrir OCOTE"; Flags: postinstall nowait skipifsilent
@@ -53,6 +55,8 @@ Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocot
 [Code]
 var
   InstallerMutex: Integer;
+  ProfileMode: TInputOptionWizardPage;
+  MaintenanceCompleted: Boolean;
 
 function CreateMutexW(Attributes: Integer; InitialOwner: Boolean; Name: String): Integer;
   external 'CreateMutexW@kernel32.dll stdcall';
@@ -92,29 +96,69 @@ begin
   end;
 end;
 
-function ConfirmDesktopClosed: Boolean;
+function RunMaintenance(Uninstalling: Boolean): Boolean;
+var
+  Python, Helper, Parameters, Payload, ReportPath: String;
+  Report: AnsiString;
+  ResultCode: Integer;
 begin
-  Result := not OwnedDesktopActive;
-  if not Result then
-    MsgBox('Cierra OCOTE y espera su cierre seguro antes de instalar o desinstalar. No se detuvo ningun proceso.', mbError, MB_OK);
+  if Uninstalling then begin
+    Python := ExpandConstant('{app}\python\python.exe');
+    Helper := ExpandConstant('{app}\desktop\installer_maintenance.py');
+    Parameters := '-I -B "' + Helper + '" uninstall';
+  end else begin
+    ExtractTemporaryFiles('{tmp}\ocote-maintenance\*');
+    Payload := ExpandConstant('{tmp}\ocote-maintenance');
+    Python := Payload + '\python\python.exe';
+    Helper := Payload + '\desktop\installer_maintenance.py';
+    Parameters := '-I -B "' + Helper + '" prepare --payload "' + Payload + '"';
+    if ProfileMode.SelectedValueIndex = 1 then
+      Parameters := Parameters + ' --clean';
+  end;
+  ReportPath := ExpandConstant('{tmp}\ocote-maintenance-result.txt');
+  Parameters := Parameters + ' --report "' + ReportPath + '"';
+  Result := False;
+  if not FileExists(Python) or not FileExists(Helper) then begin
+    MsgBox('Falta el helper firmado para cerrar OCOTE. Conserva los datos y solicita reparacion.', mbError, MB_OK);
+    Exit;
+  end;
+  if Exec(Python, Parameters, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := (ResultCode = 0) and not OwnedDesktopActive;
+  if not Result then begin
+    if LoadStringFromFile(ReportPath, Report) then
+      MsgBox('Instalacion detenida: ' + String(Report), mbError, MB_OK)
+    else
+      MsgBox('No se completo el cierre seguro. No se forzo PostgreSQL; conserva los datos y consulta el log.', mbError, MB_OK);
+  end;
 end;
 
 function InitializeSetup: Boolean;
 begin
-  Result := ConfirmDesktopClosed;
-  if Result then begin
-    InstallerMutex := CreateMutexW(0, False, 'Local\OCOTE-Desktop-Installer');
-    Result := InstallerMutex <> 0;
-  end;
+  InstallerMutex := CreateMutexW(0, False, 'Local\OCOTE-Desktop-Installer');
+  Result := InstallerMutex <> 0;
 end;
 
 function InitializeUninstall: Boolean;
 begin
-  Result := ConfirmDesktopClosed;
-  if Result then begin
-    InstallerMutex := CreateMutexW(0, False, 'Local\OCOTE-Desktop-Installer');
-    Result := InstallerMutex <> 0;
-  end;
+  InstallerMutex := CreateMutexW(0, False, 'Local\OCOTE-Desktop-Installer');
+  Result := (InstallerMutex <> 0) and RunMaintenance(True);
+end;
+
+procedure InitializeWizard;
+begin
+  ProfileMode := CreateInputOptionPage(wpWelcome, 'Instalacion de OCOTE',
+    'Elige como continuar con los datos anteriores',
+    'Actualizar conserva tus datos. Limpia crea un respaldo privado antes de iniciar desde cero.', True, False);
+  ProfileMode.Add('Actualizar conservando mis datos y configuracion actual');
+  ProfileMode.Add('Instalacion limpia desde cero (con respaldo de datos anteriores)');
+  ProfileMode.SelectedValueIndex := 0;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (PageID = ProfileMode.ID) and
+    not DirExists(ExpandConstant('{localappdata}\OCOTE\desktop-installation')) and
+    not FileExists(ExpandConstant('{localappdata}\OCOTE\desktop-config.json'));
 end;
 
 procedure DeinitializeSetup;
@@ -138,6 +182,15 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if OwnedDesktopActive then
-    Result := 'OCOTE sigue abierto. Cierra la aplicacion y reintenta.';
+  if not MaintenanceCompleted then begin
+    MaintenanceCompleted := RunMaintenance(False);
+    if not MaintenanceCompleted then
+      Result := 'Instalacion cancelada: no se pudo cerrar o preparar OCOTE de forma segura.';
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if (CurUninstallStep = usUninstall) and not RunMaintenance(True) then
+    RaiseException('Desinstalacion bloqueada: OCOTE o PostgreSQL siguen activos.');
 end;

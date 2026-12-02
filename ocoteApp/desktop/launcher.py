@@ -8,6 +8,7 @@ import secrets
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -17,6 +18,9 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
+
+sys.dont_write_bytecode = True
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 LIFECYCLE_STATES = frozenset({"STARTING", "RUNNING", "CLOSING", "STOPPED", "STOP_PENDING"})
@@ -345,7 +349,13 @@ class RuntimeSession:
                     + "). Revisa el log privado y la instalacion firmada.",
                 )
                 if self.log is not None:
-                    self.log.write(code + "\n")
+                    stage = message.get("stage", "RUNTIME_START")
+                    if stage not in {
+                        "APP_MANIFEST", "RUNTIME_INVENTORY", "STATE_CLASSIFICATION", "TLS_VERIFY",
+                        "CONFIG_INVALID", "PRIVATE_DATA_ACL", "RUNTIME_START",
+                    }:
+                        stage = "RUNTIME_START"
+                    self.log.write("DESKTOP_UNAVAILABLE:" + stage + ":" + code + "\n")
                     self.log.flush()
             if message.get("event") == "ready":
                 self.ready.set()
@@ -466,29 +476,10 @@ class RuntimeSession:
 
 
 def private_directory(directory):
-    directory.mkdir(parents=True, exist_ok=True)
-    if any(part.is_symlink() or part.is_junction() for part in (directory, *directory.parents)):
-        raise DesktopError("PRIVATE_PATH_REJECTED", "La carpeta privada no puede contener enlaces.")
-    if os.name == "nt":
-        user = subprocess.run(
-            ["whoami.exe"],
-            creationflags=NO_WINDOW,
-            shell=False,
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=True,
-        ).stdout.strip()
-        subprocess.run(
-            ["icacls.exe", str(directory), "/inheritance:r", "/grant:r", user + ":(OI)(CI)F"],
-            creationflags=NO_WINDOW,
-            shell=False,
-            capture_output=True,
-            timeout=5,
-            check=True,
-        )
-    else:
-        directory.chmod(0o700)
+    from bootstrap import normal_directory, normalize_private
+
+    normal_directory(directory)
+    normalize_private(directory)
 
 
 def save_config(config, path, private):
@@ -833,9 +824,10 @@ class SingleInstance:
                 connection, _address = self.server.accept()
                 with connection:
                     connection.settimeout(1)
-                    value = connection.recv(128).decode("ascii").strip()
-                    if secrets.compare_digest(value, self.token):
-                        self.requests.put("focus")
+                    value = connection.recv(256).decode("ascii").strip()
+                    token, _, command = value.partition(" ")
+                    if secrets.compare_digest(token, self.token) and command in {"", "STOP"}:
+                        self.requests.put("stop" if command == "STOP" else "focus")
                         state = self.state_provider()
                         state = state if state in LIFECYCLE_STATES else "STOP_PENDING"
                         connection.sendall((json.dumps({"state": state}) + "\n").encode("ascii"))
@@ -1049,7 +1041,7 @@ def main():
         root.iconbitmap(default=str(icon))
     session = browser = instance = None
     log_path = None
-    startup_stage = "PROFILE_PERMISSIONS"
+    startup_stage = "PRIVATE_DATA_ACL"
     try:
         if os.name != "nt" or not os.environ.get("LOCALAPPDATA"):
             raise DesktopError(
@@ -1058,8 +1050,11 @@ def main():
             )
         base = Path(os.environ["LOCALAPPDATA"]) / "OCOTE"
         private = base / "desktop"
-        private_directory(private)
         log_path = private / "launcher.log"
+        from bootstrap import normalize_profile
+
+        normalize_profile(base)
+        private_directory(private)
         if installer_active():
             raise DesktopError("INSTALLER_ACTIVE", "Termina el instalador antes de abrir OCOTE.")
         config_path = base / "desktop-config.json"
@@ -1164,7 +1159,8 @@ def main():
                 "Solicita revision de la instalacion y sus certificados."
             )
             with log_path.open("a", encoding="utf-8") as log:
-                log.write(code + "\n")
+                log.write("DESKTOP_UNAVAILABLE:" + getattr(error, "stage", "RUNTIME_START")
+                          + ":" + code + "\n")
             messagebox.showerror(
                 "OCOTE", message + "\n\nLog privado: " + str(log_path), parent=root
             )
@@ -1172,7 +1168,9 @@ def main():
         def poll():
             nonlocal browser, window_seen, browser_deadline, pairing_dialog
             while not instance.requests.empty():
-                instance.requests.get()
+                request = instance.requests.get()
+                if request == "stop":
+                    shutdown()
                 if closing and splash.winfo_exists():
                     splash.deiconify()
                     splash.lift()
@@ -1267,14 +1265,18 @@ def main():
         )
         if log_path is not None:
             try:
+                from bootstrap import plain_path
+
+                plain_path(log_path.absolute())
                 with log_path.open("a", encoding="utf-8") as log:
-                    log.write(
-                        error.code if isinstance(error, DesktopError) else "DESKTOP_UNAVAILABLE"
+                    code = error.code if isinstance(error, DesktopError) else getattr(
+                        error, "error_code", type(error).__name__.upper()
                     )
-                    log.write(":" + getattr(error, "stage", startup_stage))
+                    log.write("DESKTOP_UNAVAILABLE:" + getattr(error, "stage", startup_stage)
+                              + ":" + code)
                     log.write("\n")
                 message += "\n\nLog privado: " + str(log_path)
-            except OSError:
+            except (OSError, ValueError):
                 message += "\nNo fue posible escribir el log privado; revisa permisos."
         messagebox.showerror("OCOTE", message, parent=root)
     finally:

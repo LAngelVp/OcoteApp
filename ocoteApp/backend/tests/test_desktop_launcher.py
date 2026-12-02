@@ -47,6 +47,35 @@ def bootstrap():
     return module
 
 
+def test_inherited_windows_profile_is_normalized_without_changing_parents(bootstrap, tmp_path):
+    import os
+    import subprocess
+
+    from app.core.evidence import private_root
+
+    base = tmp_path / "OCOTE"
+    desktop = base / "desktop"
+    desktop.mkdir(parents=True)
+    (desktop / "launcher.log").write_text("synthetic existing log")
+    home = base / "desktop-installation"
+    for name in ("state", "tls", "app"):
+        (home / name).mkdir(parents=True)
+    config = base / "desktop-config.json"
+    config.write_text("{}")
+    before = None
+    if os.name == "nt":
+        before = subprocess.run(["icacls", str(base)], capture_output=True, check=True).stdout
+    bootstrap.normalize_profile(base)
+    bootstrap.normalize_profile(base)
+    for directory in (desktop, home, home / "state", home / "tls", home / "app"):
+        private_root(directory)
+    assert (desktop / "launcher.log").read_text() == "synthetic existing log"
+    assert config.read_text() == "{}"
+    if os.name == "nt":
+        after = subprocess.run(["icacls", str(base)], capture_output=True, check=True).stdout
+        assert after == before
+
+
 def test_bootstrap_classifies_new_state_without_creating_it(bootstrap, tmp_path):
     state = tmp_path / "state"
     assert bootstrap.installation_state(state) == "NEW"
@@ -116,7 +145,7 @@ def test_startup_diagnostics_include_stage_without_exception_content(bootstrap):
 
     with pytest.raises(bootstrap.StartupError) as error:
         bootstrap.startup_check("STATE_CLASSIFICATION", invalid)
-    assert str(error.value) == "DESKTOP_UNAVAILABLE:STATE_CLASSIFICATION"
+    assert str(error.value) == "DESKTOP_UNAVAILABLE:STATE_CLASSIFICATION:VALUEERROR"
     assert "synthetic-password" not in str(error.value)
 
 
@@ -139,6 +168,7 @@ def signed_delivery(bootstrap, tmp_path):
         files = {name: content, **(extra_files or {})}
         manifest = {
             "application": "OCOTE",
+            "head": "20261130_0012",
             "application_version": application_version,
             "format": 1,
             "python": python_version,
@@ -378,7 +408,9 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
     tmp_path,
     monkeypatch,
 ):
+    import importlib
     import json
+    import shutil
 
     from tools import delivery
 
@@ -415,6 +447,8 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
     wheel.write_bytes(b"synthetic wheel; pip is mocked")
     lock = f"synthetic-package==1.0 --hash=sha256:{bootstrap.digest(wheel)}\n".encode()
     artifact, signature, public = signed_delivery(
+        name="frontend/index.html",
+        application_version="1.2.0-rc7",
         extra_files={
             "backend/requirements.lock": lock,
             "backend/app/services/installation.py": (
@@ -454,10 +488,26 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
         wheelhouse=wheels,
     )
     assert len(commands) == 3
+    staged = bundle
+    bundle = tmp_path / "Programs/OCOTE Desktop"
+    shutil.copytree(staged, bundle)
+    managed = importlib.import_module("managed_update")
+    monkeypatch.setattr(managed, "managed_root", lambda: bundle)
     assert bootstrap.verify_bundle(bundle)["format"] == "ocote-desktop-offline-v1"
     sbom = json.loads((bundle / "sbom.cdx.json").read_text())
     assert all(item.get("licenses") for item in sbom["components"] if item["type"] != "file")
     base = tmp_path / "profile"
+    base.mkdir()
+    (base / "desktop").mkdir()
+    (base / "desktop/launcher.log").write_text("synthetic inherited log")
+    import os
+    import subprocess
+
+    before_binary_acl = None
+    if os.name == "nt":
+        before_binary_acl = actual_run(
+            ["icacls", str(bundle)], capture_output=True, check=True
+        ).stdout
     config, created = bootstrap.configure_installed(bundle, base)
     values = desktop.load_config(config)
     assert created and set(values.local) == desktop.LOCAL_FIELDS
@@ -491,6 +541,7 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
     (state / "installing.json").write_bytes(bootstrap.canonical(checkpoint))
     OSSealedFile(state / "bootstrap.dpapi", setup.identity).create(bootstrap.canonical({
         "state": "sealed", "instance": instance, "auth_origin": values.origin,
+        "health_token": "synthetic-health-token",
         "connection": {"runtime_password": "synthetic-sealed-password"},
     }))
     (state / "sealed.json").write_bytes(bootstrap.canonical(seal))
@@ -510,10 +561,63 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
     second.close()
     assert config.read_bytes() == before_config
     assert {path.name: path.read_bytes() for path in tls_directory.iterdir()} == before_tls
+    import threading
+
+    import uvicorn
+
+    from app.core.evidence import private_root
+
+    host_path = Path(__file__).resolve().parents[2] / "desktop/runtime_host.py"
+    spec = importlib.util.spec_from_file_location("cold_real_runtime_host", host_path)
+    cold_host = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cold_host)
+    started = threading.Event()
+
+    class StopInput:
+        def __iter__(self):
+            assert started.wait(5)
+            yield "STOP\n"
+
+    class ColdServer:
+        def __init__(self, _config):
+            self.started = False
+            self.should_exit = False
+            self.force_exit = False
+
+        def run(self):
+            self.started = True
+            started.set()
+            waiting = threading.Event()
+            for _attempt in range(100):
+                if self.should_exit:
+                    return
+                waiting.wait(0.02)
+            raise AssertionError("Cold server did not stop")
+
+    def cold_start(_arguments):
+        private_root(state)
+        delivery.verify_directory(Path(values.local["release_directory"]))
+        uvicorn.run(object(), host="127.0.0.1", port=8443, access_log=False)
+
+    monkeypatch.setattr(delivery, "start_server", cold_start)
+    monkeypatch.setattr(uvicorn, "Server", ColdServer)
+    for _opening in range(2):
+        assert bootstrap.configure_installed(bundle, base) == (config, False)
+        started.clear()
+        monkeypatch.setattr(cold_host.sys, "stdin", StopInput())
+        cold_host.run(desktop.load_config(config))
+        private_root(state)
+        assert read_bootstrap(state)["instance"] == instance
+        assert desktop.RuntimeSession(values, config, base / "log").entry_url.endswith("/login")
     assert (state / "installing.json").read_bytes() == bootstrap.canonical(checkpoint)
     assert bootstrap.installation_state(state) == "SEALED"
     assert not list((bundle / "python").rglob("*.pyc"))
     assert not list(Path(values.local["release_directory"]).rglob("*.pyc"))
+    if os.name == "nt":
+        after_binary_acl = subprocess.run(
+            ["icacls", str(bundle)], capture_output=True, check=True
+        ).stdout
+        assert after_binary_acl == before_binary_acl
     import site
 
     monkeypatch.setattr(sys, "path", list(sys.path))
@@ -1238,11 +1342,11 @@ def managed_transition(desktop, signed_delivery, tmp_path, monkeypatch):
             shutil.copy2(source, bundle / "delivery" / name)
     base = tmp_path / "profile"
     tls, state = base / "desktop-installation/tls", base / "desktop-installation/state"
-    boot.private_directory(tls)
+    tls.mkdir(parents=True)
     for name in ("ca.crt", "server.crt", "server.key"):
         (tls / name).write_bytes(b"synthetic preserved TLS")
     release = base / "versions" / ("0" * 64) / "release"
-    boot.private_directory(release)
+    release.mkdir(parents=True)
     config = base / "desktop-config.json"
     boot.atomic_json(config, {"mode": "local", "url": "https://localhost:8443", "local": {
         "release_directory": str(release), "python_executable": str(previous / "python/python.exe"),
@@ -1415,15 +1519,149 @@ def test_installer_mutex_blocks_launcher_without_stopping_processes(desktop, mon
     kernel.CloseHandle.assert_called_once_with(123)
 
 
+@pytest.fixture
+def installer_maintenance(desktop):
+    import importlib
+
+    return importlib.import_module("installer_maintenance")
+
+
+def test_installer_uses_authenticated_stop_ipc(desktop, installer_maintenance, tmp_path):
+    base = tmp_path / "OCOTE"
+    (base / "desktop").mkdir(parents=True)
+    (base / "desktop/launcher.log").write_text("normal inherited log")
+    instance = desktop.SingleInstance(base / "desktop/instance.json")
+    instance.state_provider = lambda: "RUNNING"
+    try:
+        assert instance.acquire()
+        assert installer_maintenance.request_launcher_stop(base)
+        assert instance.requests.get(timeout=2) == "stop"
+    finally:
+        instance.close()
+
+
+@pytest.mark.parametrize("temporary_binary", [False, True])
+def test_installer_stops_verified_pg_with_fast_15s(
+    installer_maintenance, tmp_path, monkeypatch, temporary_binary
+):
+    import json
+
+    from app.services import portable_postgres
+
+    base, programs = tmp_path / "OCOTE", tmp_path / "Programs/OCOTE Desktop"
+    data = base / "desktop-installation/state/postgres-data"
+    data.mkdir(parents=True)
+    (data / "postmaster.pid").write_text("12345\n" + str(data) + "\n111\n5432\n")
+    release = base / "versions/synthetic/release"
+    (release / "postgres/bin").mkdir(parents=True)
+    (release / "postgres/bin/pg_ctl.exe").write_bytes(b"synthetic; never execute")
+    (base / "desktop-config.json").write_text(json.dumps({
+        "mode": "local", "local": {"release_directory": str(release)},
+    }))
+    command = MagicMock()
+    monkeypatch.setattr(portable_postgres, "process_matches", lambda *_args: True)
+    monkeypatch.setattr(portable_postgres, "native_command", command)
+    monkeypatch.setattr(
+        installer_maintenance, "process_image", lambda _pid: release / "postgres/bin/postgres.exe"
+    )
+    support = tmp_path / "signed-support" if temporary_binary else None
+    if temporary_binary:
+        (release / "postgres/bin/pg_ctl.exe").unlink()
+        (support / "postgres/bin").mkdir(parents=True)
+        (support / "postgres/bin/pg_ctl.exe").write_bytes(b"synthetic fallback; never execute")
+    installer_maintenance.stop_owned_postgres(base, programs, support)
+    assert command.call_args.args[1] == ["-D", data, "-m", "fast", "-w", "-t", "15", "stop"]
+    expected = (support if temporary_binary else release) / "postgres/bin/pg_ctl.exe"
+    assert command.call_args.args[0] == expected
+    assert (data / "postmaster.pid").is_file()
+
+
+def test_installer_does_not_force_a_remaining_python(installer_maintenance, tmp_path, monkeypatch):
+    monkeypatch.setattr(installer_maintenance, "request_launcher_stop", lambda _base: False)
+    pg_stop = MagicMock()
+    monkeypatch.setattr(installer_maintenance, "stop_owned_postgres", pg_stop)
+    monkeypatch.setattr(
+        installer_maintenance, "managed_processes", lambda *_args: [(123, "python.exe")]
+    )
+    with pytest.raises(installer_maintenance.DesktopError) as error:
+        installer_maintenance.stop_running(tmp_path / "OCOTE", tmp_path / "Programs")
+    assert error.value.code == "PROCESS_STOP_PENDING"
+    pg_stop.assert_called_once()
+
+
+@pytest.mark.parametrize("clean", [False, True])
+def test_fixed_installer_preserves_or_archives_data_and_removes_legacy_shortcuts(
+    installer_maintenance, tmp_path, monkeypatch, clean
+):
+    base, programs = tmp_path / "OCOTE", tmp_path / "Programs/OCOTE Desktop"
+    state = base / "desktop-installation/state/postgres-data"
+    state.mkdir(parents=True)
+    (state / "PG_VERSION").write_text("18")
+    (base / "desktop").mkdir()
+    (base / "desktop/launcher.log").write_text("normal inherited log")
+    (base / "desktop-config.json").write_text("{}")
+    (base / "release-signing").mkdir()
+    (base / "release-signing/preserved-key-reference.txt").write_text("never change")
+    legacy = programs / "1.2.0-rc4"
+    legacy.mkdir(parents=True)
+    (legacy / "unins000.exe").write_bytes(b"synthetic; subprocess mocked")
+    links = tmp_path / "links"
+    links.mkdir()
+    (links / "OCOTE 1.2.0-rc4.lnk").write_text("old shortcut")
+    (links / "OCOTE.lnk").write_text("current shortcut")
+    (links / "OCOTE/1.2.0-rc4").mkdir(parents=True)
+    (links / "OCOTE/1.2.0-rc4/OCOTE.lnk").write_text("old version menu entry")
+    monkeypatch.setattr(installer_maintenance, "known_folder", lambda _identity: links)
+    uninstall = MagicMock()
+    monkeypatch.setattr(installer_maintenance.subprocess, "run", uninstall)
+    installer_maintenance.uninstall_previous(base, programs)
+    assert uninstall.call_args.args[0][1:] == ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+    assert not legacy.exists() and not (links / "OCOTE 1.2.0-rc4.lnk").exists()
+    assert (links / "OCOTE.lnk").exists()
+    assert not (links / "OCOTE/1.2.0-rc4/OCOTE.lnk").exists()
+    if clean:
+        archive = installer_maintenance.clean_profile(base)
+        assert (archive / "desktop-installation/state/postgres-data/PG_VERSION").read_text() == "18"
+        assert not (base / "desktop-installation").exists()
+    else:
+        assert (state / "PG_VERSION").read_text() == "18"
+    assert (base / "release-signing/preserved-key-reference.txt").read_text() == "never change"
+
+
+def test_fixed_path_uses_saved_previous_version_and_requires_upgrade(
+    managed_transition, monkeypatch
+):
+    import shutil
+
+    managed, previous, current, base, config, state, _tls = managed_transition
+    programs = previous.parent
+    for folder in ("python", "delivery"):
+        shutil.copytree(previous / folder, programs / folder)
+    values = __import__("json").loads(config.read_text())
+    for name in ("python_executable", "artifact", "signature", "public_key"):
+        values["local"][name] = values["local"][name].replace(str(previous), str(programs))
+    managed.bootstrap.atomic_json(config, values)
+    managed.remember_binding(programs, base, config)
+    state.mkdir()
+    (state / "sealed.json").write_text('{"state":"sealed","instance":"synthetic"}')
+    for folder in ("python", "delivery"):
+        shutil.rmtree(programs / folder)
+        shutil.copytree(current / folder, programs / folder)
+    plan = managed.plan_transition(programs, base, config)
+    assert plan is not None and plan["sealed"] and plan["version"] == "1.2.0rc5"
+
+
 def test_new_inno_blocks_processes_and_keeps_shortcuts_versioned():
     source = (
         Path(__file__).resolve().parents[2] / "desktop/installer/ocote-desktop.iss"
     ).read_text()
     assert "function InitializeSetup" in source and "function InitializeUninstall" in source
     assert "function PrepareToInstall" in source and "Win32_Process" in source
-    assert "AppId=OCOTE.Desktop.{#DesktopVersion}" in source
+    assert "AppId=OCOTE.Desktop\n" in source
     assert "OCOTE-Desktop-Installer" in source and "DeinitializeUninstall" in source
-    assert '{autodesktop}\\OCOTE {#DesktopVersion}' in source
+    assert '{autodesktop}\\OCOTE"' in source
+    assert "DefaultDirName={localappdata}\\Programs\\OCOTE Desktop\n" in source
+    assert "CurUninstallStepChanged" in source and "--clean" in source
     assert "[UninstallDelete]" not in source
 
 

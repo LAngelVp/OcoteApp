@@ -1,5 +1,15 @@
 # OCOTE Escritorio Para Windows
 
+## Instalador Unico Y Reapertura Repetida
+
+[Acta40](../docs/03-estado-actual-y-roadmap.md#40-acl-de-datos-e-instalador-unico-desktop-2026-12-02) sustituye el esquema de instalaciones/iconos por version descrito mas abajo. AppId fijo, carpeta LOCALAPPDATA/Programs/OCOTE Desktop y acceso OCOTE unico. Padres y binarios usan herencia Windows normal: no se les exige DACL privada. Solo desktop, desktop-installation/state/tls/app y config/log privados se normalizan para el usuario actual antes de arrancar; no cambiar padres, propietario o datos ajenos.
+
+El instalador pide cierre cooperativo, verifica procesos y detiene PG propio con pg_ctl fast/wait/t15; si no puede verificarlos o cerrar, cancela con codigo/proceso en informe seguro. Luego desinstala binarios legados y retira sus accesos. Elige Actualizar conservando datos (default) o Limpia desde cero: esta ultima respalda datos/config/desktop en desktop-clean-backup-UUID, no borra release-signing ni pretende que DPAPI sea portable. El respaldo necesita plan de recuperacion aprobado.
+
+Al conservar, primera apertura verifica el paquete firmado y version previa durable y aplica upgrade/restore/reopen si cambio version; reparacion del mismo artefacto conserva rutas/datos. Sellado con residuos del mismo intento abre directamente login. Setup sin instalar se respalda antes de regenerar; PGDATA/checkpoint ajeno/mantenimiento bloquean. -B y variable de bytecode en toda la cadena; errores registrados como DESKTOP_UNAVAILABLE:STAGE:ERROR_CODE.
+
+Validacion130 pruebas/Ruff/diff aprobados: base/log/binarios creados con herencia normal, ACL padre/binarios intactas, triple apertura con verificadores/DPAPI reales, mantenimiento y modos con dobles. No EXE instalado, PG real ni piloto Inno homologado; requiere entrega nueva y aprobacion posterior. Los apartados fechados anteriores conservan evidencia, no ordenes actuales para instalar versiones paralelas.
+
 **Segunda apertura rc5 (2026-12-02).** [Acta39](../docs/03-estado-actual-y-roadmap.md#39-reapertura-sellada-y-diagnostico-de-arranque-2026-12-02): el fallo real era installing.json del mismo intento junto al sellado, no bytecode ni TLS/permisos. Se acepta ese residuo solo cuando coincide instancia/solicitud/head; se conserva, no se borra. Estado sellado abre /login; fallo/checkpoint ajeno/mantenimiento siguen bloqueados. Setup que solo tiene prepared/paired y log tecnico se respalda antes de crear otro codigo, sin tocar PGDATA ni certificados.
 
 launcher.log agrega etapa de arranque (RUNTIME_INVENTORY, APP_MANIFEST, STATE_CLASSIFICATION, TLS_VERIFY o CONFIG_INVALID) sin texto crudo/secretos. Cadena completa con -B/PYTHONDONTWRITEBYTECODE.114 pruebas desktop/Ruff/diff aprobados; evaluacion corregida del rc5 real paso en readonly, sin cambiar su estado o codigo. El EXE instalado necesita nueva entrega para incorporar la correccion. Reapertura legacy solo de mismo bundle/manifiesto/arbol intactos, no bypass de firma, cambio de version o actualizacion sellada.
