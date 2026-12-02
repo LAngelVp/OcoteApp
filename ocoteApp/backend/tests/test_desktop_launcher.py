@@ -235,6 +235,27 @@ def offline_builder():
     return module
 
 
+@pytest.mark.parametrize("prefix", ["LICENSE", "LICENCE", "COPYING", "NOTICE"])
+def test_offline_builder_includes_all_approved_license_spellings(offline_builder, tmp_path, prefix):
+    import base64
+
+    metadata = tmp_path / "Lib/site-packages/synthetic_package-1.0.dist-info"
+    metadata.mkdir(parents=True)
+    (metadata / "METADATA").write_text("Name: synthetic-package\nVersion: 1.0\n")
+    filename = prefix + ".txt"
+    (metadata / filename).write_text("Synthetic license text, never distribute")
+    (metadata / "RECORD").write_text("synthetic_package-1.0.dist-info/" + filename + ",,\n")
+    result = offline_builder.installed_components(
+        tmp_path, [{"name": "synthetic-package", "version": "1.0"}],
+        {"synthetic-package": ["0" * 64]},
+    )
+    license = result[0]["licenses"][0]["license"]
+    assert license["name"] == filename
+    assert base64.b64decode(license["text"]["content"]) == (
+        b"Synthetic license text, never distribute"
+    )
+
+
 def test_offline_builder_rejects_unapproved_runtime_hash(offline_builder, tmp_path):
     inventory = tmp_path / "runtime.json"
     inventory.write_text("{}")
@@ -467,10 +488,9 @@ def test_desktop_blocks_partial_before_port_probe_or_process(
 
 
 def test_desktop_setup_reuses_pairing_dispatch_and_human_admin_flow(host, tmp_path, monkeypatch):
+    from app.services import installation
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-
-    from app.services import installation
     from tools import delivery_runtime
 
     setup = MagicMock(code="synthetic-capability-not-in-html")

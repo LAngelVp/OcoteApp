@@ -143,7 +143,10 @@ def installed_components(runtime, locked, wheel_hashes):
         licenses = [
             str(file).replace("\\", "/")
             for file in distribution.files or ()
-            if any(part.lower().startswith(("license", "copying", "notice")) for part in file.parts)
+            if any(
+                part.lower().startswith(("license", "licence", "copying", "notice"))
+                for part in file.parts
+            )
         ]
         result.append(
             {
