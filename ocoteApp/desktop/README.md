@@ -1,5 +1,7 @@
 # OCOTE Escritorio Para Windows
 
+**Payload autocontenido rc7 (2026-12-02).** [Acta41](../docs/03-estado-actual-y-roadmap.md#41-payload-desktop-completo-y-compilacion-iscc-real-2026-12-02): el builder copia todos los modulos .py/.pyw de desktop y exige bootstrap/launcher/runtime_host/pyw/managed_update/installer_maintenance. El helper de PrepareToInstall se extrae con Python y ZIP del propio EXE a temporal; no se exige que rc5/rc6 lo tengan en app. Inno bloquea payload incompleto y el helper tambien queda instalado para desinstalar.132 tests/Ruff/diff aprobados, incluida compilacion ISCC7 real contra payload de prueba; EXE no ejecutado ni instalado. El rc7 anterior no contiene estos cambios: generar una version nueva antes del piloto.
+
 ## Instalador Unico Y Reapertura Repetida
 
 [Acta40](../docs/03-estado-actual-y-roadmap.md#40-acl-de-datos-e-instalador-unico-desktop-2026-12-02) sustituye el esquema de instalaciones/iconos por version descrito mas abajo. AppId fijo, carpeta LOCALAPPDATA/Programs/OCOTE Desktop y acceso OCOTE unico. Padres y binarios usan herencia Windows normal: no se les exige DACL privada. Solo desktop, desktop-installation/state/tls/app y config/log privados se normalizan para el usuario actual antes de arrancar; no cambiar padres, propietario o datos ajenos.

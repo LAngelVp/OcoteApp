@@ -488,6 +488,48 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
         wheelhouse=wheels,
     )
     assert len(commands) == 3
+    required_modules = {
+        "bootstrap.py", "launcher.py", "runtime_host.py", "ocote_desktop.pyw",
+        "managed_update.py", "installer_maintenance.py",
+    }
+    for name in required_modules:
+        assert (bundle / "desktop" / name).is_file()
+    inventory_files = json.loads((bundle / "offline-manifest.json").read_text())["files"]
+    assert {"desktop/" + name for name in required_modules} <= inventory_files.keys()
+    import ast
+    import os
+
+    for name in required_modules:
+        tree = ast.parse((bundle / "desktop" / name).read_text())
+        imports = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                imports.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imports.append(node.module)
+            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                  and node.func.attr == "import_module" and node.args
+                  and isinstance(node.args[0], ast.Constant)):
+                imports.append(node.args[0].value)
+        for imported in imports:
+            if isinstance(imported, str) and (
+                Path(__file__).resolve().parents[2] / "desktop" / (imported + ".py")
+            ).is_file():
+                assert (bundle / "desktop" / (imported + ".py")).is_file()
+    compiler = Path(os.environ.get("OCOTE_ISCC", str(
+        Path(os.environ["LOCALAPPDATA"]) / "Programs/Inno Setup 7/ISCC.exe"
+    )))
+    assert compiler.is_file(), "ISCC7 es requerido para esta prueba de compilacion real"
+    compiled = tmp_path / "compiled-installer"
+    result = actual_run(
+        [str(compiler), "/Qp", "/DDesktopVersion=1.2.0-rc7", "/DOfflinePayload=" + str(bundle),
+         "/O" + str(compiled),
+         str(Path(__file__).resolve().parents[2] / "desktop/installer/ocote-desktop.iss")],
+        capture_output=True, text=True,
+    )
+    (tmp_path / "iscc-compilation.log").write_text(result.stdout + result.stderr)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (compiled / "OCOTE-Setup.exe").is_file()
     staged = bundle
     bundle = tmp_path / "Programs/OCOTE Desktop"
     shutil.copytree(staged, bundle)
@@ -500,7 +542,6 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
     base.mkdir()
     (base / "desktop").mkdir()
     (base / "desktop/launcher.log").write_text("synthetic inherited log")
-    import os
     import subprocess
 
     before_binary_acl = None

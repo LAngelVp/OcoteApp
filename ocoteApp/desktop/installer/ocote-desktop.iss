@@ -5,6 +5,9 @@
   #error OfflinePayload debe apuntar a una salida offline completa y verificada de prepare_payload.py
 #endif
 #define DesktopSource AddBackslash(SourcePath) + ".."
+#if !FileExists(OfflinePayload + "\desktop\installer_maintenance.py") || !FileExists(OfflinePayload + "\desktop\managed_update.py")
+  #error Falta el helper desktop autocontenido; regenerar payload con prepare_payload.py
+#endif
 #if !FileExists(OfflinePayload + "\python\python313.dll")
   #error El payload offline requiere CPython 3.13.12 x64
 #endif
@@ -107,8 +110,10 @@ begin
     Helper := ExpandConstant('{app}\desktop\installer_maintenance.py');
     Parameters := '-I -B "' + Helper + '" uninstall';
   end else begin
-    ExtractTemporaryFiles('{tmp}\ocote-maintenance\*');
     Payload := ExpandConstant('{tmp}\ocote-maintenance');
+    ExtractTemporaryFiles('{tmp}\ocote-maintenance\python\*');
+    ExtractTemporaryFiles('{tmp}\ocote-maintenance\desktop\*');
+    ExtractTemporaryFiles('{tmp}\ocote-maintenance\delivery\*');
     Python := Payload + '\python\python.exe';
     Helper := Payload + '\desktop\installer_maintenance.py';
     Parameters := '-I -B "' + Helper + '" prepare --payload "' + Payload + '"';

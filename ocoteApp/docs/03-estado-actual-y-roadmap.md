@@ -1,5 +1,15 @@
 # OCOTE: estado actual y roadmap
 
+## 41. Payload Desktop Completo Y Compilacion ISCC Real (2026-12-02)
+
+El titular reporto helper faltante en PrepareToInstall de rc7 y autorizo correccion/compilacion real sin instalar EXE. Causa comprobada en prepare_payload: lista fija solo bootstrap/launcher/runtime_host/pyw, omitiendo managed_update e installer_maintenance. Builder ahora exige esos seis modulos y copia todos los .py/.pyw de la raiz desktop; todos quedan en offline-manifest/ancla. Packaging delega al mismo builder, sin otra lista de copias. No scripts/, revisiones0001-0012, logos ni locks modificados.
+
+Inno bloquea compilacion si faltan helper/managed_update y extrae explicitamente python/desktop/delivery hacia temporal desde el instalador nuevo antes de copiar app. PrepareToInstall nunca usa helper de una version previa; desinstalacion usa el helper que el payload completo deja en app/desktop. Firma/autoridad/anti-downgrade, STOP privado, PG propio con pg_ctl fast15s y respaldo/conservacion de datos siguen como acta40, sin fuerza ni limpieza de state real.
+
+Prueba del builder genera un payload fisico con pip/motores simulados, comprueba los seis archivos y dependencias locales por AST y cobertura de inventario. Compila la plantilla real con ISCC7 disponible, DesktopVersion/OfflinePayload/salida temporal y comprueba returncode0/OCOTE-Setup.exe; guarda log de compilacion fuera del checkout y no ejecuta el EXE. Casos rc5/rc6 sin helper nuevo y sin archivos nuevos en app: preflight usa helper temporal, STOP previo en caso activo simulado, desinstaladores legados simulados y limpieza permitida sin depender del binario anterior. No prueba de instalacion real o extraccion ejecutando el EXE en perfil cliente.
+
+Gates: Ruff backend desktop packaging aprobado; desktop/packaging132 aprobadas/4 advertencias/50.69s, incluidas compilacion real y dos escenarios de compatibilidad preflight; git diff --check aprobado. ISCC compilo un instalador de prueba, no un release comercial firmado ni un EXE instalado. No keygen/commit/PG1/SQL/servicios/datos del piloto modificados; rc7 ya construido sigue historico. Generar otra version coherente y repetir piloto autorizado antes de homologar; no reutilizar cache/payload/EXE antiguos ni renovar excepciones.
+
 ## 40. ACL De Datos E Instalador Unico Desktop (2026-12-02)
 
 El titular autorizo corregir reapertura repetida con ACL Windows normales y reemplazar instaladores paralelos por uno unico, sin scripts/, revisiones0001-0012, logos ni locks. No EXE instalado/compilado, keygen, commit o operacion del estado real por estas validaciones. Esta autorizacion permite reparar ACL de datos privados identificados; sustituye la prohibicion anterior de repararlas en esas rutas, no autoriza cambiar padres, binarios o carpetas ajenas.

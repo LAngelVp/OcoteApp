@@ -161,6 +161,59 @@ def test_desktop_upgrade_helper_is_in_signed_package_inventory():
     assert '"delivery_desktop.py"' in inspect.getsource(delivery.inventory)
 
 
+@pytest.mark.parametrize("active", [False, True])
+def test_prepare_to_install_uses_new_temporary_helper_not_legacy_apps(
+    tmp_path, monkeypatch, active
+):
+    import importlib
+    import os
+
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.syspath_prepend(str(root / "desktop"))
+    maintenance = importlib.import_module("installer_maintenance")
+    base = tmp_path / "LocalAppData"
+    programs = base / "Programs/OCOTE Desktop"
+    for version in ("1.2.0-rc5", "1.2.0-rc6"):
+        folder = programs / version
+        folder.mkdir(parents=True)
+        (folder / "unins000.exe").write_bytes(b"synthetic; never execute")
+        assert not (folder / "desktop/installer_maintenance.py").exists()
+    payload = tmp_path / "installer-temp/ocote-maintenance"
+    (payload / "desktop").mkdir(parents=True)
+    for name in ("installer_maintenance.py", "bootstrap.py", "launcher.py",
+                 "managed_update.py", "runtime_host.py"):
+        (payload / "desktop" / name).write_bytes((root / "desktop" / name).read_bytes())
+    order = []
+    monkeypatch.setenv("LOCALAPPDATA", str(base))
+    monkeypatch.setattr(sys, "argv", [str(payload / "desktop/installer_maintenance.py"),
+                                    "prepare", "--payload", str(payload)])
+    monkeypatch.setattr(
+        maintenance.bootstrap, "prepare_release", lambda *_args: payload / "release"
+    )
+    monkeypatch.setattr(maintenance, "preserve_binding", lambda *_args: None)
+    def stop_requested(_base):
+        if active:
+            order.append("STOP")
+        return active
+
+    monkeypatch.setattr(maintenance, "request_launcher_stop", stop_requested)
+    monkeypatch.setattr(maintenance, "managed_processes", lambda *_args: [])
+    monkeypatch.setattr(maintenance, "stop_owned_postgres", lambda *_args: order.append("pg_stop"))
+    monkeypatch.setattr(maintenance, "known_folder", lambda _identity: tmp_path / "shortcuts")
+    uninstall = MagicMock(side_effect=lambda *_args, **_options: order.append("uninstall"))
+    monkeypatch.setattr(maintenance.subprocess, "run", uninstall)
+    maintenance.main()
+    assert not (programs / "1.2.0-rc5").exists()
+    assert not (programs / "1.2.0-rc6").exists()
+    assert order.count("uninstall") == 2
+    if not active:
+        assert order[0] == "pg_stop"
+    else:
+        assert order[0] == "STOP"
+    assert all("/VERYSILENT" in call.args[0] for call in uninstall.call_args_list)
+    assert os.environ["LOCALAPPDATA"] == str(base)
+
+
 def test_render_checks_python_before_decoding_the_payload(release_tools, tmp_path):
     public = public_key(tmp_path / "approved.pem")
     output = tmp_path / "ocote-web-instalar.cmd"

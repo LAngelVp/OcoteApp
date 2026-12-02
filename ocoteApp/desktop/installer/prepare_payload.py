@@ -245,8 +245,19 @@ def prepare(
         subprocess.run([executable, "-I", "-B", "-m", "pip", "check"], check=True, env=environment)
         desktop = output / "desktop"
         desktop.mkdir()
-        for name in ("bootstrap.py", "launcher.py", "runtime_host.py", "ocote_desktop.pyw"):
-            shutil.copyfile(root / "desktop" / name, desktop / name)
+        required = {
+            "bootstrap.py", "launcher.py", "runtime_host.py", "ocote_desktop.pyw",
+            "managed_update.py", "installer_maintenance.py",
+        }
+        sources = {
+            source.name: source for source in (root / "desktop").iterdir()
+            if source.is_file() and source.suffix in {".py", ".pyw"}
+        }
+        if not required <= sources.keys():
+            missing = ", ".join(sorted(required - sources.keys()))
+            raise ValueError("Faltan modulos desktop: " + missing)
+        for name, source in sorted(sources.items()):
+            shutil.copyfile(source, desktop / name)
         shutil.copytree(root / "desktop/assets", desktop / "assets")
         delivery = output / "delivery"
         delivery.mkdir()
