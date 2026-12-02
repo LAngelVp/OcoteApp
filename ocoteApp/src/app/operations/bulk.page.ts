@@ -9,7 +9,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Api, Page, Row, text, version } from '../core/api';
 import { Configuration } from '../core/configuration';
-import { Problem, problem } from '../core/problem';
+import { commandMessage, Problem, problem } from '../core/problem';
 import { Session } from '../core/session';
 import { Editor, Field, options, reason } from '../shared/editor';
 import { Feedback } from '../shared/feedback';
@@ -59,13 +59,13 @@ export const BULK_STYLES = `:host{display:block;min-width:0}.toolbar,.actions,.r
         <mat-form-field class="wide"><mat-label>Motivo</mat-label><textarea matInput [formControl]="reason" rows="2" maxlength="1000"></textarea></mat-form-field>
         <div class="actions wide"><button mat-flat-button type="submit" [disabled]="busy() || form.invalid || reason.invalid || !filename() || !!issue()?.conflict"><mat-icon>upload</mat-icon>Analizar archivo</button></div>
       </form></section> }
-      @if (record(); as job) { <section class="section"><header class="record-heading"><div><h2>{{ entityLabel(asText(job, 'entity_type')) }}</h2><p class="meta">{{ job['id'] }}</p></div><strong>{{ stateLabel(asText(job, 'state')) }}</strong></header>
+      @if (record(); as job) { <section class="section"><header class="record-heading"><div><h2>Lote de {{ entityLabel(asText(job, 'entity_type')).toLowerCase() }} · {{ job['row_count'] }} filas</h2><small class="meta">Referencia para soporte: {{ job['id'] }}</small></div><strong>{{ stateLabel(asText(job, 'state')) }}</strong></header>
         <dl class="status-line"><div><dt>Filas</dt><dd>{{ job['row_count'] }}</dd></div><div><dt>Errores</dt><dd>{{ job['error_count'] }}</dd></div><div><dt>Version</dt><dd>{{ job['version'] }}</dd></div><div><dt>Vigencia</dt><dd>{{ asText(job, 'expires_at') | date:'medium' }}</dd></div></dl>
         @if (editable()) { <form [formGroup]="mapping" (ngSubmit)="preview()"><div class="mapping-grid">@for (header of headers(); track $index; let index = $index) { <mat-form-field><mat-label>{{ header }}</mat-label><mat-select [formControl]="mapping.controls['' + index]" [disabled]="busy() || !!issue()?.conflict"><mat-option value="">Sin asignar</mat-option>@for (field of fields(); track field) { <mat-option [value]="field">{{ fieldLabel(field) }}</mat-option> }</mat-select></mat-form-field> }</div>
           <mat-form-field><mat-label>Motivo de simulacion</mat-label><textarea matInput [formControl]="reason" rows="2" maxlength="1000"></textarea></mat-form-field>
           <div class="actions"><button mat-stroked-button type="submit" [disabled]="busy() || reason.invalid || !!issue()?.conflict"><mat-icon>fact_check</mat-icon>Simular lote</button><button mat-flat-button type="button" [disabled]="busy() || job['state'] !== 'previewed' || !!issue()?.conflict" (click)="commit()"><mat-icon>done_all</mat-icon>Confirmar lote</button></div>
         </form> }
-        @if (previewRows().length) { <div class="table-wrap" role="region" aria-label="Resultado de simulacion" tabindex="0"><table class="data-table"><thead><tr><th scope="col">Fila</th><th scope="col">Titulo normalizado</th><th scope="col">Periodo</th><th scope="col">Estado</th><th scope="col">Columna</th><th scope="col">Resultado</th></tr></thead><tbody>@for (row of previewRows(); track row['row']) { <tr><th scope="row">{{ row['row'] }}</th><td>{{ previewValue(row, 'title') }}</td><td>{{ previewValue(row, 'start_date') }} a {{ previewValue(row, 'due_date') }}</td><td>{{ row['valid'] ? 'Valida' : 'Rechazada' }}</td><td>{{ errorColumns(row) }}</td><td>{{ errorCodes(row) }}</td></tr> }</tbody></table></div> }
+        @if (previewRows().length) { <div class="table-wrap" role="region" aria-label="Resultado de simulacion" tabindex="0"><table class="data-table"><thead><tr><th scope="col">Fila</th><th scope="col">Titulo normalizado</th><th scope="col">Periodo</th><th scope="col">Estado</th><th scope="col">Columna</th><th scope="col">Resultado</th></tr></thead><tbody>@for (row of previewRows(); track row['row']) { <tr><th scope="row">{{ row['row'] }}</th><td>{{ previewValue(row, 'title') }}</td><td>{{ previewValue(row, 'start_date') }} a {{ previewValue(row, 'due_date') }}</td><td>{{ row['valid'] ? 'Valida' : 'Rechazada' }}</td><td>{{ errorColumns(row) }}</td><td>{{ errorCodes(row) }}@if (errors(row).length) { <details><summary>Datos para soporte</summary>@for (error of errors(row); track $index) { <small>{{ error['column'] }} · {{ error['code'] }}</small> }</details> }</td></tr> }</tbody></table></div> }
         @if (job['state'] === 'committed') { <p role="status">Lote confirmado: {{ job['row_count'] }} registros.</p> }
       </section> }
       <section class="section"><header class="toolbar"><h2>Historial de lotes</h2>@if (busy()) { <span role="status">Cargando...</span> }</header>
@@ -108,8 +108,8 @@ export class ImportsPage {
   previewRows(): Row[] { return this.record()?.['rows'] as Row[] ?? []; }
   errors(row: Row): Row[] { return row['errors'] as Row[] ?? []; }
   previewValue(row: Row, key: string): string { return text(row['preview'] as Row ?? {}, key); }
-  errorColumns(row: Row): string { return this.errors(row).map(error => text(error, 'column')).join(', ') || '-'; }
-  errorCodes(row: Row): string { return this.errors(row).map(error => text(error, 'code')).join(', ') || 'Validacion completa'; }
+  errorColumns(row: Row): string { return this.errors(row).map(error => FIELD_LABELS[text(error, 'column')] ?? 'Datos de la fila').join(', ') || '-'; }
+  errorCodes(row: Row): string { return this.errors(row).map(error => commandMessage(error['code']) ?? 'Un dato no cumple las reglas de importacion. Revisa la columna indicada.').join(' ') || 'Validacion completa'; }
   editable(): boolean { return ['uploaded', 'previewed', 'rejected'].includes(text(this.record() ?? {}, 'state')); }
   private clear(): void { ++this.epoch; this.record.set(null); this.filename.set(''); this.source = null; this.reason.reset(); this.mapping = new FormGroup({}); }
   reset(): void { if (this.busy()) return; this.clear(); this.issue.set(null); this.notice.set(''); }

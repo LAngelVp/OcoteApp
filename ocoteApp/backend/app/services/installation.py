@@ -296,6 +296,10 @@ class Setup:
     def fingerprint(self, body):
         return hmac.digest(self.code.encode(), canonical(secret_values(body)), "sha256")
 
+    def prepare_evidence(self):
+        from app.core.evidence import default_storage_root, prepare_storage_root
+        return prepare_storage_root(default_storage_root(self.identity))
+
     def local_check(self, body):
         from app.services.portable_postgres import PortablePostgres
         if self.closed or any((self.directory / name).exists() for name in (
@@ -449,6 +453,7 @@ def install_new(setup, body, request):
                             for table in first["tables"]
                         ):
                             raise CommandError(409, "SETUP_RUNTIME_GRANTS_INVALID")
+                    setup.prepare_evidence()
                     root = secrets.token_bytes(32)
                     root_path = seal_path(setup.identity)
                     private_directory(root_path.parent)

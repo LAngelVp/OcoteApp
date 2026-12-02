@@ -49,6 +49,8 @@ def activate(kind: Kind, body: Activation, request: Request, actor: Administrato
 
 @router.get("/vault")
 def secrets(actor: Administrator, db: Database):
+    from app.services.read_labels import vault_labels
+
     records = list(
         db.scalars(
             select(EncryptedSecret)
@@ -73,7 +75,7 @@ def secrets(actor: Administrator, db: Database):
         )
     )
     return {
-        "items": [service.secret_view(row) for row in records],
+        "items": vault_labels(db, [service.secret_view(row) for row in records]),
         "keys": [{"purpose": row.purpose, "epoch": row.epoch} for row in keys],
     }
 

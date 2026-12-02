@@ -1,26 +1,23 @@
 #ifndef DesktopVersion
   #define DesktopVersion "1.2.0"
 #endif
-#ifndef ReleaseZip
-  #error ReleaseZip debe apuntar al mismo ocote-vX.Y.Z.zip firmado del canal web
-#endif
-#ifndef ReleaseSignature
-  #error ReleaseSignature es obligatoria
-#endif
-#ifndef ReleasePublicKey
-  #error ReleasePublicKey es obligatoria y debe estar aprobada por canal independiente
-#endif
-#ifndef ClientLauncher
-  #error ClientLauncher debe apuntar a ocote-cliente.cmd aprobado
+#ifndef OfflinePayload
+  #error OfflinePayload debe apuntar a una salida offline completa y verificada de prepare_payload.py
 #endif
 #define DesktopSource AddBackslash(SourcePath) + ".."
-#define PayloadSource DesktopSource + "\build\payload"
+#if !FileExists(OfflinePayload + "\desktop\offline-anchor.sha256")
+  #error Falta la huella del bootstrap offline aprobado
+#endif
+#if FileExists(OfflinePayload + "\failed.json") || FileExists(OfflinePayload + "\building.json")
+  #error No se puede distribuir un intento offline fallido o incompleto
+#endif
 
 [Setup]
 AppId={{8E2EDCF7-C6E6-4567-8E61-CA1316C6F011}
 AppName=OCOTE
 AppVersion={#DesktopVersion}
-DefaultDirName={localappdata}\Programs\OCOTE Desktop
+DefaultDirName={localappdata}\Programs\OCOTE Desktop\{#DesktopVersion}
+UsePreviousAppDir=no
 DefaultGroupName=OCOTE
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
@@ -35,39 +32,17 @@ CloseApplications=no
 RestartApplications=no
 DisableProgramGroupPage=yes
 
+[Languages]
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
+
 [Files]
-Source: "{#DesktopSource}\launcher.py"; DestDir: "{app}\desktop"; Flags: ignoreversion
-Source: "{#DesktopSource}\runtime_host.py"; DestDir: "{app}\desktop"; Flags: ignoreversion
-Source: "{#DesktopSource}\ocote_desktop.pyw"; DestDir: "{app}\desktop"; Flags: ignoreversion
-Source: "{#DesktopSource}\assets\ocote.ico"; DestDir: "{app}\desktop\assets"; Flags: ignoreversion
-Source: "{#PayloadSource}\*"; DestDir: "{app}\release"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#ReleaseZip}"; DestDir: "{app}\delivery"; Flags: ignoreversion
-Source: "{#ReleaseSignature}"; DestDir: "{app}\delivery"; Flags: ignoreversion
-Source: "{#ReleasePublicKey}"; DestDir: "{app}\delivery"; DestName: "ocote-release-public.pem"; Flags: ignoreversion
-Source: "{#ClientLauncher}"; DestDir: "{app}\delivery"; DestName: "ocote-cliente.cmd"; Flags: ignoreversion
+Source: "{#OfflinePayload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autodesktop}\OCOTE"; Filename: "{code:PythonW}"; Parameters: """{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
-Name: "{group}\OCOTE"; Filename: "{code:PythonW}"; Parameters: """{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
-Name: "{group}\Configurar OCOTE"; Filename: "{code:PythonW}"; Parameters: """{app}\desktop\ocote_desktop.pyw"" --configure"; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
+Name: "{autodesktop}\OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
+Name: "{group}\OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
+Name: "{group}\Configurar OCOTE (avanzado)"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"" --configure"; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
+Name: "{group}\Confiar CA local de OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"" --trust-ca"; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
 
 [Run]
-Filename: "{code:PythonW}"; Parameters: """{app}\desktop\ocote_desktop.pyw"" --configure"; Description: "Configurar OCOTE escritorio"; Flags: postinstall nowait skipifsilent
-
-[Code]
-function PythonW(Param: String): String;
-var
-  Base: String;
-begin
-  Result := '';
-  if RegQueryStringValue(HKCU, 'Software\Python\PythonCore\3.12\InstallPath', '', Base) or
-     RegQueryStringValue(HKLM, 'Software\Python\PythonCore\3.12\InstallPath', '', Base) then
-    Result := AddBackslash(Base) + 'pythonw.exe';
-end;
-
-function InitializeSetup(): Boolean;
-begin
-  Result := FileExists(PythonW(''));
-  if not Result then
-    MsgBox('Instala Python 3.12 x64 con tkinter y pythonw antes de continuar. No se descargan componentes automaticamente.', mbError, MB_OK);
-end;
+Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; Description: "Abrir OCOTE"; Flags: postinstall nowait skipifsilent

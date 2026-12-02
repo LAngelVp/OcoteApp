@@ -68,6 +68,18 @@ describe('First-run setup', () => {
       expect(!!fixture.nativeElement.querySelector('[formcontrolname="host"]')).toBe(mode === 'managed');
     }
   });
+  it('explains each setup step and keeps help outside labels without submitting', async () => {
+    const fixture = TestBed.createComponent(SetupPage);
+    fixture.detectChanges();
+    http.expectOne('/api/v1/setup/status').flush({ code:'SETUP_CAPABILITY_INVALID' }, { status:403,statusText:'Forbidden' });
+    fixture.detectChanges(); await fixture.whenStable();
+    expect(fixture.nativeElement.querySelectorAll('ocote-form-note').length).toBe(4);
+    expect(fixture.nativeElement.querySelectorAll('ocote-field-help').length).toBeGreaterThan(15);
+    expect(fixture.nativeElement.querySelector('mat-label ocote-field-help')).toBeNull();
+    (fixture.nativeElement.querySelector('ocote-field-help button') as HTMLButtonElement).click();
+    http.expectNone('/api/v1/setup/pair');
+    http.expectNone('/api/v1/setup/local-install');
+  });
   it('rejects weak passwords repeated passwords and invalid local port before HTTP', async () => {
     credentials(); page.connection.controls.postgres_password.setValue('weak'); await page.test(); http.expectNone('/api/v1/setup/local-checks');
     expect(localPasswordValid('aaaaaaaaaaaaaaaa')).toBeFalse(); expect(localPasswordValid('Synthetic-Postgres-2026!')).toBeTrue();

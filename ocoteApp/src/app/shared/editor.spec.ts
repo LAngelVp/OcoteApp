@@ -15,6 +15,18 @@ describe('F4 command editor and sanitized errors', () => {
     const submit = jasmine.createSpy().and.resolveTo({}); const { editor } = setup({ title:'Nuevo',fields:[{ key:'name',label:'Nombre',required:true }],submit });
     expect(editor.form.getRawValue()).toEqual({ name:null }); expect(editor.form.invalid).toBeTrue(); expect(submit).not.toHaveBeenCalled();
   });
+  it('explains the form and each field without nesting help inside labels or changing payloads', async () => {
+    const submit = jasmine.createSpy().and.resolveTo({});
+    const { editor,fixture } = setup({ title:'Crear plan',fields:[{ key:'title',label:'Titulo',required:true },reason()],submit });
+    expect(fixture.nativeElement.querySelector('[role="note"]').textContent).toContain('sin crear objetivos ni tareas');
+    expect(fixture.nativeElement.querySelectorAll('ocote-field-help button').length).toBe(2);
+    expect(fixture.nativeElement.querySelector('mat-label ocote-field-help')).toBeNull();
+    expect(fixture.nativeElement.querySelector('mat-label').textContent).toBe('Titulo');
+    const help = fixture.nativeElement.querySelector('ocote-field-help button') as HTMLButtonElement;
+    help.click(); expect(submit).not.toHaveBeenCalled();
+    editor.form.patchValue({ title:'Plan del equipo',reason:'Organizar el trabajo del periodo' });
+    await editor.save(); expect(submit).toHaveBeenCalledOnceWith({ title:'Plan del equipo',reason:'Organizar el trabajo del periodo' });
+  });
   it('loads current data but never copies an old reason into a new modification', async () => {
     const submit = jasmine.createSpy().and.resolveTo({});
     const { editor } = setup({ title:'Editar',fields:[{ key:'name',label:'Nombre',required:true,value:'Actual' },{ ...reason(),value:'Previous creation reason' }],submit });

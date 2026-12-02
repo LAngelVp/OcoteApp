@@ -118,3 +118,113 @@ def test_native_private_acl_rejects_shared_access(tmp_path):
 def test_storage_under_checkout_is_not_private():
     with pytest.raises(CommandError):
         evidence.private_root(evidence.BACKEND_DIR)
+
+
+def test_storage_preparation_creates_private_tree_idempotently(tmp_path):
+    root = tmp_path / "instance" / "evidence"
+    assert evidence.prepare_storage_root(root) == root
+    marker = root / "objects" / "synthetic-existing"
+    marker.write_bytes(b"preserved")
+    assert evidence.prepare_storage_root(root) == root
+    assert marker.read_bytes() == b"preserved"
+    for directory in (root, root / "quarantine", root / "objects"):
+        evidence.private_root(directory)
+
+
+def test_default_storage_is_instance_scoped_without_creating_directories(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    from app.core import file_validation
+
+    monkeypatch.setattr(file_validation, "known_folder", lambda _identity: tmp_path)
+    identity = uuid4()
+    assert evidence.default_storage_root(identity) == (
+        tmp_path / "OCOTE" / "instances" / str(identity) / "evidence"
+    )
+    assert not (tmp_path / "OCOTE").exists()
+
+
+def test_storage_preparation_rejects_git_tree_without_creating_children(tmp_path):
+    (tmp_path / ".git").mkdir()
+    root = tmp_path / "private-storage"
+    with pytest.raises(CommandError):
+        evidence.prepare_storage_root(root)
+    assert not root.exists()
+
+
+def test_storage_preparation_never_repairs_existing_acl(tmp_path, monkeypatch):
+    root = tmp_path / "existing"
+    root.mkdir()
+    marker = root / "preserved.txt"
+    marker.write_text("existing data")
+
+    def rejected(_path):
+        raise evidence.failure()
+
+    monkeypatch.setattr(evidence, "private_root", rejected)
+    with pytest.raises(CommandError):
+        evidence.prepare_storage_root(root)
+    assert marker.read_text() == "existing data"
+    assert not (root / "quarantine").exists()
+
+
+def test_saving_local_storage_prepares_explicit_path_but_does_not_activate(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from app.models.platform import IntegrationConfig
+    from app.schemas.platform import IntegrationWrite
+    from app.services import platform
+
+    root = tmp_path / "private-provider"
+    record = IntegrationConfig(id=uuid4(), kind="local_storage", config={"root": str(root)},
+                               version=1, config_revision=1, is_active=True,
+                               tested_version=1, tested_at=datetime.now(UTC))
+    database = MagicMock()
+    database.scalar.return_value = record
+    monkeypatch.setattr(platform, "revision", MagicMock())
+    body = IntegrationWrite(expected_version=1, config={"root": str(root)},
+                            reason="Explicit synthetic local configuration")
+    platform.save_integration(database, "local_storage", body, None, SimpleNamespace(id=uuid4()))
+    assert (root / "quarantine").is_dir() and (root / "objects").is_dir()
+    assert record.is_active is False and record.tested_version is None
+    assert record.config == {"root": str(root)}
+
+
+def test_storage_migration_guard_runs_before_creating_a_new_directory(tmp_path):
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from app.models.platform import IntegrationConfig
+    from app.schemas.platform import IntegrationWrite
+    from app.services import platform
+
+    root = tmp_path / "must-not-be-created"
+    database = MagicMock()
+    database.scalar.side_effect = [IntegrationConfig(id=uuid4(), kind="local_storage", version=1,
+        config={"root": str(tmp_path / "original")}), 1]
+    with pytest.raises(CommandError) as error:
+        platform.save_integration(database, "local_storage", IntegrationWrite(
+            expected_version=1, config={"root": str(root)}, reason="Synthetic blocked migration",
+        ), None, None)
+    assert error.value.code == "EVIDENCE_STORAGE_MIGRATION_REQUIRED"
+    assert not root.exists()
+
+
+def test_administrative_health_exposes_default_without_preparing_it(tmp_path, monkeypatch):
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from app.models.platform import DeploymentInstance
+    from app.services import platform
+
+    record = DeploymentInstance(id=uuid4(), version=1)
+    database = MagicMock()
+    database.scalar.side_effect = [record, None]
+    database.scalars.return_value = []
+    monkeypatch.setattr(platform, "vault", lambda *_args: MagicMock())
+    expected = tmp_path / "not-created-by-get"
+    monkeypatch.setattr(platform, "default_storage_root", lambda _identity: expected)
+    assert platform.health(database, None)["default_local_storage_root"] == str(expected)
+    assert not expected.exists()

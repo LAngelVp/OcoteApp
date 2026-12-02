@@ -1,27 +1,28 @@
 # OCOTE Escritorio Para Windows
 
-Lanzador aditivo para el mismo paquete OCOTE web/in-house. No hay un segundo frontend ni backend: se sirve el Angular de produccion y se reutiliza `tools.delivery runtime` del ZIP firmado. El codigo de escritorio vive en esta carpeta; la unica prueba externa nueva es [test_desktop_launcher.py](../backend/tests/test_desktop_launcher.py).
+Lanzador aditivo para el mismo paquete OCOTE web/in-house. No hay un segundo frontend ni backend: se sirve el Angular de produccion y se reutiliza `tools.delivery runtime` del ZIP firmado. El codigo de escritorio vive en esta carpeta y sus pruebas en [test_desktop_launcher.py](../backend/tests/test_desktop_launcher.py). El incremento UX puntos1 y2 agrega preparacion privada de evidencias en backend y prellenado administrativo en Angular; [contrato15](../docs/05-paquetizacion-instalacion-y-actualizaciones.md#15-evidencias-privadas-y-cierre-visible-2026-12-01).
 
 ## Alcance Y Requisitos
 
-- Windows x64, Python 3.12 con tkinter y pythonw.exe; Microsoft Edge o Google Chrome instalados y registrados en Windows.
-- Para Local: una instalacion **ya preparada y sellada**, Python 3.12 con las dependencias del runtime instaladas por hashes, ZIP/SIG/publica aprobados, arbol extraido exacto, estado privado y TLS confiable. No usar el checkout de desarrollo ni su cluster.
-- Para Servidor: solamente la direccion HTTPS aprobada; no necesita Python de backend, ZIP ni PostgreSQL locales. El lanzador sigue necesitando Python/tkinter del sistema.
-- No Electron, paquetes Node, librerias de GUI externas ni cambios a los locks. El lanzador usa biblioteca estandar; el host Local usa cryptography/uvicorn y los modulos del paquete **ya instalados**.
+- Windows x64 y Microsoft Edge o Google Chrome instalados y registrados. El instalador nuevo incluye Python3.12/Tk/pythonw y dependencias aprobadas: no requiere Python previo ni Internet en cliente.
+- Para Local nuevo: bundle firmado y aprobado con PostgreSQL portable, estado inexistente y confirmacion humana en el Wizard. Una instalacion existente exige su estado sellado/identidad/TLS, nunca se reinicializa por caida ni se migra desde el icono. No usar el checkout de desarrollo ni su cluster.
+- Para Servidor: direccion HTTPS aprobada; el shell incluido abre el navegador sin iniciar/parar backend/PostgreSQL locales. La confianza del certificado servidor sigue el procedimiento corporativo.
+- No Electron, paquetes Node, librerias GUI externas ni cambios a los locks. Las dependencias se preinstalan en release desde wheels del lock con --no-index/--require-hashes; no se ejecuta pip ni se descargan componentes al abrir el icono en cliente.
 - La ventana es Edge/Chrome en modo App, sin pestanas ni barra de direccion. No es un motor WebView2 embebido y conserva los controles de seguridad del navegador. La sesion usa perfil exclusivo de escritorio.
-- Este incremento no aplica0012, no instala ni inicializa PostgreSQL, no crea administradores y no homologa un cliente. Resolver primero cualquier migracion pendiente mediante el protocolo existente.
+- La implementacion se valido solo con PG0: no se aplico0012, creo un administrador ni instalo un cliente real. El Wizard solo puede hacerlo en un destino nuevo tras entrada/aprobacion humanas; instalacion existente sigue el protocolo de actualizacion.
 
-La ejecucion silenciosa aplica al lanzamiento y cierre de la aplicacion. La preparacion inicial del host, dependencias, certificados y estado sigue siendo tarea del responsable autorizado; no se ocultan prompts del instalador existente para fingir que el setup termino.
+La ejecucion silenciosa evita consolas, no consentimiento. El instalador y la confianza CA se muestran al usuario; emparejamiento, primer Administrador y sellado conservan los pasos humanos del Wizard existente. [Contrato16](../docs/05-paquetizacion-instalacion-y-actualizaciones.md#16-instalador-desktop-autosuficiente-y-offline-2026-12-01) gobierna Punto3; Punto4 textos/IDs queda para otra pasada.
 
 ## Archivos
 
 | Archivo | Responsabilidad |
 | --- | --- |
 | [ocote_desktop.pyw](ocote_desktop.pyw) | Entrada de doble clic con pythonw y dialogo nativo ante fallo inicial. |
+| [bootstrap.py](bootstrap.py) | Inventario/firma antes de site/aplicacion, version privada, TLS y confianza CurrentUser consentida, nueve rutas atomicas. |
 | [launcher.py](launcher.py) | Configuracion, splash Tk, puerto/salud, navegador App, mutex/IPC y cierre del host propio. |
 | [runtime_host.py](runtime_host.py) | Verificacion Ed25519/arbol antes de importar el paquete, identidad sellada y cierre cooperativo de Uvicorn/PG propios. |
 | [assets/ocote.ico](assets/ocote.ico) | Icono derivado del logo oficial, sin modificar public/logos. |
-| [installer/prepare_payload.py](installer/prepare_payload.py) | Verifica el mismo ZIP del canal web y prepara su contenido para Inno; no ejecuta instalacion de cliente. |
+| [installer/prepare_payload.py](installer/prepare_payload.py) | Build offline desde runtime aprobado/wheels del lock, licencias/SBOM e inventario; no ejecuta instalacion de cliente. |
 | [installer/build_icon.py](installer/build_icon.py) | Deriva ICO usando Pillow ya presente en el entorno de build; el launcher no depende de Pillow. |
 | [installer/ocote-desktop.iss](installer/ocote-desktop.iss) | Plantilla Inno Setup con accesos OCOTE en Escritorio y Menu Inicio del usuario. |
 
@@ -29,13 +30,7 @@ La ejecucion silenciosa aplica al lanzamiento y cierre de la aplicacion. La prep
 
 Se guarda en `%LOCALAPPDATA%\OCOTE\desktop-config.json`. Los logs, metadatos de instancia y perfil del navegador van en `%LOCALAPPDATA%\OCOTE\desktop\`, con permisos restringidos a la identidad del usuario. No contiene contrasenas, tokens de sesion ni comandos libres.
 
-Al abrir sin configuracion aparece un formulario. Tambien se puede abrir mediante el acceso **Configurar OCOTE**, o con el Python del sistema:
-
-```bat
-pythonw.exe desktop\ocote_desktop.pyw --configure
-```
-
-No ejecutar ese comando desde una carpeta que no contenga desktop; el acceso directo instalado ya fija su ubicacion. Cerrar primero la ventana OCOTE existente para cambiar configuracion. Una segunda ejecucion enfoca la instancia actual en lugar de iniciar otra API.
+El primer arranque genera las nueve rutas desde el layout instalado y escribe el archivo de forma atomica y privada; no exige completarlas manualmente. El acceso **Configurar OCOTE (avanzado)** permite cambiar Local/Servidor o rutas explicitas. Cerrar primero OCOTE para cambiar configuracion. Una segunda ejecucion enfoca la instancia actual o espera su cierre, sin iniciar otra API. Una configuracion previa se conserva; no se convierte automaticamente en una actualizacion de version.
 
 ### Servidor / Red
 
@@ -52,7 +47,7 @@ El dominio es un ejemplo a reemplazar, no un servicio real. `browser` acepta `au
 
 ### Local
 
-Ejemplo de estructura; **reemplazar todas las rutas** por la instalacion autorizada:
+Ejemplo avanzado para una instalacion existente; no es un paso requerido en la instalacion nueva:
 
 ```json
 {
@@ -76,20 +71,32 @@ Ejemplo de estructura; **reemplazar todas las rutas** por la instalacion autoriz
 
 El origen debe coincidir exactamente con el sellado. `--port` del runtime se obtiene de esa URL:8443 en el ejemplo, **no5432**. El directorio privado, la identidad DPAPI y las credenciales SQL se conservan; el launcher no solicita ni guarda la password administrativa.
 
-La CA del ejemplo debe validar la cadena HTTPS del runtime. El navegador tambien debe confiar en esa cadena por el procedimiento corporativo; configurar ca_file no instala confianza en Windows. No hay ignore-certificate-errors, excepcion TLS global, downgrade HTTP ni regeneracion de certificados automatica.
+La CA del ejemplo debe validar la cadena HTTPS del runtime. El navegador tambien debe confiar en esa cadena; configurar ca_file no instala confianza. El bootstrap nuevo ofrece confianza solo ROOT/CurrentUser con consentimiento explicito; tambien existe el acceso **Confiar CA local de OCOTE**. No LocalMachine automatico, ignore-certificate-errors, excepcion TLS global, downgrade HTTP ni regeneracion silenciosa.
 
 No situar el arbol de release dentro de un repositorio Git. Se comprueba la firma y el SHA del ZIP/manifest y de cada archivo extraido antes de importar codigo del paquete. La publica debe estar aprobada por canal independiente; cambiarla junto al ZIP no establece confianza. El launcher/installer tambien requiere procedencia aprobada: la firma del ZIP no firma magicamente los archivos de desktop o el EXE de Inno.
+
+## Evidencias Privadas Por Instancia
+
+El bootstrap del Punto3 prepara TLS y configuracion, pero no crea state: lo hace el Setup existente para asignar el UUID real. Solo entonces prepara evidencias; no se inventa una identidad distinta desde el instalador.
+
+Setup nuevo prepara antes de sellar `%LOCALAPPDATA%\OCOTE\instances\<instancia>\evidence`, con `quarantine` y `objects`. Se usa Known Folder del usuario Windows que ejecuta backend, no la carpeta del navegador. Crear carpetas no guarda ni activa un proveedor y no acredita que el setup haya terminado.
+
+En Salud y custodia, al configurar Local Storage sin ruta previa, se propone la ruta recibida en metadata administrativa `default_local_storage_root`. Una ruta explicita o guardada prevalece. **Guardar** prepara tambien esa ruta y sus subcarpetas; **Probar** y **Activar** siguen siendo pasos separados. Si hay evidencias registradas, cambiar la raiz conserva `EVIDENCE_STORAGE_MIGRATION_REQUIRED`: no mueve objetos ni crea el nuevo destino para eludirlo.
+
+Los directorios nuevos reciben desde su creacion una DACL Win32 protegida exclusiva del usuario y se validan con `private_root`. La preparacion es idempotente y no borra archivos. Carpetas existentes se validan sin cambiar sus permisos; ACL insegura, enlaces, junctions o arbol Git bloquean la operacion. Un error no autoriza reparar ACL ajenas ni borrar evidencias. Consultar metadata por GET no crea carpetas.
 
 ## Arranque, Instancia Unica Y Cierre
 
 1. El acceso **OCOTE** ejecuta pythonw.exe y la entrada .pyw, no cmd, Bash ni PowerShell.
 2. Un mutex por perfil Windows y un canal loopback autenticado con secreto efimero evitan dos lanzadores. El secreto permanece en archivo privado y no es una credencial de la API.
 3. En Local, un puerto abierto solo se reutiliza si live devuelve200/alive y el host confirma ready autenticado, instancia y manifest del paquete sellado. Otro servicio, TLS invalido o identidad diferente se rechazan sin detenerlo.
-4. Si el puerto esta libre, se inicia el host con CREATE_NO_WINDOW, sin variables PG/PYTHON heredadas. Las utilidades nativas hijas tambien quedan ocultas solo en ese proceso de escritorio. Se espera live200 y ready con identidad antes de abrir la ventana App.
+4. Si el puerto esta libre, se inicia el host con CREATE_NO_WINDOW, sin variables PG/PYTHON heredadas. Las utilidades nativas hijas tambien quedan ocultas solo en ese proceso de escritorio. Sellado espera live200/ready con identidad; nuevo espera el Setup propio listo y abre /instalacion. Parcial/mantenimiento bloquea antes de probar el puerto.
 5. Se usa un perfil exclusivo del navegador, sin extensiones, primera ejecucion ni proceso de fondo solicitados por el launcher. La ventana muestra exactamente la interfaz Angular del paquete instalado. Los avisos TLS o de politica del navegador no se ocultan ni se eluden.
-6. Al cerrar la ventana, se solicita cierre al navegador propio y se envia STOP por stdin al host propio. Uvicorn usa should_exit para ejecutar su cierre normal. EOF del canal tambien solicita cierre si el padre desaparece.
-7. El host registra si ensure_started realmente inicio PostgreSQL. Solo en ese caso y tras verificar PID/directorio/puerto/ejecutable iguales ejecuta pg_ctl stop -m fast -w. Un cluster preexistente no se detiene; no se borra postmaster.pid y no se fuerza TerminateProcess sobre PostgreSQL.
-8. Si el cierre seguro excede el presupuesto, se informa y se deja el proceso para diagnostico; no se garantiza cierre instantaneo ni se mata la base para que desaparezca una ventana.
+6. Al cerrar la ventana por X, reaparece el splash con progreso indeterminado y **Cerrando OCOTE y deteniendo servicios...**. Se solicita cierre al navegador propio y se envia STOP por stdin al host propio. Uvicorn usa should_exit para ejecutar su cierre normal. EOF del canal tambien solicita cierre si el padre desaparece.
+7. El host registra PostgreSQL iniciado tanto desde ensure_started como desde PortablePostgres.prepare, incluso si falla despues del arranque. Solo con propiedad confirmada y PID/instante de inicio/directorio/puerto/ejecutable iguales ejecuta pg_ctl stop -m fast -w. Un cluster preexistente no se detiene; no se borra postmaster.pid ni se fuerza ningun proceso.
+8. Si el cierre seguro excede el presupuesto, pasa a STOP_PENDING, informa y mantiene ventana/mutex para diagnostico y reintento explicito. No marca STOPPED hasta confirmar salida; no se garantiza cierre instantaneo ni se mata la base o el navegador para que desaparezca una ventana.
+
+Los estados de toda la aplicacion son `STARTING`, `RUNNING`, `CLOSING`, `STOPPED` y `STOP_PENDING`. Una reapertura rapida consulta ese estado por IPC autenticado: solo enfoca si recibe RUNNING y, durante inicio/cierre, espera con progreso hasta12s nominales mas el intercambio acotado en curso. No inicia una segunda API. Si continua pendiente, muestra aviso; cancelar espera al hilo de adquisicion antes de liberar la coordinacion. Una respuesta ausente no se toma como RUNNING. Si navegador y runtime terminan en momentos distintos, el estado publicado sigue pendiente hasta completar ambos.
 
 **Uso compartido:** un runtime que ya estaba funcionando se mantiene al cerrar desktop. Para un servidor compartido o con tareas ajenas, preferir Remote o un runtime Local arrancado por su supervisor aprobado. El runtime que desktop inicia se considera dedicado a esa sesion; no usarlo como servicio compartido persistente y esperar que permanezca despues de cerrar la ventana.
 
@@ -99,46 +106,57 @@ Un corte de energia, fallo del SO o terminacion forzada de procesos no permite p
 
 La ventana no lee src ni ejecuta ng serve. Consume el frontend ya construido del mismo ZIP de tools.delivery package que el canal web. Una correccion futura se implementa una sola vez en backend/src, se valida y se construye/firma una nueva entrega para ambos canales.
 
-Eso **no significa autoactualizar desde Git** ni aplicar migraciones al abrir el icono. Actualizar con tools.delivery y la ventana aprobada de mantenimiento/backup/restore/reopen. Si cambia el directorio de release, actualizar las rutas de desktop-config conservando state/identidad/CA/llaves. No reutilizar un paquete antiguo renombrado.
+Eso **no significa autoactualizar desde Git** ni migrar instalaciones existentes al abrir el icono. Solo un destino nuevo permite instalacion tras confirmacion humana en el Wizard. Actualizar con tools.delivery y la ventana aprobada de mantenimiento/backup/restore/reopen. Si cambia release, actualizar rutas bajo ese procedimiento conservando state/identidad/CA/llaves; una configuracion previa no se reescribe automaticamente. No reutilizar un paquete antiguo renombrado.
 
-No se agrego PWA en esta implementacion: requeriria tocar la presentacion/configuracion web fuera de desktop. No se instalo service worker ni soporte offline y no se promete instalabilidad PWA por tener modo App. La arquitectura y build web permanecen intactos.
+No se agrego PWA en esta implementacion: requeriria tocar la presentacion/configuracion web fuera de desktop. No se instalo service worker ni cache offline PWA. Instalacion sin red no significa PWA; la arquitectura y build web permanecen intactos.
 
 ## Preparar Y Compilar OCOTE-Setup.exe
 
-Requiere un equipo de release aprobado con Inno Setup6 compatible y Python3.12 del entorno de build. No se instala Inno por estos comandos. La plantilla se mantiene separada del empaquetador existente, que no incorpora desktop automaticamente.
+Requiere host de release aprobado Windows x64/Python3.12 e Inno7 con Spanish.isl. El canal web permanece independiente. No ejecutar estos pasos sobre el cliente ni adoptar la instalacion Python del desarrollador como runtime redistribuible.
 
-1. Construir y firmar el ZIP exactamente como para web, con gates/recibo Architect y PostgreSQL portable opt-in si se ofrece Local. Mantener ZIP, SIG, publica y CMD de la misma version fuera del repo. Aprobacion de proveedor, licencias y riesgo sigue vigente.
-2. Desde la raiz ocoteApp, preparar el payload verificado en una salida nueva:
+1. Construir/firmar un ZIP nuevo con backend de Puntos1/2, cadena0012 y PostgreSQL portable, usando los gates habituales. Un rc1 anterior sin Setup.prepare_evidence se rechaza; no renombrarlo. Mantener ZIP/SIG/publica aprobados fuera del repo, sin empaquetar el CMD en desktop.
+2. Obtener CPython3.12 x64 portable completo con Tcl/Tk, limpio de site-packages ajenos (no venv ni embeddable sin Tk). Aprobar procedencia, parche, redistribucion y licencias CPython/Tcl/Tk/dependencias nativas. Aportar inventario JSON `format=ocote-python312-tk-v1`, `python_version`, `files` por ruta con bytes/sha256 y `components` con name/version/license_files. Debe cubrir todos los archivos y textos legales reales; su SHA256 se aprueba por canal independiente, no se inventa aqui.
+3. Preparar wheelhouse Windows/Python3.12 para todos los pins del requirements.lock firmado, con hashes exactos y licencias dentro de las wheels. Sin sdists, dependencias nuevas ni cambios de pins. El release host obtiene esos insumos por su procedimiento aprobado; la PC cliente no descarga nada.
+4. Preparar salida nueva fuera de Git. Ejemplo esquematico, reemplazar rutas/huella por insumos aprobados:
 
 ```bash
 backend/.venv/Scripts/python desktop/installer/prepare_payload.py \
-  --artifact "C:/OCOTE-Releases/v1.2.0/ocote-v1.2.0.zip" \
-  --signature "C:/OCOTE-Releases/v1.2.0/ocote-v1.2.0.zip.sig" \
+  --artifact "C:/OCOTE-Releases/nueva/ocote.zip" \
+  --signature "C:/OCOTE-Releases/nueva/ocote.zip.sig" \
   --public-key "C:/OCOTE-Trust/ocote-release-public.pem" \
-  --output desktop/build/payload
-backend/.venv/Scripts/python desktop/installer/build_icon.py
+  --python-runtime "C:/OCOTE-Inputs/python312-tk" \
+  --runtime-inventory "C:/OCOTE-Inputs/python312-inventory.json" \
+  --runtime-inventory-sha256 HUELLA_SHA256_APROBADA \
+  --wheelhouse "C:/OCOTE-Inputs/wheels-win312" \
+  --output "C:/OCOTE-Releases/nueva/offline-payload"
 ```
 
-No sobreescribir un intento de payload existente: revisarlo y usar otra salida nueva. La plantilla presupone desktop/build/payload; si el build aprobado usa otra salida, ajustar la plantilla de ese build antes de compilar. El generador del icono solo lee public/logos/ocote-icon.png y escribe desktop/assets/ocote.ico.
+El builder verifica firma/ZIP antes de leer el lock del paquete o preparar el runtime; comprueba copia, wheels/pins/licencias y ejecuta sonda de CPython exacto/x64/Tcl/imports/pip check. Emite sbom.cdx.json CycloneDX1.6 con licencias completas y archivos del runtime, runtime-inventory.json y offline-manifest.json/ancla. No extrae la aplicacion ni ejecuta su Setup en release. Intento fallido conserva diagnostico y nunca se compila/reutiliza: usar otra salida.
 
-3. Compilar con las rutas reales y la publica aprobada. Ejemplo Git Bash; la opcion MSYS evita convertir las banderas /D en rutas:
+5. Solo con salida verificada, compilar fuera del repo. Ejemplo Git Bash; ajustar el compilador real y version, sin instalar/ejecutar el EXE como parte de este paso:
 
 ```bash
-ISCC='C:/Program Files (x86)/Inno Setup 6/ISCC.exe'
+ISCC='C:/ruta-aprobada/Inno Setup 7/ISCC.exe'
 MSYS_NO_PATHCONV=1 "$ISCC" \
-  /DDesktopVersion=1.2.0 \
-  '/DReleaseZip=C:/OCOTE-Releases/v1.2.0/ocote-v1.2.0.zip' \
-  '/DReleaseSignature=C:/OCOTE-Releases/v1.2.0/ocote-v1.2.0.zip.sig' \
-  '/DReleasePublicKey=C:/OCOTE-Trust/ocote-release-public.pem' \
-  '/DClientLauncher=C:/OCOTE-Releases/ocote-cliente.cmd' \
+  /DDesktopVersion=VERSION_NUEVA \
+  '/DOfflinePayload=C:/OCOTE-Releases/nueva/offline-payload' \
+  '/OC:/OCOTE-Releases/nueva' \
   desktop/installer/ocote-desktop.iss
 ```
 
-4. El resultado previsto es desktop/dist/OCOTE-Setup.exe. El instalador copia desktop, el payload web **sin cambiarlo** y los cuatro archivos de entrega; crea accesos del usuario en Escritorio/Menu Inicio y ofrece la configuracion. No ejecuta ocote-cliente.cmd en secreto ni migra/inicializa el cluster.
-5. Python/tkinter del sistema debe estar instalado y registrado, y Local requiere el entorno con dependencias y estado sellado preparado por el procedimiento existente. La plantilla no incluye Python, wheels, instalacion ClamAV/Defender o bootstrap de cliente. Remote puede configurarse sin esos componentes Local.
-6. Aprobar la procedencia/firma Authenticode del EXE por el proceso de la empresa y comprobar instalacion/desinstalacion, acceso doble clic, certificados, cierres y reinicio en host limpio. La firma Ed25519 del ZIP no firma el instalador. No publicar un EXE sin esos gates.
+6. Aprobar procedencia/firma Authenticode del OCOTE-Setup.exe por el proceso de la empresa y pilotar en Windows limpio sin Python/Internet, con version previa inexistente, consentimientos y credenciales humanas. Comprobar TLS, instalar/desinstalar, cierre/reapertura, estado parcial, rutas y preservacion. La firma Ed25519 del ZIP no firma el EXE. No publicar/homologar sin esos gates y autorizacion de operacion; PG0 no los reemplaza.
 
 La desinstalacion no declara seguro borrar state, evidencias, llaves o backups externos. No cambiar el runtime de una empresa activa mediante el instalador de escritorio como sustituto del actualizador controlado.
+
+**Insumos locales pendientes:** se encontro Python3.12.0/Tk del desarrollador, no runtime portable aprobado, inventario/licencias/huella ni wheelhouse de release. Se necesita un ZIP nuevo firmado con Puntos1/2. Inno7 y Spanish.isl si estan disponibles. No se compilo un nuevo EXE ni se altero el rc1 previo; no se sustituye un insumo ausente por una venv o binarios ficticios. Punto4 textos/UUID permanece sin cambios generales.
+
+## Primer Arranque Y Confianza
+
+La entrada instalada ejecuta Python con `-I -S -B`: sin PYTHONPATH ni site inicial ni escritura de bytecode. El bootstrap/interprete/verificador provienen del instalador aprobado. Se compara el inventario de Python/desktop/delivery con el ancla incluida y se verifica Ed25519/ZIP antes de habilitar site o importar la aplicacion. Esa huella detecta corrupcion; no sustituye firma/procedencia independiente del EXE ni protege un interprete que un atacante del mismo usuario haya reemplazado.
+
+Se extrae solo a `%LOCALAPPDATA%\OCOTE\versions\<hash-manifest>\release`; una version existente necesita recibo y arbol exacto. TLS vive en `OCOTE\desktop-installation\tls`, con CA y servidor distintos, SANlocalhost/loopback, validacion de vigencia/cadena/llave y DACL exclusiva desde la creacion. La llave CA no se guarda; expiracion o incongruencia requiere rotacion aprobada, no regeneracion automatica. Aceptar el dialogo instala solo ca.crt en ROOT/CurrentUser; rechazar no instala ni omite TLS y el navegador puede bloquear hasta confiar por un procedimiento aprobado.
+
+Estado en `OCOTE\desktop-installation\state`: si no existe, el icono abre `/instalacion` en la misma ventana App. El codigo inicial de15min viaja solo por pipe privado y dialogo local para entrada humana; no se agrega a URL/log/configuracion ni se empareja automaticamente. El usuario captura passwords, primer Administrador, zona y confirmacion. El dispatch existente activa el runtime al sellar y Angular navega a `/login` sin abrir otra ventana. Estado sellado valida DPAPI/identidad; parcial, mantenimiento, fallo local o bootstrap interrumpido bloquean antes de iniciar servicios o recrear secretos. Cerrar un Wizard incompleto no autoriza reabrirlo como nuevo.
 
 ## Pruebas Y Limites
 
@@ -152,7 +170,11 @@ Las pruebas usan paquetes/llaves sinteticos, sockets, procesos, ventanas y Postg
 
 Resultado del incremento2026-11-30:25 pruebas desktop aprobadas; PG0 completo791 aprobadas/109 omitidas/13 advertencias, Angular239/239 y Architect production success/434.15kB iniciales. Ruff backend y desktop con configuracion del backend/pip check aprobados. La prueba completa del instalador y de la ventana en host cliente permanece pendiente; estos conteos no la sustituyen.
 
-El compilador Inno no estaba disponible durante la implementacion inicial: la plantilla no se presentara como EXE compilado ni instalacion certificada. Tampoco se verifico una ventana real Edge/Chrome con un host cliente en esta sesion. No equivale a PG1, SQL/migracion del origen o homologacion desktop por pasar PG0.
+Resultado UX puntos1 y2 del2026-12-01: slices test_evidence/test_f7/test_installation/test_desktop_launcher con113 aprobadas/9 PG omitidas/4 advertencias de dependencias, incluidas43 desktop; Angular afectado11/11 ChromeHeadless, Ruff backend/desktop y pip check aprobados. Nuevas carpetas/DACL Win32 comprobadas en temporales; SQL, PG, IPC, ventanas y procesos con dobles. No PG1, origen, servicios de aplicacion, GUI real, CMD ni compilacion/ejecucion de instalador en este incremento. No se construyo ni publico un paquete nuevo.
+
+Resultado Punto3 del2026-12-01: slices evidencia/F7/instalacion/entrega/desktop con208 aprobadas/9 omitidas/5 advertencias,74 desktop incluidas; Angular setup.spec y platform.page.spec20/20, Ruff backend/desktop y pip check aprobados.25 focales posteriores a sonda de parche exacto aprobadas. El build completo de test usa Python/wheels ficticios y pip/subprocesos simulados; RSA/Ed25519/TLS/DACL solo se ejercitan en temporales. Firma alterada, paths maliciosos, site previo bloqueado, insumos incompletos, integridad, nueve rutas, estados nuevo/sellado/parcial y dispatch del Wizard cubiertos. No CA instalada en ROOT real, GUI, servicios, SQL/origen/PG1 o EXE nuevo.
+
+Inno no estaba disponible durante la implementacion inicial2026-11-30; ahora esta disponible, pero faltan los insumos offline aprobados. No se verifico una ventana real Edge/Chrome o instalacion cliente en esta fase. Los gates sinteticos no son homologacion del interprete redistribuible, TLS en navegador ni instalador.
 
 ## Errores Y Soporte
 
@@ -164,6 +186,7 @@ El compilador Inno no estaba disponible durante la implementacion inicial: la pl
 | Desktop ya abierto | El segundo acceso solicita foco; no crea otra API. Si esta cerrando, esperar antes de reintentar. |
 | PID PostgreSQL cambio | Se rechaza stop; conservar datos/PID/log y pedir diagnostico aprobado. |
 | Cierre pendiente | No forzar ni borrar PID. Revisar launcher.log y el estado del runtime con soporte. |
+| Estado parcial/mantenimiento/bootstrap interrumpido | Bloquea sin recrear carpetas/secretos. Conservar evidencia y seguir recuperacion aprobada, nunca borrar state para reabrir el Wizard. |
 | No aparece ventana App | Comprobar Edge/Chrome y cerrar una ventana OCOTE anterior del mismo perfil; no reutilizar el perfil del navegador personal. |
 
 Los dialogos muestran codigo/circunstancia y ruta de log privado, nunca contrasenas o DSN. No compartir logs/perfiles completos sin el canal aprobado. El log de runtime es el desktop-runtime.log del estado sellado con la rotacion fija del lanzador de entrega.

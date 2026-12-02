@@ -342,7 +342,10 @@ def history(
             tuple_(TaskHistory.created_at, TaskHistory.id) > (previous.created_at, previous.id)
         )
     rows = list(db.scalars(query.order_by(TaskHistory.created_at, TaskHistory.id).limit(limit + 1)))
+    from app.services.read_labels import task_actors
+
+    task = service.visible(db, Task, identity, user)
     return {
-        "items": [service.state(row) for row in rows[:limit]],
+        "items": task_actors(db, task, [service.state(row) for row in rows[:limit]], "actor_id"),
         "next_cursor": rows[limit - 1].id if len(rows) > limit else None,
     }

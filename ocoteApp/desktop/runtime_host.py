@@ -118,10 +118,39 @@ class OwnedPostgres:
     def observe(self, original, state, metadata, binaries):
         result = original(state, metadata, binaries)
         if result.get("started"):
-            data = Path(metadata["data_directory"])
-            lines = (data / "postmaster.pid").read_text().splitlines()
-            self.record = (Path(state), dict(metadata), Path(binaries), int(lines[0]))
+            self.capture(state, metadata, binaries)
         return result
+
+    def capture(self, state, metadata, binaries):
+        data = Path(metadata["data_directory"])
+        lines = (data / "postmaster.pid").read_text().splitlines()
+        if (
+            len(lines) < 4
+            or Path(lines[1]).resolve() != data.resolve()
+            or int(lines[3]) != metadata["port"]
+        ):
+            raise DesktopError(
+                "POSTGRES_IDENTITY_CHANGED",
+                "No se pudo confirmar la identidad del PostgreSQL iniciado.",
+            )
+        candidate = (Path(state), dict(metadata), Path(binaries), int(lines[0]), lines[2])
+        if self.record is not None and self.record != candidate:
+            raise DesktopError(
+                "POSTGRES_IDENTITY_CHANGED",
+                "No se puede reemplazar la propiedad de otro PostgreSQL.",
+            )
+        self.record = candidate
+
+    def prepare(self, original, cluster):
+        try:
+            return original(cluster)
+        finally:
+            if cluster.created and cluster.started:
+                self.capture(
+                    cluster.state,
+                    {"data_directory": str(cluster.data), "port": cluster.configuration.port},
+                    cluster.binaries,
+                )
 
     def close(self):
         if self.record is None:
@@ -132,7 +161,7 @@ class OwnedPostgres:
             state_data_directory,
         )
 
-        state, metadata, binaries, pid = self.record
+        state, metadata, binaries, pid, started_at = self.record
         data = state_data_directory(state, metadata["data_directory"])
         pid_file = data / "postmaster.pid"
         if not pid_file.exists():
@@ -142,6 +171,7 @@ class OwnedPostgres:
         if (
             len(lines) < 4
             or int(lines[0]) != pid
+            or lines[2] != started_at
             or Path(lines[1]).resolve() != data.resolve()
             or int(lines[3]) != metadata["port"]
             or not process_matches(pid, binaries / "bin/postgres.exe", data)
@@ -157,6 +187,30 @@ class OwnedPostgres:
             label="desktop-safe-stop",
         )
         self.record = None
+
+
+@contextmanager
+def observe_postgres(owner, portable):
+    original_start = portable.ensure_started
+    original_prepare = portable.PortablePostgres.prepare
+
+    def start(state, metadata, binaries):
+        return owner.observe(original_start, state, metadata, binaries)
+
+    def prepare(cluster):
+        return owner.prepare(original_prepare, cluster)
+
+    portable.ensure_started = start
+    portable.PortablePostgres.prepare = prepare
+    try:
+        yield
+    finally:
+        portable.ensure_started = original_start
+        portable.PortablePostgres.prepare = original_prepare
+
+
+def lifecycle_event(phase):
+    print(json.dumps({"event": "lifecycle", "phase": phase}), flush=True)
 
 
 def runtime_identity(config, bootstrap, manifest_hash):
@@ -180,40 +234,75 @@ def runtime_identity(config, bootstrap, manifest_hash):
         )
 
 
+def setup_application(root, state, origin, monitor):
+    from app.routers.setup import create_setup_app
+    from app.services.installation import Setup
+    from fastapi import HTTPException
+    from fastapi.responses import FileResponse
+    from tools.delivery_runtime import read_bootstrap, runtime_app
+
+    if not callable(getattr(Setup, "prepare_evidence", None)):
+        raise ValueError("DESKTOP_NEW_SIGNED_RELEASE_REQUIRED")
+    setup = Setup(state, origin, portable_directory=root / "postgres")
+    setup.prepare_evidence()
+    app = create_setup_app(setup)
+
+    def activate():
+        runtime = runtime_app(state)
+        sealed = read_bootstrap(state)
+        monitor.update({name: sealed[name] for name in ("instance", "health_token")})
+        sealed.clear()
+        return runtime
+
+    app.state.activate_runtime = activate
+    frontend = root / "frontend"
+
+    @app.get("/{spa_path:path}", include_in_schema=False)
+    def spa(spa_path: str):
+        if spa_path == "api" or spa_path.startswith("api/"):
+            raise HTTPException(404)
+        candidate = (frontend / spa_path).resolve()
+        if not candidate.is_relative_to(frontend.resolve()):
+            raise HTTPException(404)
+        return FileResponse(candidate if candidate.is_file() else frontend / "index.html")
+
+    return app, setup
+
+
 def run(config, check_running=False):
     root, manifest_hash = verify_release(config)
     sys.path.insert(0, str(root / "backend"))
     import uvicorn
     from app.services import portable_postgres
-    from tools.delivery import start_server
+    from bootstrap import installation_state
+    from tools.delivery import logging_profile, start_server
     from tools.delivery_runtime import read_bootstrap
 
     state = Path(config.local["state_directory"])
-    bootstrap = read_bootstrap(state)
-    if bootstrap["auth_origin"] != config.origin or (state / "maintenance.json").exists():
-        raise DesktopError(
-            "STATE_REJECTED", "El origen sellado no coincide o existe mantenimiento pendiente."
-        )
-    monitor = {name: bootstrap[name] for name in ("instance", "health_token")}
-    bootstrap.clear()
+    phase = installation_state(state)
+    monitor = {}
+    if phase == "SEALED":
+        bootstrap = read_bootstrap(state)
+        if bootstrap["auth_origin"] != config.origin:
+            raise DesktopError("STATE_REJECTED", "El origen sellado no coincide.")
+        monitor.update({name: bootstrap[name] for name in ("instance", "health_token")})
+        bootstrap.clear()
     if check_running:
-        if not runtime_identity(config, monitor, manifest_hash):
+        if phase != "SEALED" or not runtime_identity(config, monitor, manifest_hash):
             raise DesktopError("FOREIGN_RUNTIME", "El servicio no corresponde a esta instalacion.")
         return
     stop = threading.Event()
     server_holder = []
     owned = OwnedPostgres()
-    original_start = portable_postgres.ensure_started
     original_run = uvicorn.run
-
-    def observe(state, metadata, binaries):
-        return owned.observe(original_start, state, metadata, binaries)
+    setup = None
 
     def control():
         for line in sys.stdin:
             if line.strip() == "STOP":
                 break
         stop.set()
+        lifecycle_event("server_stopping")
         if server_holder:
             server_holder[0].should_exit = True
 
@@ -226,6 +315,9 @@ def run(config, check_running=False):
         def ready():
             while not stop.wait(0.2):
                 try:
+                    if server.started and setup is not None:
+                        print(json.dumps({"event": "setup_ready", "code": setup.code}), flush=True)
+                        return
                     if server.started and runtime_identity(config, monitor, manifest_hash):
                         print('{"event":"ready"}', flush=True)
                         return
@@ -235,32 +327,52 @@ def run(config, check_running=False):
         threading.Thread(target=ready, daemon=True).start()
         server.run()
 
-    portable_postgres.ensure_started = observe
     uvicorn.run = serve
     threading.Thread(target=control, daemon=True).start()
     try:
-        start_server(
-            SimpleNamespace(
-                action="runtime",
-                state=state,
-                port=config.port,
-                behind_approved_proxy=False,
-                tls_cert=Path(config.local["tls_certificate"]),
-                tls_key=Path(config.local["tls_key"]),
-                artifact=Path(config.local["artifact"]),
-                signature=Path(config.local["signature"]),
-                public_key=Path(config.local["public_key"]),
-                log_file=state / "desktop-runtime.log",
-                log_max_bytes=10485760,
-                log_files=5,
-            )
-        )
+        with observe_postgres(owned, portable_postgres):
+            if phase == "NEW":
+                app, setup = setup_application(root, state, config.origin, monitor)
+                serve(
+                    app,
+                    host="127.0.0.1",
+                    port=config.port,
+                    access_log=False,
+                    proxy_headers=False,
+                    ssl_certfile=config.local["tls_certificate"],
+                    ssl_keyfile=config.local["tls_key"],
+                    log_config=logging_profile(state / "desktop-runtime.log", 10485760, 5),
+                )
+            else:
+                start_server(
+                    SimpleNamespace(
+                        action="runtime",
+                        state=state,
+                        port=config.port,
+                        behind_approved_proxy=False,
+                        tls_cert=Path(config.local["tls_certificate"]),
+                        tls_key=Path(config.local["tls_key"]),
+                        artifact=Path(config.local["artifact"]),
+                        signature=Path(config.local["signature"]),
+                        public_key=Path(config.local["public_key"]),
+                        log_file=state / "desktop-runtime.log",
+                        log_max_bytes=10485760,
+                        log_files=5,
+                    )
+                )
     finally:
         stop.set()
         uvicorn.run = original_run
-        portable_postgres.ensure_started = original_start
-        owned.close()
-        monitor.clear()
+        try:
+            if owned.record is not None:
+                lifecycle_event("postgres_stopping")
+            owned.close()
+        except Exception:
+            lifecycle_event("stop_pending")
+            raise
+        finally:
+            monitor.clear()
+        lifecycle_event("complete")
 
 
 if __name__ == "__main__":

@@ -9,15 +9,18 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { Row } from '../core/api';
 import { problem, Problem } from '../core/problem';
 import { Feedback } from './feedback';
+import { FieldHelpComponent } from './field-help';
+import { FormNoteComponent } from './form-note';
+import { fieldGuidance, formGuidance } from './form-guidance';
 
 export interface Option { value: string; label: string; disabled?: boolean; }
 export interface Field {
   key: string; label: string; type?: 'text' | 'textarea' | 'secret' | 'date' | 'datetime-local' | 'time' | 'number' | 'decimal' | 'password' | 'email' | 'select' | 'multi' | 'check';
   required?: boolean; min?: number; max?: number; pattern?: string; options?: Option[]; value?: unknown; hint?: string;
-  preserveWhitespace?: boolean;
+  preserveWhitespace?: boolean; help?: string;
   requiredWhen?: { key: string; values: string[] };
 }
-export interface EditData { title: string; fields: Field[]; message?: string; confirm?: string; validate?: (values: Row) => string | null; submit: (values: Row) => Promise<unknown>; }
+export interface EditData { title: string; fields: Field[]; note?: string; message?: string; confirm?: string; validate?: (values: Row) => string | null; submit: (values: Row) => Promise<unknown>; }
 export function reason(): Field { return { key: 'reason', label: 'Motivo', type: 'textarea', required: true, min: 10, max: 2000, hint: 'Justificacion de la operacion actual.' }; }
 export function textValidator(field: Field): ValidatorFn {
   return control => {
@@ -53,12 +56,12 @@ export const decimalValidator: ValidatorFn = control => {
 };
 
 @Component({
-    imports: [ReactiveFormsModule, MatDialogModule, MatButtonModule, MatInputModule, MatSelectModule, MatCheckboxModule, Feedback],
+    imports: [ReactiveFormsModule, MatDialogModule, MatButtonModule, MatInputModule, MatSelectModule, MatCheckboxModule, Feedback, FormNoteComponent, FieldHelpComponent],
     template: `<h2 mat-dialog-title>{{ data.title }}</h2><form [formGroup]="form" (ngSubmit)="save()" [attr.aria-busy]="busy()">
-    <mat-dialog-content><ocote-feedback [issue]="issue()" />@if (data.message) { <p>{{ data.message }}</p> }<div class="field-grid">
+    <mat-dialog-content><ocote-form-note [text]="data.note ?? formGuidance(data.title)" /><ocote-feedback [issue]="issue()" />@if (data.message) { <p>{{ data.message }}</p> }<div class="field-grid">
       @for (field of data.fields; track field.key) {
-        @if (field.type === 'check') { <mat-checkbox [formControlName]="field.key">{{ field.label }}</mat-checkbox> }
-        @else { <mat-form-field [class.wide]="field.type === 'textarea' || field.type === 'secret'">
+        @if (field.type === 'check') { <div class="field-with-help"><mat-checkbox [formControlName]="field.key">{{ field.label }}</mat-checkbox><ocote-field-help [label]="field.label" [text]="fieldGuidance(field)" /></div> }
+        @else { <div class="field-with-help" [class.wide]="field.type === 'textarea' || field.type === 'secret'"><mat-form-field>
           <mat-label>{{ field.label }}</mat-label>
           @if (field.type === 'select' || field.type === 'multi') {
             <mat-select [formControlName]="field.key" [multiple]="field.type === 'multi'" [required]="required(field)">
@@ -72,7 +75,7 @@ export const decimalValidator: ValidatorFn = control => {
               [attr.maxlength]="field.max" [attr.autocomplete]="field.type === 'password' ? 'new-password' : 'off'"> }
           @if (field.hint) { <mat-hint>{{ field.hint }}</mat-hint> }
           <mat-error>Revisa {{ field.label.toLowerCase() }}{{ field.type === 'number' ? ' (numero entero)' : '' }}{{ field.min && field.type !== 'number' ? ' (minimo ' + field.min + ' caracteres)' : '' }}.</mat-error>
-        </mat-form-field> }
+        </mat-form-field><ocote-field-help [label]="field.label" [text]="fieldGuidance(field)" /></div> }
       }
     </div>@if (form.hasError('period')) { <p role="alert">El inicio no puede ser posterior al fin del periodo.</p> }
     @if (form.getError('command'); as message) { <p class="problem" role="alert">{{ message }}</p> }</mat-dialog-content><mat-dialog-actions align="end">
@@ -82,6 +85,8 @@ export const decimalValidator: ValidatorFn = control => {
     </mat-dialog-actions></form>`
 })
 export class Editor {
+  readonly fieldGuidance = fieldGuidance;
+  readonly formGuidance = formGuidance;
   readonly data = inject<EditData>(MAT_DIALOG_DATA);
   private readonly ref = inject(MatDialogRef<Editor>);
   readonly busy = signal(false);

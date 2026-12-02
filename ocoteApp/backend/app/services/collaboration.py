@@ -502,8 +502,21 @@ def comment_view(db, record, user, entity_type, target, objective):
     visible_readers = list(
         db.scalars(select(User).where(User.id.in_(mentioned), User.id.in_(allowed)))
     )
+    parent_title = None
+    if record.parent_comment_id:
+        parent = db.scalar(comment_query(target, entity_type).where(
+            Comment.id == record.parent_comment_id,
+        ))
+        if parent is not None and not parent.annulled_at:
+            parent_revision = db.scalar(select(CommentRevision).where(
+                CommentRevision.comment_id == parent.id,
+                CommentRevision.revision_no == parent.current_revision,
+            ))
+            if parent_revision is not None:
+                parent_title = parent_revision.body[:120]
     return {
         **operation.state(record),
+        "parent_comment_title": parent_title,
         "body": None if record.annulled_at else revision.body,
         "mention_ids": [reader.id for reader in visible_readers],
         "mentions": [

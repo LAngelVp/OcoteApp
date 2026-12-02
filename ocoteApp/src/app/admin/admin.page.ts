@@ -8,6 +8,8 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSelectModule } from '@angular/material/select';
 import { Api, Page, Row, text, version } from '../core/api';
 import { Feedback } from '../shared/feedback';
+import { FormNoteComponent } from '../shared/form-note';
+import { FieldHelpComponent } from '../shared/field-help';
 import { RecordDetails } from '../shared/record-details';
 import { Pager, Pagination } from '../shared/pager';
 import { Editor, Field, options, reason } from '../shared/editor';
@@ -34,7 +36,7 @@ const active = (): Field => ({ key: 'is_active', label: 'Activo', type: 'check' 
 const position = (): Field => ({ key: 'position', label: 'Posicion', type: 'number', required: true, min: 0, max: 2147483647 });
 
 @Component({
-    imports: [RouterLink, MatButtonModule, MatIconModule, MatTooltipModule, MatSelectModule, MatDialogModule, Feedback, RecordDetails, Pager],
+    imports: [RouterLink, MatButtonModule, MatIconModule, MatTooltipModule, MatSelectModule, MatDialogModule, Feedback, RecordDetails, Pager, FormNoteComponent, FieldHelpComponent],
     template: `<header class="page-heading"><div><p class="eyebrow">ADMINISTRACION</p><h1>{{ config()?.title ?? 'Configuracion' }}</h1></div>
     <div class="actions"><button mat-icon-button aria-label="Recargar" matTooltip="Recargar" [disabled]="loading()" (click)="load()"><mat-icon>refresh</mat-icon></button>
       @if (section() === 'configuracion') { <button mat-stroked-button (click)="workflow()"><mat-icon>account_tree</mat-icon>Editar grafo</button> }
@@ -50,7 +52,7 @@ const position = (): Field => ({ key: 'position', label: 'Posicion', type: 'numb
         @if (!status['workflow_valid']) { <p class="problem" role="status">{{ commandMessage(status['workflow_error']) || 'Completa la etapa inicial abierta, la terminal activa y los caminos de todas las etapas activas hacia la terminal.' }}</p><div class="actions"><a mat-stroked-button routerLink="/administracion/etapas"><mat-icon>account_tree</mat-icon>Etapas</a><a mat-stroked-button routerLink="/administracion/transiciones"><mat-icon>sync_alt</mat-icon>Transiciones</a></div> }
       </section> }
     } @else { @if (config(); as config) {
-      @if (section() === 'parametros') { <div class="toolbar"><mat-form-field><mat-label>Parametro a crear</mat-label><mat-select [(value)]="settingKey">@for (key of availableKeys(); track key) { <mat-option [value]="key">{{ key }}</mat-option> }</mat-select></mat-form-field></div> }
+      @if (section() === 'parametros') { <ocote-form-note text="Los parametros definen datos generales y limites de la organizacion. Seleccionar uno no lo guarda; Crear abre el formulario para indicar y confirmar su valor." /><div class="toolbar"><div class="field-with-help"><mat-form-field><mat-label>Parametro a crear</mat-label><mat-select [(value)]="settingKey">@for (key of availableKeys(); track key) { <mat-option [value]="key">{{ key }}</mat-option> }</mat-select></mat-form-field><ocote-field-help label="Parametro a crear" text="Selecciona el dato general que falta registrar, como el nombre de la organizacion, su zona horaria o un limite. Solo se ofrecen parametros que aun no existen." /></div></div> }
       @if (loading()) { <p role="status">Cargando registros...</p> }
       @else if (!rows().length) { <section class="empty-state"><mat-icon>inbox</mat-icon><h2>Sin registros</h2><p>No hay elementos disponibles.</p></section> }
       @else { <div class="table-wrap" role="region" [attr.aria-label]="config.title" tabindex="0"><table class="data-table"><thead><tr>@for (column of config.columns; track column[0]) { <th scope="col">{{ column[1] }}</th> }<th scope="col">Acciones</th></tr></thead>

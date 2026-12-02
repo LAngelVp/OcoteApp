@@ -78,7 +78,10 @@ def deactivate_config(
 @router.get("/integrations/external-identities")
 def identities(user: Administrator, db: Database, limit: Limit = 5,
                 cursor: UUID | None = None, user_id: UUID | None = None):
-    return federation.bindings(db, user, limit, cursor, user_id)
+    from app.services.read_labels import integration_labels
+
+    result = federation.bindings(db, user, limit, cursor, user_id)
+    return {**result, "items": integration_labels(db, result["items"])}
 
 
 @router.post("/integrations/external-identities/{identity}/revoke")
@@ -170,7 +173,10 @@ def revoke_key(
 @router.get("/integrations/webhook-subscriptions")
 def webhook_subscriptions(user: Administrator, db: Database, limit: Limit = 5,
                            cursor: UUID | None = None):
-    return outgoing_webhooks.subscriptions(db, user, limit, cursor)
+    from app.services.read_labels import integration_labels
+
+    result = outgoing_webhooks.subscriptions(db, user, limit, cursor)
+    return {**result, "items": integration_labels(db, result["items"])}
 
 
 @router.post("/integrations/webhook-subscriptions", status_code=201)
@@ -197,8 +203,11 @@ def webhook_deliveries(user: Administrator, db: Database, limit: Limit = 5,
                         state: Literal["pending", "sending", "delivered", "dead_letter",
                                        "cancelled"] | None = None,
                         since: AwareDatetime | None = None, until: AwareDatetime | None = None):
-    return outgoing_webhooks.deliveries(db, user, limit, cursor, subscription_id=subscription_id,
-                                       state=state, since=since, until=until)
+    from app.services.read_labels import integration_labels
+
+    result = outgoing_webhooks.deliveries(db, user, limit, cursor, subscription_id=subscription_id,
+                                         state=state, since=since, until=until)
+    return {**result, "items": integration_labels(db, result["items"])}
 
 
 @router.get("/integrations/webhook-deliveries/{identity}/attempts")

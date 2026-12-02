@@ -10,6 +10,25 @@ from app.schemas.installation import Connection, secret_values
 from app.services.installation import Setup
 
 
+def test_setup_prepares_instance_scoped_evidence_tree_idempotently(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    from app.core.evidence import private_root
+
+    monkeypatch.setattr("app.core.file_validation.known_folder", lambda identifier: tmp_path)
+    setup = Setup.__new__(Setup)
+    setup.identity = uuid4()
+    expected = tmp_path / "OCOTE" / "instances" / str(setup.identity) / "evidence"
+
+    assert setup.prepare_evidence() == expected
+    marker = expected / "objects" / "preserved.txt"
+    marker.write_text("existing evidence")
+    assert setup.prepare_evidence() == expected
+    assert marker.read_text() == "existing evidence"
+    for folder in (expected, expected / "quarantine", expected / "objects"):
+        assert private_root(folder) is None
+
+
 def connection(**changes):
     return Connection(
         **(

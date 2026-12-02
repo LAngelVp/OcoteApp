@@ -9,6 +9,7 @@ import pytest
 @pytest.fixture(scope="module")
 def desktop():
     path = Path(__file__).resolve().parents[2] / "desktop/launcher.py"
+    sys.path.insert(0, str(path.parent))
     spec = importlib.util.spec_from_file_location("ocote_desktop_test_launcher", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -35,6 +36,473 @@ def local_values(tmp_path):
             )
         },
     }
+
+
+@pytest.fixture(scope="module")
+def bootstrap():
+    path = Path(__file__).resolve().parents[2] / "desktop/bootstrap.py"
+    spec = importlib.util.spec_from_file_location("ocote_desktop_test_bootstrap", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_bootstrap_classifies_new_state_without_creating_it(bootstrap, tmp_path):
+    state = tmp_path / "state"
+    assert bootstrap.installation_state(state) == "NEW"
+    assert not state.exists()
+
+
+@pytest.mark.parametrize("marker", [None, "prepared.json", "maintenance.json", "installing.json"])
+def test_bootstrap_blocks_partial_state_without_repairing_it(bootstrap, tmp_path, marker):
+    state = tmp_path / "state"
+    state.mkdir()
+    if marker:
+        (state / marker).write_text("{}")
+    before = list(state.iterdir())
+    with pytest.raises(ValueError, match="RECOVERY_REQUIRED"):
+        bootstrap.installation_state(state)
+    assert list(state.iterdir()) == before
+
+
+def test_bootstrap_recognizes_sealed_state_without_rewriting_it(bootstrap, tmp_path):
+    (tmp_path / "sealed.json").write_text("{}")
+    assert bootstrap.installation_state(tmp_path) == "SEALED"
+    assert (tmp_path / "sealed.json").read_text() == "{}"
+
+
+@pytest.fixture
+def signed_delivery(bootstrap, tmp_path):
+    import base64
+    import hashlib
+    import json
+    import zipfile
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    def create(name="example.txt", extra_files=None):
+        artifact, signature, public = (
+            tmp_path / item for item in ("app.zip", "app.sig", "pub.pem")
+        )
+        content = b"synthetic content; never execute"
+        files = {name: content, **(extra_files or {})}
+        manifest = {
+            "application": "OCOTE",
+            "format": 1,
+            "files": {
+                name: {"bytes": len(value), "sha256": hashlib.sha256(value).hexdigest()}
+                for name, value in files.items()
+            },
+        }
+        with zipfile.ZipFile(artifact, "w") as archive:
+            archive.writestr("manifest.json", bootstrap.canonical(manifest))
+            for name, value in files.items():
+                archive.writestr(name, value)
+        key = Ed25519PrivateKey.generate()
+        public.write_bytes(
+            key.public_key().public_bytes(
+                serialization.Encoding.PEM,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+        )
+        payload = {
+            "format": "ocote-ed25519-v1",
+            "algorithm": "Ed25519",
+            "key_id": hashlib.sha256(
+                key.public_key().public_bytes(
+                    serialization.Encoding.Raw,
+                    serialization.PublicFormat.Raw,
+                )
+            ).hexdigest(),
+            "zip_sha256": bootstrap.digest(artifact),
+            "manifest_sha256": hashlib.sha256(bootstrap.canonical(manifest)).hexdigest(),
+        }
+        signature.write_text(
+            json.dumps(
+                {
+                    "payload": payload,
+                    "signature": base64.b64encode(
+                        key.sign(bootstrap.canonical(payload)),
+                    ).decode(),
+                }
+            )
+        )
+        return artifact, signature, public
+
+    return create
+
+
+def test_bootstrap_checks_signature_before_creating_a_version(bootstrap, signed_delivery, tmp_path):
+    from cryptography.exceptions import InvalidSignature
+
+    artifact, signature, public = signed_delivery()
+    record = __import__("json").loads(signature.read_text())
+    record["signature"] = "AA=="
+    signature.write_bytes(bootstrap.canonical(record))
+    versions = tmp_path / "versions"
+    with pytest.raises((ValueError, InvalidSignature)):
+        bootstrap.prepare_release(artifact, signature, public, versions)
+    assert not versions.exists()
+
+
+@pytest.mark.parametrize("name", ["../escape", "C:/escape", "CON.txt", "foo\\bar", "bad. "])
+def test_bootstrap_rejects_signed_unsafe_paths(bootstrap, signed_delivery, tmp_path, name):
+    artifact, signature, public = signed_delivery(name)
+    with pytest.raises(ValueError):
+        bootstrap.prepare_release(artifact, signature, public, tmp_path / "versions")
+    assert not (tmp_path / "versions").exists()
+
+
+def test_bootstrap_extracts_only_verified_release_and_checks_reuse(
+    bootstrap, signed_delivery, tmp_path
+):
+    artifact, signature, public = signed_delivery()
+    root = bootstrap.prepare_release(artifact, signature, public, tmp_path / "versions")
+    assert (root / "example.txt").read_bytes() == b"synthetic content; never execute"
+    assert bootstrap.prepare_release(artifact, signature, public, tmp_path / "versions") == root
+    (root / "example.txt").write_text("tampered")
+    with pytest.raises(ValueError, match="RECOVERY_REQUIRED"):
+        bootstrap.prepare_release(artifact, signature, public, tmp_path / "versions")
+
+
+def test_bootstrap_tls_is_distinct_valid_and_never_rotated_silently(bootstrap, tmp_path):
+    from datetime import UTC, datetime, timedelta
+
+    tls = tmp_path / "tls"
+    bootstrap.prepare_tls(tls)
+    ca = bootstrap.validate_tls(tls)
+    assert (tls / "ca.crt").read_bytes() != (tls / "server.crt").read_bytes()
+    before = bootstrap.tree_files(tls)
+    bootstrap.prepare_tls(tls)
+    assert bootstrap.tree_files(tls) == before
+    with pytest.raises(ValueError, match="TLS_REJECTED"):
+        bootstrap.validate_tls(tls, now=datetime.now(UTC) + timedelta(days=400))
+    assert ca.extensions
+
+
+def test_bootstrap_rejects_partial_tls_without_generating_secrets(bootstrap, tmp_path):
+    tls = tmp_path / "tls"
+    bootstrap.private_directory(tls)
+    (tls / "server.key").write_bytes(b"existing-partial-key")
+    with pytest.raises((ValueError, OSError)):
+        bootstrap.prepare_tls(tls)
+    assert sorted(path.name for path in tls.iterdir()) == ["server.key"]
+
+
+def test_ca_installation_requires_explicit_consent_and_current_user_only(
+    bootstrap, tmp_path, monkeypatch
+):
+    import ctypes
+
+    tls = tmp_path / "tls"
+    bootstrap.prepare_tls(tls)
+    ca = bootstrap.validate_tls(tls)
+    crypt = MagicMock()
+    monkeypatch.setattr(ctypes, "WinDLL", lambda *_args, **_kwargs: crypt)
+    monkeypatch.setattr(bootstrap, "validate_tls", lambda _directory: ca)
+    assert bootstrap.trust_current_user_ca(tmp_path, consent=False) is False
+    crypt.CertOpenStore.assert_not_called()
+    assert bootstrap.trust_current_user_ca(tls, consent=True)
+    assert crypt.CertOpenStore.call_args.args[3] & 0x00010000
+    assert crypt.CertOpenStore.call_args.args[3] & 0x00020000 == 0
+    crypt.CertCloseStore.assert_called_once()
+
+
+def test_automatic_configuration_blocks_partial_before_preparing_anything(
+    bootstrap, tmp_path, monkeypatch
+):
+    home = tmp_path / "desktop-installation"
+    state = home / "state"
+    state.mkdir(parents=True)
+    (state / "prepared.json").write_text("{}")
+    monkeypatch.setattr(bootstrap, "verify_bundle", lambda _bundle: {"format": "synthetic"})
+    prepare = MagicMock()
+    monkeypatch.setattr(bootstrap, "prepare_release", prepare)
+    with pytest.raises(ValueError, match="RECOVERY_REQUIRED"):
+        bootstrap.configure_installed(tmp_path / "bundle", tmp_path)
+    prepare.assert_not_called()
+    assert not (home / "tls").exists()
+    assert not (tmp_path / "desktop-config.json").exists()
+
+
+@pytest.fixture(scope="module")
+def offline_builder():
+    path = Path(__file__).resolve().parents[2] / "desktop/installer/prepare_payload.py"
+    spec = importlib.util.spec_from_file_location("ocote_offline_builder_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_offline_builder_rejects_unapproved_runtime_hash(offline_builder, tmp_path):
+    inventory = tmp_path / "runtime.json"
+    inventory.write_text("{}")
+    with pytest.raises(ValueError, match="huella aprobada"):
+        offline_builder.runtime_input(tmp_path / "missing", inventory, "0" * 64)
+
+
+def test_offline_builder_checks_signature_before_runtime_or_pip(
+    offline_builder,
+    signed_delivery,
+    tmp_path,
+    monkeypatch,
+):
+    artifact, signature, public = signed_delivery()
+    signature.write_text("{}")
+    process = MagicMock()
+    monkeypatch.setattr(offline_builder.subprocess, "run", process)
+    output = tmp_path / "output"
+    with pytest.raises(ValueError):
+        offline_builder.prepare(
+            artifact,
+            signature,
+            public,
+            output,
+            python_runtime=tmp_path / "missing",
+            runtime_inventory=tmp_path / "missing.json",
+            runtime_inventory_sha256="0" * 64,
+            wheelhouse=tmp_path / "missing-wheels",
+        )
+    process.assert_not_called()
+    assert not output.exists()
+
+
+def test_inno_uses_bundled_python_spanish_and_never_cmd():
+    content = (
+        Path(__file__).resolve().parents[2] / "desktop/installer/ocote-desktop.iss"
+    ).read_text()
+    assert "Spanish.isl" in content
+    assert 'Filename: "{app}\\python\\pythonw.exe"' in content
+    assert "-I -S -B" in content
+    assert "RegQueryStringValue" not in content
+    assert "ocote-cliente.cmd" not in content
+
+
+def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
+    bootstrap,
+    offline_builder,
+    signed_delivery,
+    desktop,
+    tmp_path,
+    monkeypatch,
+):
+    import json
+
+    from tools import delivery
+
+    source = tmp_path / "python-input"
+    names = [
+        "python.exe",
+        "pythonw.exe",
+        "python312.dll",
+        "DLLs/_tkinter.pyd",
+        "DLLs/tcl86t.dll",
+        "DLLs/tk86t.dll",
+        "tcl/tcl8.6/init.tcl",
+        "tcl/tk8.6/tk.tcl",
+        "LICENSE.txt",
+    ]
+    for name in names:
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"synthetic only; not executable or a distributable license")
+    native = {
+        "format": "ocote-python312-tk-v1",
+        "python_version": "3.12.0",
+        "files": bootstrap.tree_files(source),
+        "components": [
+            {"name": name, "version": "synthetic", "license_files": ["LICENSE.txt"]}
+            for name in ("CPython", "Tcl", "Tk")
+        ],
+    }
+    inventory = tmp_path / "runtime.json"
+    inventory.write_bytes(bootstrap.canonical(native))
+    wheels = tmp_path / "wheels"
+    wheels.mkdir()
+    wheel = wheels / "synthetic_package-1.0-py3-none-any.whl"
+    wheel.write_bytes(b"synthetic wheel; pip is mocked")
+    lock = f"synthetic-package==1.0 --hash=sha256:{bootstrap.digest(wheel)}\n".encode()
+    artifact, signature, public = signed_delivery(
+        extra_files={
+            "backend/requirements.lock": lock,
+            "backend/app/services/installation.py": (
+                b"class Setup:\n    def prepare_evidence(self): pass\n"
+            ),
+        }
+    )
+    monkeypatch.setattr(
+        delivery, "verify", lambda _artifact: {"portable_postgres": {"included": True}}
+    )
+    commands = []
+
+    def process(arguments, **options):
+        commands.append(arguments)
+        assert not any(name.upper().startswith(("PG", "PYTHON", "PIP")) for name in options["env"])
+        if "--target" in arguments:
+            assert "--no-index" in arguments and "--require-hashes" in arguments
+            site = Path(arguments[arguments.index("--target") + 1])
+            metadata = site / "synthetic_package-1.0.dist-info"
+            (metadata / "licenses").mkdir(parents=True)
+            (metadata / "METADATA").write_text("Name: synthetic-package\nVersion: 1.0\n")
+            (metadata / "licenses/LICENSE.txt").write_text("synthetic license; never distribute")
+            (metadata / "RECORD").write_text(
+                "synthetic_package-1.0.dist-info/licenses/LICENSE.txt,,\n"
+            )
+
+    monkeypatch.setattr(offline_builder.subprocess, "run", process)
+    bundle = offline_builder.prepare(
+        artifact,
+        signature,
+        public,
+        tmp_path / "bundle",
+        python_runtime=source,
+        runtime_inventory=inventory,
+        runtime_inventory_sha256=bootstrap.digest(inventory),
+        wheelhouse=wheels,
+    )
+    assert len(commands) == 3
+    assert bootstrap.verify_bundle(bundle)["format"] == "ocote-desktop-offline-v1"
+    sbom = json.loads((bundle / "sbom.cdx.json").read_text())
+    assert all(item.get("licenses") for item in sbom["components"] if item["type"] != "file")
+    base = tmp_path / "profile"
+    config, created = bootstrap.configure_installed(bundle, base)
+    values = desktop.load_config(config)
+    assert created and set(values.local) == desktop.LOCAL_FIELDS
+    assert not Path(values.local["state_directory"]).exists()
+    assert bootstrap.configure_installed(bundle, base) == (config, False)
+    import site
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    enable = MagicMock()
+    monkeypatch.setattr(site, "main", enable)
+    bootstrap.activate_bundle(bundle)
+    enable.assert_called_once()
+    (bundle / "python/python.exe").write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="BOOTSTRAP_INTEGRITY"):
+        bootstrap.verify_bundle(bundle)
+
+
+def test_offline_builder_rejects_signed_package_without_point1_capability(
+    offline_builder, signed_delivery
+):
+    artifact, _signature, _public = signed_delivery()
+    with pytest.raises(ValueError, match="ZIP nuevo firmado"):
+        offline_builder.package_lock(artifact)
+
+
+def test_bootstrap_does_not_enable_site_before_signature(bootstrap, tmp_path, monkeypatch):
+    import site
+
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setattr(bootstrap, "verify_bundle", lambda _root: {})
+    monkeypatch.setattr(
+        bootstrap, "verify_artifact", MagicMock(side_effect=ValueError("altered signature"))
+    )
+    enable = MagicMock()
+    monkeypatch.setattr(site, "main", enable)
+    with pytest.raises(ValueError, match="altered signature"):
+        bootstrap.activate_bundle(tmp_path)
+    enable.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["missing", "wrong-hash", "sdist"])
+def test_offline_wheelhouse_rejects_missing_or_unapproved_inputs(offline_builder, tmp_path, kind):
+    components = [
+        {
+            "name": "synthetic-package",
+            "version": "1.0",
+            "hashes": [
+                {"alg": "SHA-256", "content": "0" * 64},
+            ],
+        }
+    ]
+    if kind != "missing":
+        name = "synthetic_package-1.0-py3-none-any.whl" if kind == "wrong-hash" else "source.tar.gz"
+        (tmp_path / name).write_bytes(b"unapproved")
+    with pytest.raises(ValueError):
+        offline_builder.wheel_inputs(tmp_path, components)
+
+
+def test_setup_capability_stays_off_url_and_log(desktop, tmp_path):
+    from types import SimpleNamespace
+
+    config = desktop.Configuration.parse(local_values(tmp_path))
+    session = desktop.RuntimeSession(config, tmp_path / "config", tmp_path / "log")
+    code = "synthetic-capability-" + "x" * 32
+    session.process = SimpleNamespace(
+        stdout=[
+            __import__("json").dumps(
+                {
+                    "event": "setup_ready",
+                    "code": code,
+                }
+            )
+        ]
+    )
+    session.log = MagicMock()
+    session._read()
+    assert session.ready.is_set() and session.setup_code == code
+    assert session.entry_url == "https://localhost:8443/instalacion"
+    assert code not in session.entry_url and code not in session.messages
+    session.log.write.assert_not_called()
+
+
+@pytest.mark.parametrize("marker", ["prepared.json", "maintenance.json", "local-failure.json"])
+def test_desktop_blocks_partial_before_port_probe_or_process(
+    desktop, tmp_path, monkeypatch, marker
+):
+    config = desktop.Configuration.parse(local_values(tmp_path))
+    state = Path(config.local["state_directory"])
+    state.mkdir()
+    (state / marker).write_text("{}")
+    probe, process = MagicMock(), MagicMock()
+    monkeypatch.setattr(desktop, "port_open", probe)
+    monkeypatch.setattr(desktop, "silent_process", process)
+    with pytest.raises(desktop.DesktopError) as error:
+        desktop.RuntimeSession(config, tmp_path / "config", tmp_path / "log").start()
+    assert error.value.code == "DESKTOP_RECOVERY_REQUIRED"
+    probe.assert_not_called()
+    process.assert_not_called()
+
+
+def test_desktop_setup_reuses_pairing_dispatch_and_human_admin_flow(host, tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.services import installation
+    from tools import delivery_runtime
+
+    setup = MagicMock(code="synthetic-capability-not-in-html")
+    constructor = MagicMock(return_value=setup)
+    runtime = FastAPI()
+    monkeypatch.setattr(installation, "Setup", constructor)
+    monkeypatch.setattr(delivery_runtime, "runtime_app", lambda _state: runtime)
+    monkeypatch.setattr(
+        delivery_runtime,
+        "read_bootstrap",
+        lambda _state: {
+            "instance": "synthetic-instance",
+            "health_token": "synthetic-health",
+        },
+    )
+    frontend = tmp_path / "frontend"
+    frontend.mkdir()
+    (frontend / "index.html").write_text("synthetic existing Angular entry")
+    monitor = {}
+    app, selected = host.setup_application(
+        tmp_path, tmp_path / "state", "https://localhost:8443", monitor
+    )
+    assert selected is setup and app.state.runtime is None
+    setup.prepare_evidence.assert_called_once()
+    setup.install.assert_not_called()
+    setup.pair.assert_not_called()
+    with TestClient(app) as client:
+        response = client.get("/instalacion")
+        assert response.status_code == 200 and setup.code not in response.text
+        assert client.get("/api/unknown").status_code == 404
+    assert app.state.activate_runtime() is runtime
+    assert monitor["instance"] == "synthetic-instance"
 
 
 def test_remote_configuration_does_not_need_a_local_package(desktop):
@@ -136,8 +604,39 @@ def test_slow_shutdown_never_force_kills_postgres(desktop, tmp_path):
     session.process = process
     with pytest.raises(desktop.DesktopError, match="No se forzo"):
         session.close()
+    assert session.state == "STOP_PENDING" and session.closed is False
     process.terminate.assert_not_called()
     process.kill.assert_not_called()
+
+
+def test_shutdown_retry_confirms_exit_and_sends_stop_only_once(desktop, tmp_path):
+    import subprocess
+
+    session = desktop.RuntimeSession(
+        desktop.Configuration.parse(local_values(tmp_path)),
+        tmp_path / "config.json",
+        tmp_path / "log",
+    )
+    process = MagicMock(returncode=0)
+    process.poll.return_value = None
+    process.wait.side_effect = [subprocess.TimeoutExpired("synthetic", 90), 0]
+    session.process = process
+    with pytest.raises(desktop.DesktopError):
+        session.close()
+    assert not session.closed
+    session.close()
+    assert session.state == "STOPPED" and session.closed
+    process.stdin.write.assert_called_once_with("STOP\n")
+    process.kill.assert_not_called()
+
+
+def test_lifecycle_rejects_reopening_a_stopped_session(desktop):
+    lifecycle = desktop.Lifecycle()
+    for state in ("RUNNING", "CLOSING", "STOP_PENDING", "CLOSING", "STOPPED"):
+        lifecycle.transition(state)
+        assert lifecycle.state == state
+    with pytest.raises(desktop.DesktopError):
+        lifecycle.transition("RUNNING")
 
 
 @pytest.fixture(scope="module")
@@ -200,8 +699,68 @@ def test_postgres_pid_change_blocks_stop_without_removing_pid(host, tmp_path, mo
     command.assert_not_called()
 
 
+@pytest.mark.parametrize("fail_after_start", [False, True])
+def test_prepare_ownership_is_captured_even_if_setup_fails(host, tmp_path, fail_after_start):
+    from types import SimpleNamespace
+
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "postmaster.pid").write_text("9999\n" + str(data) + "\n123456\n55432\n")
+    cluster = SimpleNamespace(
+        created=True,
+        started=False,
+        state=tmp_path,
+        data=data,
+        binaries=tmp_path / "postgres",
+        configuration=SimpleNamespace(port=55432),
+    )
+    owner = host.OwnedPostgres()
+
+    def prepare(selected):
+        selected.started = True
+        if fail_after_start:
+            raise ValueError("synthetic setup failure")
+        return {"port": 55432}
+
+    if fail_after_start:
+        with pytest.raises(ValueError, match="synthetic"):
+            owner.prepare(prepare, cluster)
+    else:
+        assert owner.prepare(prepare, cluster) == {"port": 55432}
+    assert owner.record[3:] == (9999, "123456")
+
+
+def test_prepare_that_did_not_start_postgres_does_not_claim_it(host, tmp_path):
+    from types import SimpleNamespace
+
+    cluster = SimpleNamespace(created=True, started=False)
+    owner = host.OwnedPostgres()
+    with pytest.raises(ValueError):
+        owner.prepare(MagicMock(side_effect=ValueError("synthetic")), cluster)
+    assert owner.record is None
+
+
+def test_postgres_observers_are_restored_on_error(host):
+    from types import SimpleNamespace
+
+    original_prepare, original_start = MagicMock(), MagicMock()
+    portable = SimpleNamespace(
+        ensure_started=original_start, PortablePostgres=SimpleNamespace(prepare=original_prepare)
+    )
+    with pytest.raises(ValueError):
+        with host.observe_postgres(host.OwnedPostgres(), portable):
+            assert portable.ensure_started is not original_start
+            assert portable.PortablePostgres.prepare is not original_prepare
+            raise ValueError("synthetic")
+    assert portable.ensure_started is original_start
+    assert portable.PortablePostgres.prepare is original_prepare
+
+
 def test_healthy_existing_runtime_is_checked_and_reused(desktop, tmp_path, monkeypatch):
     config = desktop.Configuration.parse(local_values(tmp_path))
+    state = Path(config.local["state_directory"])
+    state.mkdir()
+    (state / "sealed.json").write_text("{}")
     monkeypatch.setattr(desktop, "port_open", lambda _port: True)
     monkeypatch.setattr(desktop, "live_health", lambda _config: True)
     process = MagicMock(return_value=MagicMock(returncode=0))
@@ -225,7 +784,74 @@ def test_single_instance_secondary_only_sends_focus(desktop, tmp_path, monkeypat
     assert instance.acquire() is False
     focus.assert_called_once()
     assert instance.server is None
+    assert instance.handle is None
     instance.close()
+
+
+def test_reopen_waits_for_closing_then_acquires_without_duplicate_runtime(desktop):
+    instance = MagicMock(remote_state="CLOSING")
+    instance.acquire.side_effect = [False, False, True]
+    moment = [0.0]
+    waiter = desktop.ReopenWait(instance, clock=lambda: moment[0])
+    assert waiter.check() == "waiting"
+    moment[0] = 5
+    assert waiter.check() == "waiting"
+    moment[0] = 10
+    assert waiter.check() == "acquired"
+
+
+def test_reopen_reports_pending_only_after_twelve_seconds(desktop):
+    instance = MagicMock(remote_state="STOP_PENDING")
+    instance.acquire.return_value = False
+    moment = [0.0]
+    waiter = desktop.ReopenWait(instance, clock=lambda: moment[0])
+    for second in (0, 5, 11.9):
+        moment[0] = second
+        assert waiter.check() == "waiting"
+    moment[0] = 12
+    with pytest.raises(desktop.DesktopError) as error:
+        waiter.check()
+    assert error.value.code == "STOP_PENDING"
+
+
+def test_reopen_running_instance_only_focuses(desktop):
+    instance = MagicMock(remote_state="RUNNING")
+    instance.acquire.return_value = False
+    assert desktop.ReopenWait(instance).check() == "focused"
+    instance.acquire.assert_called_once()
+
+
+@pytest.mark.parametrize("wait_failure", [False, True])
+def test_cancelled_reopen_joins_pending_acquisition(desktop, monkeypatch, wait_failure):
+    from types import SimpleNamespace
+
+    root, window, worker = MagicMock(), MagicMock(), MagicMock()
+    tkinter = SimpleNamespace(
+        Toplevel=MagicMock(return_value=window), messagebox=MagicMock(), ttk=MagicMock()
+    )
+    monkeypatch.setitem(sys.modules, "tkinter", tkinter)
+    monkeypatch.setattr(desktop.threading, "Thread", MagicMock(return_value=worker))
+    instance = MagicMock(remote_state="CLOSING")
+    instance.acquire.return_value = False
+    if wait_failure:
+        root.wait_window.side_effect = RuntimeError("synthetic window failure")
+        with pytest.raises(RuntimeError, match="synthetic"):
+            desktop.wait_for_instance(root, instance)
+    else:
+        assert desktop.wait_for_instance(root, instance) is False
+    worker.start.assert_called_once()
+    worker.join.assert_called_once()
+    instance.acquire.assert_called_once()
+
+
+def test_shutdown_redisplays_splash_and_runs_indeterminate_indicator(desktop):
+    splash, status, spinner = MagicMock(), MagicMock(), MagicMock()
+    splash.winfo_exists.return_value = True
+    desktop.show_shutdown(splash, status, spinner)
+    splash.deiconify.assert_called_once()
+    splash.lift.assert_called_once()
+    spinner.start.assert_called_once_with(40)
+    status.configure.assert_called_once_with(text="Cerrando OCOTE y deteniendo servicios...")
 
 
 def test_app_mode_browser_cleanup_cannot_touch_runtime(desktop, monkeypatch):
@@ -237,6 +863,56 @@ def test_app_mode_browser_cleanup_cannot_touch_runtime(desktop, monkeypatch):
     window.assert_called_once_with(9999, close=True)
     browser.wait.assert_called_once_with(timeout=10)
     browser.terminate.assert_not_called()
+
+
+def test_slow_browser_close_does_not_force_any_process(desktop, monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(desktop, "app_window", MagicMock())
+    browser = MagicMock(pid=9999)
+    browser.poll.return_value = None
+    browser.wait.side_effect = subprocess.TimeoutExpired("synthetic-browser", 10)
+    with pytest.raises(desktop.DesktopError) as error:
+        desktop.close_browser(browser)
+    assert error.value.code == "BROWSER_CLOSE_PENDING"
+    browser.terminate.assert_not_called()
+    browser.kill.assert_not_called()
+
+
+@pytest.mark.parametrize("state", ["RUNNING", "CLOSING", "STOP_PENDING"])
+def test_instance_ipc_reads_authenticated_status_without_starting_runtime(
+    desktop, tmp_path, monkeypatch, state
+):
+    import json
+
+    record = tmp_path / "instance.json"
+    record.write_text(json.dumps({"port": 12345, "token": "synthetic-private-token"}))
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    connection.recv.return_value = (json.dumps({"state": state}) + "\n").encode()
+    monkeypatch.setattr(desktop.socket, "create_connection", lambda *_args, **_kwargs: connection)
+    instance = desktop.SingleInstance(record)
+    instance.focus_existing()
+    assert instance.remote_state == state
+    connection.sendall.assert_called_once_with(b"synthetic-private-token\n")
+
+
+@pytest.mark.parametrize("slow_reply", [False, True])
+def test_instance_ipc_rejects_empty_or_unbounded_status(desktop, tmp_path, monkeypatch, slow_reply):
+    import json
+
+    record = tmp_path / "instance.json"
+    record.write_text(json.dumps({"port": 12345, "token": "synthetic-private-token"}))
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    connection.recv.side_effect = [b"{", b'"state":"RUNNING"}\n'] if slow_reply else [b""]
+    moments = iter([0.0, 0.0, 0.6])
+    monkeypatch.setattr(desktop.time, "monotonic", lambda: next(moments))
+    monkeypatch.setattr(desktop.socket, "create_connection", lambda *_args, **_kwargs: connection)
+    with pytest.raises(desktop.DesktopError) as error:
+        desktop.SingleInstance(record).focus_existing()
+    assert error.value.code == "INSTANCE_BUSY"
+    connection.recv.assert_called_once()
 
 
 @pytest.mark.parametrize("mutation", [None, "extracted", "signature"])

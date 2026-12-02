@@ -80,6 +80,9 @@ dd { margin: 4px 0 12px; overflow-wrap: anywhere; }
 progress { accent-color: var(--ocote-primary); width: 180px; max-width: 100%; }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; padding-top: 8px; }
 .field-grid .wide { grid-column: 1 / -1; }
+.field-with-help { display: grid; grid-template-columns: minmax(0, 1fr) 32px; gap: 4px; align-items: start; min-width: 0; }
+.field-with-help > ocote-field-help { margin: 8px 0 0; }
+.field-with-help > label { min-width: 0; }
 mat-form-field { width: 100%; }
 .narrow-form { max-width: 480px; display: grid; gap: 8px; }
 .profile { display: grid; gap: 32px; grid-template-columns: minmax(180px, 1fr) minmax(240px, 2fr); }

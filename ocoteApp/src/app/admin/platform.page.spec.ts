@@ -41,6 +41,24 @@ describe('F7 administrative platform', () => {
     page.configure('clamav');
     expect(data(dialog).fields.filter(field => field.key !== 'reason').every(field => field.value === undefined)).toBeTrue();
   });
+  it('uses Spanish display labels while preserving technical provider and purpose values', async () => {
+    page.configure('local_storage');
+    expect(data(dialog).title).toBe('Configurar Almacenamiento privado local');
+    expect(page.lastCheck({ last_check: { result_code:'VERIFIED' } })).toBe('Verificado');
+    page.secret();
+    expect(data(dialog).fields.find(field => field.key === 'purpose')?.options).toContain({ value:'backup',label:'Copias de seguridad' });
+    expect(page.reference({ owner_id:'technical-reference',owner_name:'Ana Lopez' }, 'owner_id')).toBe('Ana Lopez');
+    expect(page.reference({ owner_id:'technical-reference' }, 'owner_id')).toBe('Nombre no disponible');
+  });
+  it('prefills only the server-provided storage path and preserves explicit configuration', async () => {
+    page.health.set({ default_local_storage_root: 'C:\\private\\instances\\synthetic\\evidence' });
+    page.configure('local_storage');
+    expect(data(dialog).fields.find(field => field.key === 'root')?.value).toBe('C:\\private\\instances\\synthetic\\evidence');
+    await data(dialog).submit({ root: 'C:\\private\\chosen', reason: 'Explicit local provider' });
+    expect(api.command).toHaveBeenCalledWith('/admin/integrations/local_storage', { config: { root: 'C:\\private\\chosen' }, expected_version: 0, reason: 'Explicit local provider' }, 'PUT');
+    page.configure('local_storage', { version: 3, config: { root: 'D:\\existing\\evidence' } });
+    expect(data(dialog).fields.find(field => field.key === 'root')?.value).toBe('D:\\existing\\evidence');
+  });
   it('binds provider tests to the loaded version', async () => {
     page.test({ kind: 'clamav', version: 5 });
     api.command.and.resolveTo({ passed: false });

@@ -13,6 +13,8 @@ import { firstValueFrom } from 'rxjs';
 import { Problem, problem } from '../core/problem';
 import { NO_SESSION } from '../core/session';
 import { Feedback } from '../shared/feedback';
+import { FormNoteComponent } from '../shared/form-note';
+import { FieldHelpComponent } from '../shared/field-help';
 
 export function localPasswordValid(value: string): boolean {
   return value.length >= 14 && value.length <= 128 && !/[\u0000-\u001f\u007f]/.test(value)
@@ -21,47 +23,48 @@ export function localPasswordValid(value: string): boolean {
 
 @Component({
   imports: [ReactiveFormsModule, MatButtonModule, MatCheckboxModule, MatFormFieldModule,
-    MatIconModule, MatInputModule, MatSelectModule, MatStepperModule, Feedback],
+    MatIconModule, MatInputModule, MatSelectModule, MatStepperModule, Feedback, FormNoteComponent, FieldHelpComponent],
   template: `<main class="setup-page"><header><img src="/logos/ocote-complete.webp" width="240" height="132" alt="OCOTE"><h1>Instalacion inicial</h1></header>
     <ocote-feedback [issue]="issue()" />
     @if (blocked()) { <section role="status"><h2>Instalacion no disponible</h2><a mat-button href="/login"><mat-icon>login</mat-icon>Ir a acceso</a></section> }
     @else { <mat-stepper orientation="vertical" [selectedIndex]="step()" linear>
       <mat-step [completed]="step() > 0" [editable]="false"><ng-template matStepLabel>Emparejar equipo</ng-template>
-        <form (ngSubmit)="pair()" [formGroup]="pairing"><mat-form-field><mat-label>Capacidad de instalacion</mat-label><input matInput type="password" autocomplete="off" formControlName="code"></mat-form-field>
+        <form (ngSubmit)="pair()" [formGroup]="pairing"><ocote-form-note text="Vincula este asistente con el equipo que estas preparando. Emparejar comprueba el codigo temporal y permite continuar; todavia no instala ni crea cuentas." /><div class="field-with-help"><mat-form-field><mat-label>Capacidad de instalacion</mat-label><input matInput type="password" autocomplete="off" formControlName="code"></mat-form-field><ocote-field-help label="Capacidad de instalacion" text="Introduce el codigo temporal que muestra OCOTE en este equipo o te entrega el responsable de la instalacion. Confirma que puedes preparar esta instalacion; no es una contrasena de usuario." /></div>
           <button mat-flat-button type="submit" [disabled]="busy() || pairing.invalid"><mat-icon>link</mat-icon>Emparejar</button></form></mat-step>
       <mat-step [completed]="step() > 1" [editable]="false"><ng-template matStepLabel>PostgreSQL</ng-template>
-        <form [formGroup]="connection" (ngSubmit)="test()"><div class="fields">
-          <mat-form-field><mat-label>Modalidad</mat-label><mat-select formControlName="mode"><mat-option value="local">Base de datos local (portable integrado)</mat-option><mat-option value="managed">Servidor externo / Nube</mat-option></mat-select></mat-form-field>
+        <form [formGroup]="connection" (ngSubmit)="test()"><ocote-form-note text="Indica donde se guardaran los datos de OCOTE. Validar o probar comprueba los datos y permisos necesarios; la instalacion solo se realiza al confirmar el ultimo paso." /><div class="fields">
+          <div class="field-with-help"><mat-form-field><mat-label>Modalidad</mat-label><mat-select formControlName="mode"><mat-option value="local">Base de datos local (portable integrado)</mat-option><mat-option value="managed">Servidor externo / Nube</mat-option></mat-select></mat-form-field><ocote-field-help label="Modalidad" text="Elige Local para guardar los datos en este equipo o Servidor externo para usar el destino aprobado por tu organizacion. Determina que datos de conexion necesitas." /></div>
           @if (connection.controls.mode.value === 'managed') {
-            <mat-form-field><mat-label>Host PostgreSQL</mat-label><input matInput formControlName="host" autocomplete="off"></mat-form-field>
-            <mat-form-field><mat-label>IP aprobada</mat-label><input matInput formControlName="approved_address" autocomplete="off"></mat-form-field>
+            <div class="field-with-help"><mat-form-field><mat-label>Host PostgreSQL</mat-label><input matInput formControlName="host" autocomplete="off"></mat-form-field><ocote-field-help label="Host PostgreSQL" text="Copia el nombre del servidor de datos que te indique soporte. Se utiliza para conectar con el destino correcto y comprobar su certificado." /></div>
+            <div class="field-with-help"><mat-form-field><mat-label>IP aprobada</mat-label><input matInput formControlName="approved_address" autocomplete="off"></mat-form-field><ocote-field-help label="IP aprobada" text="Introduce la direccion del servidor aprobada por soporte. Evita conectar a otro equipo aunque tenga un nombre parecido." /></div>
           }
-          <mat-form-field><mat-label>Puerto</mat-label><input matInput type="number" formControlName="port" min="1" max="65535"></mat-form-field>
-          <mat-form-field><mat-label>Base de datos</mat-label><input id="setup-database" matInput value="ocoteAppDatabase" readonly aria-readonly="true"></mat-form-field>
+          <div class="field-with-help"><mat-form-field><mat-label>Puerto</mat-label><input matInput type="number" formControlName="port" min="1" max="65535"></mat-form-field><ocote-field-help label="Puerto" text="Indica el numero de conexion del servicio de datos. En Local debe estar libre; para un servidor externo utiliza el numero que indique soporte." /></div>
+          <div class="field-with-help"><mat-form-field><mat-label>Base de datos</mat-label><input id="setup-database" matInput value="ocoteAppDatabase" readonly aria-readonly="true"></mat-form-field><ocote-field-help label="Base de datos" text="Este nombre esta reservado para los datos de OCOTE y no se modifica. Permite comprobar que la instalacion usa el destino esperado." /></div>
           @if (connection.controls.mode.value === 'local') {
-            <mat-form-field><mat-label>Carpeta de datos (estado privado)</mat-label><input matInput formControlName="data_directory" autocomplete="off"></mat-form-field>
-            <mat-form-field><mat-label>Contrasena postgres local</mat-label><input matInput type="password" autocomplete="new-password" formControlName="postgres_password"><mat-hint>Minimo14 caracteres y3 clases.</mat-hint></mat-form-field>
+            <div class="field-with-help"><mat-form-field><mat-label>Carpeta de datos (estado privado)</mat-label><input matInput formControlName="data_directory" autocomplete="off"></mat-form-field><ocote-field-help label="Carpeta de datos (estado privado)" text="Indica una carpeta nueva dentro del espacio privado de esta instalacion. Alli se guardaran los datos; no selecciones una carpeta con una base existente." /></div>
+            <div class="field-with-help"><mat-form-field><mat-label>Contrasena postgres local</mat-label><input matInput type="password" autocomplete="new-password" formControlName="postgres_password"><mat-hint>Minimo14 caracteres y3 clases.</mat-hint></mat-form-field><ocote-field-help label="Contrasena postgres local" text="Define una contrasena de administracion para la base local. Debe ser distinta de las otras dos; resguardala con la persona responsable de la instalacion." /></div>
           }
-          <mat-form-field><mat-label>Rol runtime</mat-label><input matInput value="ocote_runtime" readonly></mat-form-field>
-          <mat-form-field><mat-label>Contrasena runtime</mat-label><input matInput type="password" autocomplete="new-password" formControlName="runtime_password"></mat-form-field>
-          <mat-form-field><mat-label>Rol migrador</mat-label><input matInput value="ocote_migrador" readonly></mat-form-field>
-          <mat-form-field><mat-label>Contrasena migrador</mat-label><input matInput type="password" autocomplete="new-password" formControlName="migrator_password"></mat-form-field>
+          <div class="field-with-help"><mat-form-field><mat-label>Rol runtime</mat-label><input matInput value="ocote_runtime" readonly></mat-form-field><ocote-field-help label="Rol runtime" text="Es la cuenta reservada que OCOTE utiliza para trabajar normalmente con los datos. No es una cuenta personal y su nombre no cambia." /></div>
+          <div class="field-with-help"><mat-form-field><mat-label>Contrasena runtime</mat-label><input matInput type="password" autocomplete="new-password" formControlName="runtime_password"></mat-form-field><ocote-field-help label="Contrasena runtime" text="Indica la contrasena de la cuenta de uso normal. En Local define una distinta de las otras dos; en un servidor externo usa la entregada por soporte." /></div>
+          <div class="field-with-help"><mat-form-field><mat-label>Rol migrador</mat-label><input matInput value="ocote_migrador" readonly></mat-form-field><ocote-field-help label="Rol migrador" text="Es la cuenta reservada para instalar y actualizar la estructura de datos. Se mantiene separada de la cuenta de uso normal por seguridad." /></div>
+          <div class="field-with-help"><mat-form-field><mat-label>Contrasena migrador</mat-label><input matInput type="password" autocomplete="new-password" formControlName="migrator_password"></mat-form-field><ocote-field-help label="Contrasena migrador" text="Indica la contrasena para preparar o actualizar los datos. Debe ser distinta de la cuenta de uso normal; en un servidor externo solicitala a soporte." /></div>
         </div>
-        @if (connection.controls.mode.value === 'managed') { <p class="tls"><mat-icon>verified_user</mat-icon>TLS verify-full</p><mat-form-field class="wide"><mat-label>Certificado CA PEM</mat-label><textarea matInput formControlName="ca_pem" rows="5" spellcheck="false"></textarea></mat-form-field> }
+        @if (connection.controls.mode.value === 'managed') { <p class="tls"><mat-icon>verified_user</mat-icon>TLS verify-full</p><div class="field-with-help wide"><mat-form-field><mat-label>Certificado CA PEM</mat-label><textarea matInput formControlName="ca_pem" rows="5" spellcheck="false"></textarea></mat-form-field><ocote-field-help label="Certificado CA PEM" text="Pega el certificado publico que te entregue soporte, incluido su inicio y final. Sirve para comprobar la identidad del servidor; nunca pegues una clave privada." /></div> }
         @if (connection.controls.mode.value === 'local' && !localAvailable()) { <p role="status">PostgreSQL portable no incluido en este paquete.</p> }
         <button mat-flat-button type="submit" [disabled]="busy() || connection.invalid || (connection.controls.mode.value === 'local' && !localAvailable())"><mat-icon>storage</mat-icon>{{ connection.controls.mode.value === 'local' ? 'Validar instalacion local' : 'Probar conexion y permisos' }}</button></form></mat-step>
       <mat-step [completed]="step() > 2" [editable]="false"><ng-template matStepLabel>Primer administrador</ng-template>
-        <form [formGroup]="admin" (ngSubmit)="review()"><div class="fields">
-          <mat-form-field><mat-label>Nombre completo</mat-label><input matInput formControlName="display_name" autocomplete="name"></mat-form-field>
-          <mat-form-field><mat-label>Correo electronico</mat-label><input matInput type="email" formControlName="email" autocomplete="username"></mat-form-field>
-          <mat-form-field><mat-label>Contrasena del administrador</mat-label><input matInput type="password" autocomplete="new-password" formControlName="password"></mat-form-field>
-          <mat-form-field><mat-label>Confirmar contrasena</mat-label><input matInput type="password" autocomplete="new-password" formControlName="confirmation"></mat-form-field>
-          <mat-form-field><mat-label>Zona IANA</mat-label><input matInput formControlName="timezone" placeholder="America/Mexico_City"></mat-form-field>
-          <mat-form-field><mat-label>Motivo</mat-label><textarea matInput formControlName="reason" rows="2"></textarea></mat-form-field>
+        <form [formGroup]="admin" (ngSubmit)="review()"><ocote-form-note text="Identifica a la persona que administrara OCOTE y acuerda la zona horaria oficial. Revisar permite comprobar estos datos; la cuenta se crea al confirmar la instalacion en el ultimo paso." /><div class="fields">
+          <div class="field-with-help"><mat-form-field><mat-label>Nombre completo</mat-label><input matInput formControlName="display_name" autocomplete="name"></mat-form-field><ocote-field-help label="Nombre completo" text="Escribe el nombre de la persona responsable de administrar OCOTE. Permitira reconocer sus acciones dentro de la aplicacion." /></div>
+          <div class="field-with-help"><mat-form-field><mat-label>Correo electronico</mat-label><input matInput type="email" formControlName="email" autocomplete="username"></mat-form-field><ocote-field-help label="Correo electronico" text="Introduce el correo de esta persona. Se utilizara para identificar su cuenta de acceso." /></div>
+          <div class="field-with-help"><mat-form-field><mat-label>Contrasena del administrador</mat-label><input matInput type="password" autocomplete="new-password" formControlName="password"></mat-form-field><ocote-field-help label="Contrasena del administrador" text="Define una contrasena privada para la primera cuenta administradora. Es diferente de las contrasenas de conexion a los datos." /></div>
+          <div class="field-with-help"><mat-form-field><mat-label>Confirmar contrasena</mat-label><input matInput type="password" autocomplete="new-password" formControlName="confirmation"></mat-form-field><ocote-field-help label="Confirmar contrasena" text="Repite exactamente la contrasena del Administrador para evitar guardar una cuenta con un error de escritura." /></div>
+          <div class="field-with-help"><mat-form-field><mat-label>Zona IANA</mat-label><input matInput formControlName="timezone" placeholder="America/Mexico_City"></mat-form-field><ocote-field-help label="Zona IANA" text="Introduce la zona horaria oficial acordada, por ejemplo America/Mexico_City. Se usara para las fechas del trabajo y no debe elegirse segun un viaje o ubicacion temporal." /></div>
+          <div class="field-with-help"><mat-form-field><mat-label>Motivo</mat-label><textarea matInput formControlName="reason" rows="2"></textarea></mat-form-field><ocote-field-help label="Motivo" text="Explica por que se prepara esta instalacion y quien la solicita. La justificacion quedara registrada con la cuenta inicial." /></div>
         </div><button mat-flat-button type="submit" [disabled]="busy() || admin.invalid"><mat-icon>arrow_forward</mat-icon>Revisar instalacion</button></form></mat-step>
       <mat-step [editable]="false"><ng-template matStepLabel>Confirmar y sellar</ng-template>
+        <ocote-form-note text="Revisa el destino y los datos antes de continuar. Instalar y sellar crea la instalacion y la primera cuenta; al terminar se cierra este asistente y no puede volver a usarse para crear otro Administrador." />
         <dl><dt>Revision</dt><dd>20261126_0011</dd><dt>Origen HTTPS</dt><dd>{{ origin }}</dd><dt>Estado</dt><dd>Instalacion nueva confirmada</dd></dl>
-        <mat-checkbox [formControl]="approval">Confirmo el destino nuevo y el cierre irreversible del asistente</mat-checkbox>
+        <div class="field-with-help"><mat-checkbox [formControl]="approval">Confirmo el destino nuevo y el cierre irreversible del asistente</mat-checkbox><ocote-field-help label="Confirmacion de instalacion" text="Marca solo despues de comprobar que es un destino nuevo y que los datos son correctos. Autoriza la instalacion y el cierre definitivo del asistente." /></div>
         <div class="actions"><button mat-flat-button type="button" (click)="install()" [disabled]="busy() || !approval.value"><mat-icon>lock</mat-icon>{{ busy() ? 'Instalando...' : connection.controls.mode.value === 'local' ? 'Preparar e instalar' : 'Instalar y sellar' }}</button></div>
       </mat-step>
     </mat-stepper> }

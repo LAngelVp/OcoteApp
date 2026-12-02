@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+LIFECYCLE_STATES = frozenset({"STARTING", "RUNNING", "CLOSING", "STOPPED", "STOP_PENDING"})
 LOCAL_FIELDS = frozenset(
     {
         "release_directory",
@@ -191,6 +192,26 @@ def live_health(config):
         return False
 
 
+class Lifecycle:
+    transitions = {
+        "STARTING": {"RUNNING", "CLOSING", "STOP_PENDING"},
+        "RUNNING": {"CLOSING"},
+        "CLOSING": {"STOPPED", "STOP_PENDING"},
+        "STOP_PENDING": {"CLOSING"},
+        "STOPPED": set(),
+    }
+
+    def __init__(self):
+        self.state = "STARTING"
+
+    def transition(self, state):
+        if state != self.state and state not in self.transitions[self.state]:
+            raise DesktopError(
+                "LIFECYCLE_REJECTED", "La operacion no coincide con el estado de OCOTE."
+            )
+        self.state = state
+
+
 class RuntimeSession:
     def __init__(self, config, config_path, log_path):
         self.config, self.config_path, self.log_path = config, config_path, log_path
@@ -199,12 +220,28 @@ class RuntimeSession:
         self.messages = []
         self.failure = None
         self.ready = threading.Event()
-        self.closed = False
+        self.lifecycle = Lifecycle()
+        self.stop_requested = False
+        self.progress = "starting"
+        self.setup_code = None
+
+    @property
+    def entry_url(self):
+        return self.config.origin + "/instalacion" if self.setup_code else self.config.url
+
+    @property
+    def state(self):
+        return self.lifecycle.state
+
+    @property
+    def closed(self):
+        return self.state == "STOPPED"
 
     def command(self, check=False):
         command = [
             self.config.local["python_executable"],
             "-I",
+            "-B",
             str(Path(__file__).with_name("runtime_host.py")),
             "--config",
             str(self.config_path),
@@ -213,8 +250,20 @@ class RuntimeSession:
 
     def start(self):
         if self.config.mode == "remote":
+            self.lifecycle.transition("RUNNING")
             return "remote"
+        from bootstrap import installation_state
+
+        try:
+            phase = installation_state(Path(self.config.local["state_directory"]))
+        except (ValueError, OSError):
+            raise DesktopError(
+                "DESKTOP_RECOVERY_REQUIRED",
+                "El estado es parcial o esta en mantenimiento. Requiere recuperacion aprobada.",
+            ) from None
         if port_open(self.config.port):
+            if phase == "NEW":
+                raise DesktopError("PORT_OCCUPIED", "El puerto esta ocupado; no se inicio Setup.")
             if not live_health(self.config):
                 raise DesktopError(
                     "PORT_OCCUPIED",
@@ -237,9 +286,10 @@ class RuntimeSession:
                     "FOREIGN_RUNTIME",
                     "El servicio del puerto no coincide con la instalacion firmada y sellada.",
                 )
+            self.lifecycle.transition("RUNNING")
             return "reused"
         local = self.config.local
-        if any(not Path(local[name]).exists() for name in LOCAL_FIELDS):
+        if any(not Path(local[name]).exists() for name in LOCAL_FIELDS - {"state_directory"}):
             raise DesktopError(
                 "PACKAGE_REQUIRED",
                 "Falta instalar el paquete, Python, un certificado o el estado sellado de OCOTE.",
@@ -258,6 +308,7 @@ class RuntimeSession:
         deadline = time.monotonic() + self.config.startup_timeout
         while time.monotonic() < deadline:
             if self.ready.wait(0.1):
+                self.lifecycle.transition("RUNNING")
                 return "started"
             if self.process.poll() is not None:
                 if self.failure is not None:
@@ -294,20 +345,34 @@ class RuntimeSession:
                     self.log.flush()
             if message.get("event") == "ready":
                 self.ready.set()
+            if message.get("event") == "setup_ready":
+                code = message.get("code")
+                if isinstance(code, str) and 32 <= len(code) <= 128:
+                    self.setup_code = code
+                    self.ready.set()
+            if message.get("event") == "lifecycle" and message.get("phase") in {
+                "server_stopping",
+                "postgres_stopping",
+                "complete",
+                "stop_pending",
+            }:
+                self.progress = message["phase"]
 
     def close(self):
         if self.closed:
             return
-        self.closed = True
+        self.lifecycle.transition("CLOSING")
         try:
             if self.process is not None:
                 if self.process.poll() is None:
-                    try:
-                        self.process.stdin.write("STOP\n")
-                        self.process.stdin.flush()
-                        self.process.stdin.close()
-                    except (OSError, ValueError):
-                        pass
+                    if not self.stop_requested:
+                        self.stop_requested = True
+                        try:
+                            self.process.stdin.write("STOP\n")
+                            self.process.stdin.flush()
+                            self.process.stdin.close()
+                        except (OSError, ValueError):
+                            pass
                     try:
                         self.process.wait(timeout=90)
                     except subprocess.TimeoutExpired:
@@ -322,8 +387,12 @@ class RuntimeSession:
                         "El proceso termino con un error. "
                         "Revisa el log privado antes de volver a iniciar.",
                     )
+            self.lifecycle.transition("STOPPED")
+        except (DesktopError, OSError):
+            self.lifecycle.transition("STOP_PENDING")
+            raise
         finally:
-            if self.log is not None:
+            if self.closed and self.log is not None:
                 self.log.close()
 
 
@@ -442,8 +511,10 @@ def close_browser(process):
     try:
         process.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        process.terminate()
-        process.wait(timeout=10)
+        raise DesktopError(
+            "BROWSER_CLOSE_PENDING",
+            "La ventana sigue cerrando. No se forzo el navegador; cierra sus dialogos y reintenta.",
+        ) from None
 
 
 class SingleInstance:
@@ -452,6 +523,8 @@ class SingleInstance:
         self.requests = queue.SimpleQueue()
         self.token = secrets.token_hex(32)
         self.stopping = threading.Event()
+        self.state_provider = lambda: "STARTING"
+        self.remote_state = "STARTING"
 
     def acquire(self):
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -469,7 +542,13 @@ class SingleInstance:
                 "INSTANCE_LOCK_FAILED", "No se pudo reservar la instancia de escritorio."
             )
         if error == 183:
-            self.focus_existing()
+            kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+            kernel.CloseHandle(self.handle)
+            self.handle = None
+            try:
+                self.focus_existing()
+            except DesktopError:
+                self.remote_state = "STOP_PENDING"
             return False
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -488,8 +567,26 @@ class SingleInstance:
             record = json.loads(self.path.read_text())
             if type(record["port"]) is not int or not 1 <= record["port"] <= 65535:
                 raise ValueError()
-            with socket.create_connection(("127.0.0.1", record["port"]), timeout=3) as connection:
+            with socket.create_connection(("127.0.0.1", record["port"]), timeout=1) as connection:
+                connection.settimeout(0.5)
                 connection.sendall((record["token"] + "\n").encode("ascii"))
+                reply = bytearray()
+                deadline = time.monotonic() + 0.5
+                while len(reply) <= 512 and not reply.endswith(b"\n"):
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ValueError()
+                    connection.settimeout(min(0.5, remaining))
+                    chunk = connection.recv(512 - len(reply) + 1)
+                    if not chunk:
+                        break
+                    reply.extend(chunk)
+                if len(reply) > 512:
+                    raise ValueError()
+                state = json.loads(reply)["state"]
+                if state not in LIFECYCLE_STATES:
+                    raise ValueError()
+                self.remote_state = state
         except (OSError, ValueError, KeyError):
             raise DesktopError(
                 "INSTANCE_BUSY",
@@ -506,6 +603,9 @@ class SingleInstance:
                     value = connection.recv(128).decode("ascii").strip()
                     if secrets.compare_digest(value, self.token):
                         self.requests.put("focus")
+                        state = self.state_provider()
+                        state = state if state in LIFECYCLE_STATES else "STOP_PENDING"
+                        connection.sendall((json.dumps({"state": state}) + "\n").encode("ascii"))
             except (OSError, UnicodeError):
                 continue
 
@@ -519,6 +619,91 @@ class SingleInstance:
             kernel.CloseHandle.argtypes = [ctypes.c_void_p]
             kernel.CloseHandle(self.handle)
             self.handle = None
+
+
+class ReopenWait:
+    def __init__(self, instance, timeout=12, clock=time.monotonic):
+        self.instance, self.clock = instance, clock
+        self.deadline = clock() + timeout
+
+    def check(self):
+        if self.instance.acquire():
+            return "acquired"
+        if self.instance.remote_state == "RUNNING":
+            return "focused"
+        if self.clock() >= self.deadline:
+            raise DesktopError(
+                "STOP_PENDING",
+                "OCOTE sigue iniciando o cerrando de forma segura. "
+                "No se inicio otra instancia ni se forzo ningun servicio. "
+                "Espera o consulta el log privado.",
+            )
+        return "waiting"
+
+
+def wait_for_instance(root, instance):
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+
+    waiter = ReopenWait(instance)
+    result = waiter.check()
+    if result != "waiting":
+        return result == "acquired"
+    window = tk.Toplevel(root)
+    window.title("OCOTE")
+    window.geometry("410x155")
+    ttk.Label(window, text="Esperando a que termine el cierre de OCOTE...", wraplength=370).pack(
+        padx=18, pady=(20, 12)
+    )
+    spinner = ttk.Progressbar(window, mode="indeterminate", length=345)
+    spinner.pack(padx=18, pady=8)
+    spinner.start(40)
+    events = queue.SimpleQueue()
+    cancelled = threading.Event()
+    acquired = []
+
+    def run():
+        while not cancelled.wait(0.25):
+            try:
+                state = waiter.check()
+                if state != "waiting":
+                    events.put((state, None))
+                    return
+            except DesktopError as error:
+                events.put(("error", error))
+                return
+
+    def poll():
+        if not window.winfo_exists():
+            return
+        if not events.empty():
+            event, error = events.get()
+            if event == "acquired":
+                acquired.append(True)
+            elif event == "error":
+                messagebox.showwarning("OCOTE - Cierre pendiente", error.message, parent=window)
+            window.destroy()
+            return
+        window.after(100, poll)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    window.after(100, poll)
+    try:
+        root.wait_window(window)
+    finally:
+        cancelled.set()
+        worker.join()
+    return bool(acquired)
+
+
+def show_shutdown(splash, status, spinner):
+    if splash.winfo_exists():
+        splash.geometry("410x210")
+        splash.deiconify()
+        splash.lift()
+        spinner.start(40)
+        status.configure(text="Cerrando OCOTE y deteniendo servicios...")
 
 
 def configure(root, config_path, private):
@@ -627,8 +812,26 @@ def main():
         log_path = private / "launcher.log"
         config_path = base / "desktop-config.json"
         instance = SingleInstance(private / "instance.json")
-        if not instance.acquire():
+        application_lifecycle = Lifecycle()
+        instance.state_provider = lambda: application_lifecycle.state
+        if not wait_for_instance(root, instance):
             return
+        bundle = Path(__file__).resolve().parent.parent
+        if (bundle / "desktop/offline-anchor.sha256").is_file():
+            from bootstrap import configure_installed, trust_current_user_ca
+
+            config_path, created = configure_installed(bundle, base)
+            if created or "--trust-ca" in __import__("sys").argv:
+                candidate = load_config(config_path)
+                if candidate.mode == "local":
+                    consent = messagebox.askyesno(
+                        "OCOTE - Confianza HTTPS del usuario",
+                        "Instalar la CA local de OCOTE en el almacen ROOT de tu usuario Windows? "
+                        "Solo valida esta instalacion local; no se modifica LocalMachine. "
+                        "Sin aceptar, el navegador puede bloquear el certificado.",
+                        parent=root,
+                    )
+                    trust_current_user_ca(Path(candidate.local["ca_file"]).parent, consent=consent)
         config = (
             configure(root, config_path, private)
             if not config_path.exists() or "--configure" in __import__("sys").argv
@@ -649,6 +852,9 @@ def main():
             justify="center",
         )
         status.pack()
+        spinner = ttk.Progressbar(splash, mode="indeterminate", length=340)
+        spinner.pack(pady=(10, 4))
+        spinner.start(40)
         session = RuntimeSession(config, config_path, log_path)
         events = queue.SimpleQueue()
         closing = False
@@ -667,8 +873,8 @@ def main():
             if closing:
                 return
             closing = True
-            if splash.winfo_exists():
-                status.configure(text="Cerrando OCOTE de forma segura...")
+            application_lifecycle.transition("CLOSING")
+            show_shutdown(splash, status, spinner)
 
             def finish():
                 try:
@@ -702,20 +908,24 @@ def main():
             nonlocal browser, window_seen, browser_deadline
             while not instance.requests.empty():
                 instance.requests.get()
-                if browser is not None:
+                if closing and splash.winfo_exists():
+                    splash.deiconify()
+                    splash.lift()
+                elif browser is not None:
                     app_window(browser.pid, focus=True)
                 elif splash.winfo_exists():
                     splash.lift()
             while not events.empty():
                 event, value = events.get()
                 if event == "ready":
+                    application_lifecycle.transition("RUNNING")
                     try:
                         profile = private / "browser-profile"
                         private_directory(profile)
                         browser = silent_process(
                             [
                                 str(executable),
-                                "--app=" + config.url,
+                                "--app=" + session.entry_url,
                                 "--user-data-dir=" + str(profile),
                                 "--no-first-run",
                                 "--no-default-browser-check",
@@ -728,6 +938,14 @@ def main():
                         )
                         browser_deadline = time.monotonic() + 30
                         status.configure(text="Abriendo ventana de OCOTE...")
+                        if session.setup_code:
+                            code, session.setup_code = session.setup_code, None
+                            messagebox.showinfo(
+                                "OCOTE - Emparejamiento temporal",
+                                "Introduce este codigo de un solo uso en el asistente "
+                                "(vigencia de15 minutos):\n\n" + code,
+                                parent=root,
+                            )
                     except Exception as error:
                         report(error)
                         shutdown()
@@ -735,10 +953,16 @@ def main():
                     report(value)
                     shutdown()
                 elif event == "close_error":
+                    application_lifecycle.transition("STOP_PENDING")
                     report(value)
-                    root.quit()
-                    return
+                    status.configure(
+                        text="El cierre seguro sigue pendiente. "
+                        "Revisa el log o reintenta; no se forzaron servicios."
+                    )
+                    if not retry.winfo_ismapped():
+                        retry.pack(pady=5)
                 elif event == "closed":
+                    application_lifecycle.transition("STOPPED")
                     root.quit()
                     return
             if browser is not None and not closing:
@@ -760,6 +984,13 @@ def main():
                     shutdown()
             root.after(150, poll)
 
+        def retry_shutdown():
+            nonlocal closing
+            closing = False
+            retry.pack_forget()
+            shutdown()
+
+        retry = ttk.Button(splash, text="Reintentar cierre seguro", command=retry_shutdown)
         threading.Thread(target=start, daemon=True).start()
         root.after(150, poll)
         root.mainloop()

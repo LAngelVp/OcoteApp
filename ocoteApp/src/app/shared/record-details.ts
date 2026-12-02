@@ -1,7 +1,7 @@
 import { Component, computed, input } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { Row } from '../core/api';
-import { instant, label } from './presentation';
+import { codeLabel, fieldLabel, instant, isTechnicalId } from './presentation';
 
 interface DetailValue { text: string; tone?: 'good' | 'muted' | 'bad'; code?: boolean; date?: string; }
 interface DetailField { key: string; label: string; values: DetailValue[]; }
@@ -44,10 +44,10 @@ const values: Record<string, string> = {
   task_updated: 'Tarea actualizada', stage_changed: 'Cambio de etapa',
 };
 const rules = new Set(['is_initial', 'requires_reason', 'requires_evidence', 'allowed_roles']);
-const trace = new Set(['id', 'version', 'created_at', 'updated_at', 'updated_by', 'actor_id', 'entity_id', 'request_id']);
+const trace = new Set(['id', 'version', 'created_at', 'updated_at', 'updated_by', 'actor_id', 'entity_id', 'request_id', 'result_code', 'source_revision', 'target_revision']);
 const hidden = /password|secret|token/i;
-const fieldName = (key: string): string => names[key] ?? key.replace(/_/g, ' ').replace(/^./, initial => initial.toUpperCase());
-const readable = (value: string): string => values[value] ?? names[value] ?? label(value);
+const fieldName = (key: string): string => names[key] ?? fieldLabel(key);
+const readable = (value: string): string => values[value] ?? names[value] ?? codeLabel(value);
 const isRecord = (value: unknown): value is Row => !!value && typeof value === 'object' && !Array.isArray(value);
 
 function detailValue(key: string, value: unknown): DetailValue {
@@ -66,7 +66,7 @@ function detailValue(key: string, value: unknown): DetailValue {
       ? { text: 'Fecha no disponible', tone: 'muted' }
       : { text: new Intl.DateTimeFormat('es-MX', { dateStyle: 'long', timeZone: 'UTC' }).format(date), date: text };
   }
-  if (['role', 'allowed_roles', 'kind', 'status', 'outcome'].includes(key)) return {
+  if (['role', 'allowed_roles', 'kind', 'status', 'state', 'outcome', 'provider', 'scope_kind', 'purpose', 'scopes', 'approved_scopes', 'event_types'].includes(key)) return {
     text: readable(text), tone: ['failed', 'error', 'denied', 'rejected'].includes(text) ? 'bad' : ['active', 'succeeded', 'success', 'approved', 'completed'].includes(text) ? 'good' : 'muted',
   };
   return { text: ['key', 'event_type', 'entity_type', 'horizon_type', 'punctuality_status', 'baseline_punctuality_status'].includes(key) ? readable(text) : text,
@@ -89,7 +89,8 @@ function sections(record: Row): DetailSection[] {
         value.forEach((item, index) => children.push(() => visit(isRecord(item) ? item : { value: item }, identity + '.' + index + '.', fieldName(key) + ' ' + (index + 1))));
         continue;
       }
-      const group = title ? path : rules.has(key) ? 'rules' : trace.has(key) ? 'trace' : 'general';
+      const technical = trace.has(key) || /_ids?$/.test(key) || isTechnicalId(value);
+      const group = technical ? path + 'trace' : title ? path : rules.has(key) ? 'rules' : 'general';
       if (!groups.has(group)) groups.set(group, { key: path + group, title: title || (group === 'rules' ? 'Reglas y permisos' : group === 'trace' ? 'Fechas y trazabilidad' : 'Informaci\u00f3n general'), fields: [] });
       groups.get(group)!.fields.push({ key: identity, label: fieldName(key), values: Array.isArray(value)
         ? value.length ? value.map(item => detailValue(key, item)) : [{ text: 'Sin elementos', tone: 'muted' }]
@@ -110,7 +111,7 @@ function sections(record: Row): DetailSection[] {
     </div>@if (record()['is_active'] === true || record()['is_active'] === false) { <span class="badge" [class.good]="record()['is_active'] === true">{{ record()['is_active'] ? 'Activo' : 'Inactivo' }}</span> }</header>
   }
   @for (section of sections(); track section.key) {
-    <section class="record-section"><h4>{{ section.title }}</h4><dl>
+    <section class="record-section" [class.support-section]="section.key.endsWith('trace')"><h4>{{ section.title }}</h4><dl>
       @for (field of section.fields; track field.key) { <div class="record-field"><dt>{{ field.label }}</dt><dd>
         @for (value of field.values; track $index) {
           @if (value.date) { <time [attr.datetime]="value.date">{{ value.text }}</time> }
@@ -128,6 +129,7 @@ function sections(record: Row): DetailSection[] {
     .record-summary p { margin:4px 0 0; color:var(--ocote-text-secondary); }
     .record-section { padding:20px 0; border-bottom:1px solid var(--ocote-border); }
     .record-section:last-child { border-bottom:0; }
+    .support-section { color:var(--ocote-text-secondary); } .support-section dd { font-size:13px; }
     h4 { margin:0 0 16px; font-size:15px; font-weight:650; color:var(--ocote-secondary); overflow-wrap:anywhere; }
     dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:20px 28px; margin:0; }
     .record-field, dd { min-width:0; }

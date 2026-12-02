@@ -49,8 +49,10 @@ def dependencies(
     rows, following = page(
         db, service.visible_dependencies(db, user, task), service.TaskDependency, limit, cursor
     )
+    from app.services.read_labels import dependency_labels
+
     return {
-        "items": [operation.state(row) for row in rows],
+        "items": dependency_labels(db, user, [operation.state(row) for row in rows]),
         "next_cursor": following,
         "task_version": task.version,
         "plan_version": plan.version,

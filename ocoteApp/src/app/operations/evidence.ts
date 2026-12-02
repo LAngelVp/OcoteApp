@@ -6,7 +6,7 @@ import { Api, Page, Row, text } from '../core/api';
 import { Session } from '../core/session';
 import { problem, Problem } from '../core/problem';
 import { Feedback } from '../shared/feedback';
-import { instant } from '../shared/presentation';
+import { instant, reference } from '../shared/presentation';
 
 @Component({
     selector: 'ocote-evidence',
@@ -22,12 +22,13 @@ import { instant } from '../shared/presentation';
       @if (issue()?.conflict) { <button mat-stroked-button [disabled]="busy()" (click)="discard()">Descartar archivo y recargar tarea</button> }
     }
     @if (!rows().length && !busy()) { <p class="muted">Sin evidencias.</p> }
-    @for (row of rows(); track row['id']) { <div class="evidence-row"><div><strong>{{ row['original_name'] }}</strong><small>{{ row['size_bytes'] }} bytes · {{ instant(row['created_at']) }} · Actor {{ row['uploaded_by'] }}</small><small>{{ row['validation_label'] || 'Validacion no informada' }}</small><small class="digest">SHA-256 {{ row['sha256'] }}</small></div><button mat-icon-button aria-label="Descargar evidencia" matTooltip="Descargar adjunto" [disabled]="busy()" (click)="download(row)"><mat-icon>download</mat-icon></button></div> }
+    @for (row of rows(); track row['id']) { <div class="evidence-row"><div><strong>{{ row['original_name'] }}</strong><small>{{ row['size_bytes'] }} bytes · {{ instant(row['created_at']) }} · Adjuntado por {{ reference(row, 'uploaded_by') }}</small><details><summary>Datos para soporte</summary><small>Referencia del autor: {{ row['uploaded_by'] }}</small><small class="digest">SHA-256 {{ row['sha256'] }}</small></details><small>{{ row['validation_label'] || 'Validacion no informada' }}</small></div><button mat-icon-button aria-label="Descargar evidencia" matTooltip="Descargar adjunto" [disabled]="busy()" (click)="download(row)"><mat-icon>download</mat-icon></button></div> }
     @if (next()) { <button mat-stroked-button [disabled]="busy()" (click)="load(next()!)">Mas evidencias</button> }
   </section>`,
     styles: [`.evidence-row { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:1rem 4px; border-bottom:1px solid var(--ocote-border); } .evidence-row div { min-width:0; overflow-wrap:anywhere; } small { display:block; } input { display:block; max-width:100%; margin-top:.5rem; } .digest { font-family:monospace; font-size:.75rem; }`]
 })
 export class Evidence implements OnInit {
+  readonly reference = reference;
   readonly task = input.required<Row>();
   readonly refresh = output<void>();
   readonly session = inject(Session);
