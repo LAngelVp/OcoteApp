@@ -1,6 +1,7 @@
 import ctypes
 import hashlib
 import json
+import math
 import os
 import queue
 import secrets
@@ -226,6 +227,8 @@ class RuntimeSession:
         self.lifecycle = Lifecycle()
         self.stop_requested = False
         self.progress = "starting"
+        self.reader = None
+        self.close_timings = {}
         self.setup_code = None
         self.setup_expires_at = None
         self.setup_mode = False
@@ -296,7 +299,8 @@ class RuntimeSession:
             bufsize=1,
             cwd=Path(local["release_directory"]) / "backend",
         )
-        threading.Thread(target=self._read, daemon=True).start()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
         deadline = time.monotonic() + self.config.startup_timeout
         while time.monotonic() < deadline:
             if self.ready.wait(0.1):
@@ -364,11 +368,27 @@ class RuntimeSession:
                     )
             if message.get("event") == "lifecycle" and message.get("phase") in {
                 "server_stopping",
+                "http_forced",
+                "http_stopped",
+                "db_disposing",
+                "db_disposed",
                 "postgres_stopping",
                 "complete",
                 "stop_pending",
             }:
                 self.progress = message["phase"]
+                diagnostic = {"phase": self.progress}
+                for name in ("http_stop_ms", "db_dispose_ms", "pg_stop_ms"):
+                    value = message.get(name)
+                    if (isinstance(value, (int, float)) and not isinstance(value, bool)
+                            and math.isfinite(value) and value >= 0):
+                        diagnostic[name] = value
+                        self.close_timings[name] = value
+                if message.get("timeout_stage") in {"http_stop", "db_dispose", "pg_stop"}:
+                    diagnostic["timeout_stage"] = message["timeout_stage"]
+                if self.log is not None and not self.log.closed:
+                    self.log.write(json.dumps(diagnostic) + "\n")
+                    self.log.flush()
 
     def can_renew_pairing(self):
         return (
@@ -406,13 +426,22 @@ class RuntimeSession:
                         except (OSError, ValueError):
                             pass
                     try:
-                        self.process.wait(timeout=90)
+                        self.process.wait(timeout=30)
                     except subprocess.TimeoutExpired:
+                        if self.log is not None and not self.log.closed:
+                            self.log.write(json.dumps({
+                                "phase": "stop_pending", "timeout_stage": self.progress,
+                                **self.close_timings,
+                            }) + "\n")
+                            self.log.flush()
                         raise DesktopError(
                             "STOP_PENDING",
-                            "El cierre seguro sigue pendiente. No se forzo PostgreSQL "
+                            "El cierre sigue pendiente en " + self.progress
+                            + ". No se forzo PostgreSQL "
                             "ni se borro su PID; contacta a soporte.",
                         ) from None
+                if self.reader is not None:
+                    self.reader.join(timeout=2)
                 if self.process.returncode:
                     raise DesktopError(
                         "STOP_FAILED",
@@ -1071,16 +1100,20 @@ def main():
                 return
             closing = True
             application_lifecycle.transition("CLOSING")
-            show_shutdown(splash, status, spinner)
+            def show_pending_shutdown():
+                if closing and application_lifecycle.state in {"CLOSING", "STOP_PENDING"}:
+                    show_shutdown(splash, status, spinner)
+
+            root.after(500, show_pending_shutdown)
             if pairing_dialog is not None:
                 pairing_dialog.close()
 
             def finish():
                 try:
                     try:
-                        close_browser(browser)
-                    finally:
                         session.close()
+                    finally:
+                        close_browser(browser)
                     events.put(("closed", None))
                 except Exception as error:
                     events.put(("close_error", error))
@@ -1214,9 +1247,9 @@ def main():
         try:
             if session is not None and not session.closed:
                 try:
-                    close_browser(browser)
-                finally:
                     session.close()
+                finally:
+                    close_browser(browser)
         finally:
             if instance is not None:
                 instance.close()

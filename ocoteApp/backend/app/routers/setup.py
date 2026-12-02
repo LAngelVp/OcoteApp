@@ -1,12 +1,17 @@
+import json
 from urllib.parse import urlsplit
+from zoneinfo import available_timezones
 
 from fastapi import APIRouter, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 
 from app.core.errors import (
     CommandError,
     JsonLimitMiddleware,
     RequestContextMiddleware,
     install_error_handlers,
+    problem,
 )
 from app.schemas.installation import Connection, Install, LocalInstall, PortableLocal
 from app.services.installation import HEAD, Setup
@@ -51,6 +56,24 @@ def create_setup_app(setup: Setup) -> FastAPI:
     app.add_middleware(RuntimeDispatch, state=app.state)
     install_error_handlers(app)
 
+    @app.exception_handler(RequestValidationError)
+    async def setup_validation_error(request: Request, exc: RequestValidationError):
+        response = problem(request, 422, "VALIDATION_ERROR", "Invalid setup parameters.")
+        payload = json.loads(response.body)
+        allowed = {
+            "local", "connection", "admin", "mode", "host", "approved_address", "port",
+            "database", "runtime_role", "migrator_role", "runtime_password", "migrator_password",
+            "postgres_password", "sslmode", "ca_pem", "data_directory", "display_name", "email",
+            "password", "role", "department_id", "is_active", "reason", "organization_timezone",
+            "test_id",
+        }
+        payload["field_errors"] = []
+        for error in exc.errors()[:32]:
+            path = list(error["loc"][1:])
+            if all(part in allowed for part in path):
+                payload["field_errors"].append({"path": path, "rule": error["type"]})
+        return JSONResponse(payload, status_code=422, media_type="application/problem+json")
+
     @app.get("/api/v1/setup-mode", include_in_schema=False)
     def setup_mode(request: Request):
         if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
@@ -71,17 +94,18 @@ def create_setup_app(setup: Setup) -> FastAPI:
         authorize(request, require_pair=False)
         return {"state": "prepared", "head": HEAD,
             "local_portable_available": (setup.portable_directory / "bin/initdb.exe").is_file(),
-            "local_data_directory": "postgres-data"}
+            "local_data_directory": "postgres-data", "timezones": sorted(available_timezones())}
 
     @app.post("/api/v1/setup/pair")
     def pair(request: Request):
         with setup.lock:
             authorize(request, require_pair=False)
-            return {**setup.pair(),
+            return {**setup.pair(), "head": HEAD,
                     "local_portable_available": (
                         setup.portable_directory / "bin/initdb.exe"
                     ).is_file(),
-                    "local_data_directory": "postgres-data"}
+                    "local_data_directory": "postgres-data",
+                    "timezones": sorted(available_timezones())}
 
     @app.post("/api/v1/setup/connection-tests")
     def test(body: Connection, request: Request):

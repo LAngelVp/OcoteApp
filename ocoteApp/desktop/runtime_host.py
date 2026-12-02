@@ -7,6 +7,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 import zipfile
 from contextlib import contextmanager
@@ -182,7 +183,7 @@ class OwnedPostgres:
             )
         native_command(
             binaries / "bin/pg_ctl.exe",
-            ["-D", data, "-m", "fast", "-w", "-t", "60", "stop"],
+            ["-D", data, "-m", "fast", "-w", "-t", "10", "stop"],
             state,
             label="desktop-safe-stop",
         )
@@ -209,8 +210,8 @@ def observe_postgres(owner, portable):
         portable.PortablePostgres.prepare = original_prepare
 
 
-def lifecycle_event(phase):
-    print(json.dumps({"event": "lifecycle", "phase": phase}), flush=True)
+def lifecycle_event(phase, **metrics):
+    print(json.dumps({"event": "lifecycle", "phase": phase, **metrics}), flush=True)
 
 
 def runtime_identity(config, bootstrap, manifest_hash):
@@ -276,7 +277,7 @@ def run(config, check_running=False):
     import uvicorn
     from app.services import portable_postgres
     from bootstrap import installation_state
-    from tools.delivery import logging_profile, pairing_event, start_server
+    from tools.delivery import dispose_application, logging_profile, pairing_event, start_server
     from tools.delivery_runtime import read_bootstrap
 
     state = Path(config.local["state_directory"])
@@ -298,6 +299,10 @@ def run(config, check_running=False):
         raise DesktopError("PORT_OCCUPIED", "El puerto HTTP esta ocupado; no se inicio OCOTE.")
     stop = threading.Event()
     server_holder = []
+    applications = []
+    http_done = threading.Event()
+    stop_started = []
+    timings = {}
     owned = OwnedPostgres()
     original_run = uvicorn.run
     setup = None
@@ -314,14 +319,24 @@ def run(config, check_running=False):
                     if code not in {"SETUP_BUSY", "SETUP_RECOVERY_REQUIRED"}:
                         code = "SETUP_RECOVERY_REQUIRED"
                     print(json.dumps({"event": "setup_renewal_rejected", "code": code}), flush=True)
+        stop_started.append(time.monotonic())
         stop.set()
-        lifecycle_event("server_stopping")
         if server_holder:
             server_holder[0].should_exit = True
+        lifecycle_event("server_stopping")
+
+        def force_http_exit():
+            if not http_done.wait(2) and server_holder:
+                server_holder[0].force_exit = True
+                lifecycle_event("http_forced", timeout_stage="http_stop")
+
+        threading.Thread(target=force_http_exit, daemon=True).start()
 
     def serve(app, **options):
+        options.update(timeout_graceful_shutdown=2, timeout_keep_alive=2)
         server = uvicorn.Server(uvicorn.Config(app, **options))
         server_holder.append(server)
+        applications.append(app)
         if stop.is_set():
             return
 
@@ -338,7 +353,14 @@ def run(config, check_running=False):
                     continue
 
         threading.Thread(target=ready, daemon=True).start()
-        server.run()
+        try:
+            server.run()
+        finally:
+            http_done.set()
+            timings["http_stop_ms"] = round(
+                (time.monotonic() - stop_started[0]) * 1000 if stop_started else 0
+            )
+            lifecycle_event("http_stopped", **timings)
 
     uvicorn.run = serve
     threading.Thread(target=control, daemon=True).start()
@@ -375,17 +397,34 @@ def run(config, check_running=False):
                 )
     finally:
         stop.set()
+        http_done.set()
         uvicorn.run = original_run
+        started = time.monotonic()
         try:
-            if owned.record is not None:
-                lifecycle_event("postgres_stopping")
-            owned.close()
-        except Exception:
-            lifecycle_event("stop_pending")
-            raise
+            try:
+                lifecycle_event("db_disposing")
+                for app in applications:
+                    dispose_application(app)
+                timings["db_dispose_ms"] = round((time.monotonic() - started) * 1000)
+                lifecycle_event("db_disposed", **timings)
+            except Exception:
+                timings["db_dispose_ms"] = round((time.monotonic() - started) * 1000)
+                lifecycle_event("stop_pending", timeout_stage="db_dispose", **timings)
+                raise
+            finally:
+                started = time.monotonic()
+                try:
+                    if owned.record is not None:
+                        lifecycle_event("postgres_stopping")
+                    owned.close()
+                    timings["pg_stop_ms"] = round((time.monotonic() - started) * 1000)
+                except Exception:
+                    timings["pg_stop_ms"] = round((time.monotonic() - started) * 1000)
+                    lifecycle_event("stop_pending", timeout_stage="pg_stop", **timings)
+                    raise
         finally:
             monitor.clear()
-        lifecycle_event("complete")
+        lifecycle_event("complete", **timings)
 
 
 if __name__ == "__main__":

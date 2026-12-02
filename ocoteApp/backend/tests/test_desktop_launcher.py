@@ -625,7 +625,7 @@ def test_owned_runtime_receives_cooperative_stop_without_terminate(desktop, tmp_
     session.process = process
     session.close()
     process.stdin.write.assert_called_once_with("STOP\n")
-    process.wait.assert_called_once_with(timeout=90)
+    process.wait.assert_called_once_with(timeout=30)
     process.terminate.assert_not_called()
     process.kill.assert_not_called()
 
@@ -711,7 +711,7 @@ def test_postgres_owned_stop_is_identity_bound_and_graceful(host, tmp_path, monk
     monkeypatch.setattr(portable_postgres, "native_command", command)
     owner.close()
     arguments = command.call_args.args[1]
-    assert arguments == ["-D", data, "-m", "fast", "-w", "-t", "60", "stop"]
+    assert arguments == ["-D", data, "-m", "fast", "-w", "-t", "10", "stop"]
     assert owner.record is None
 
 
@@ -978,8 +978,12 @@ def test_desktop_does_not_request_renewal_after_checkpoint(desktop, tmp_path, ch
     session.process.stdin.write.assert_not_called()
 
 
-def test_host_stop_closes_server_then_owned_postgres(host, desktop, tmp_path, monkeypatch):
+@pytest.mark.parametrize("keep_alive,pool_failure", [(False, False), (True, False), (False, True)])
+def test_host_stop_closes_server_then_owned_postgres(
+    host, desktop, tmp_path, monkeypatch, capsys, keep_alive, pool_failure
+):
     import threading
+    import time
     from types import SimpleNamespace
 
     import uvicorn
@@ -998,16 +1002,19 @@ def test_host_stop_closes_server_then_owned_postgres(host, desktop, tmp_path, mo
             yield "STOP\n"
 
     class Server:
-        def __init__(self, _config):
+        def __init__(self, options):
+            assert options["timeout_graceful_shutdown"] == 2
+            assert options["timeout_keep_alive"] == 2
             self.started = False
             self.should_exit = False
+            self.force_exit = False
 
         def run(self):
             self.started = True
             started.set()
             waiting = threading.Event()
-            for _attempt in range(100):
-                if self.should_exit:
+            for _attempt in range(200):
+                if self.should_exit and (not keep_alive or self.force_exit):
                     order.append("http_stopped")
                     return
                 waiting.wait(0.02)
@@ -1015,18 +1022,78 @@ def test_host_stop_closes_server_then_owned_postgres(host, desktop, tmp_path, mo
 
     owner = MagicMock(record="owned-synthetic-pg")
     owner.close.side_effect = lambda: order.append("postgres_stopped")
+    engine = MagicMock()
+
+    def dispose():
+        order.append("db_disposed")
+        if pool_failure:
+            raise RuntimeError("synthetic pool failure")
+
+    engine.dispose.side_effect = dispose
+    app = SimpleNamespace(state=SimpleNamespace(
+        runtime=None, session_factory=SimpleNamespace(kw={"bind": engine})
+    ))
     monkeypatch.setattr(host, "verify_release", lambda _config: (root, "synthetic-manifest"))
-    monkeypatch.setattr(host, "setup_application", lambda *_args: (object(), SimpleNamespace()))
+    monkeypatch.setattr(host, "setup_application", lambda *_args: (app, SimpleNamespace()))
     monkeypatch.setattr(host, "OwnedPostgres", lambda: owner)
     monkeypatch.setitem(sys.modules, "launcher", desktop)
     monkeypatch.setattr(desktop, "port_open", lambda _port: False)
     monkeypatch.setattr(host.sys, "stdin", Input())
-    monkeypatch.setattr(uvicorn, "Config", lambda *_args, **_kwargs: object())
+    monkeypatch.setattr(uvicorn, "Config", lambda *_args, **options: options)
     monkeypatch.setattr(uvicorn, "Server", Server)
     monkeypatch.setattr(delivery, "logging_profile", lambda *_args: {})
-    host.run(config)
-    assert order == ["http_stopped", "postgres_stopped"]
+    before = time.monotonic()
+    if pool_failure:
+        with pytest.raises(RuntimeError, match="pool failure"):
+            host.run(config)
+    else:
+        host.run(config)
+    assert time.monotonic() - before < 3
+    assert order == ["http_stopped", "db_disposed", "postgres_stopped"]
     owner.close.assert_called_once()
+    engine.dispose.assert_called_once()
+    output = capsys.readouterr().out
+    if pool_failure:
+        assert '"timeout_stage": "db_dispose"' in output
+        assert '"phase": "complete"' not in output
+    else:
+        assert "stop_pending" not in output
+        for name in ("http_stop_ms", "db_dispose_ms", "pg_stop_ms"):
+            assert name in output
+        assert ('"phase": "http_forced"' in output) is keep_alive
+
+
+def test_missing_owned_pg_pid_skips_stop_without_waiting(host, tmp_path, monkeypatch):
+    from app.services import portable_postgres
+
+    owner = host.OwnedPostgres()
+    data = tmp_path / "new-data"
+    owner.record = (tmp_path, {"data_directory": str(data), "port": 5432}, tmp_path, 123, "0")
+    command = MagicMock()
+    monkeypatch.setattr(portable_postgres, "state_data_directory", lambda *_args: data)
+    monkeypatch.setattr(portable_postgres, "native_command", command)
+    owner.close()
+    assert owner.record is None
+    command.assert_not_called()
+
+
+def test_launcher_logs_only_safe_shutdown_metrics(desktop, tmp_path):
+    import io
+    import json
+    from types import SimpleNamespace
+
+    session = desktop.RuntimeSession(
+        desktop.Configuration.parse(local_values(tmp_path)), tmp_path / "config", tmp_path / "log"
+    )
+    session.log = io.StringIO()
+    session.process = SimpleNamespace(stdout=[json.dumps({
+        "event": "lifecycle", "phase": "complete", "http_stop_ms": 2010,
+        "db_dispose_ms": 4, "pg_stop_ms": 20, "password": "never-log-this",
+    })])
+    session._read()
+    assert session.close_timings == {"http_stop_ms": 2010, "db_dispose_ms": 4, "pg_stop_ms": 20}
+    assert "never-log-this" not in session.log.getvalue()
+    assert '"http_stop_ms": 2010' in session.log.getvalue()
 
 
 def test_host_port_race_is_rejected_before_setup_or_postgres(host, desktop, tmp_path, monkeypatch):

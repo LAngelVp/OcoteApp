@@ -456,6 +456,35 @@ def test_setup_mode_is_minimal_and_never_exposes_pairing_code(setup):
         assert client.get("/api/v1/setup-mode").json() == {"mode": "setup"}
 
 
+def test_setup_422_identifies_fields_without_echoing_secrets(setup):
+    body = {
+        "local": {"port": 1.5, "postgres_password": "short-secret",
+                  "runtime_password": "runtime-sensitive",
+                  "migrator_password": "migration-sensitive"},
+        "admin": {"email": "not-an-email", "display_name": "Synthetic operator",
+                  "password": "short-admin", "role": "admin", "reason": "too short"},
+        "organization_timezone": "America/Mexico_City",
+    }
+    with TestClient(create_setup_app(setup), client=("127.0.0.1", 12345)) as client:
+        response = client.post("/api/v1/setup/local-install", json=body)
+    assert response.status_code == 422
+    paths = [entry["path"] for entry in response.json()["field_errors"]]
+    assert ["local", "port"] in paths and ["admin", "email"] in paths
+    for secret in ("short-secret", "runtime-sensitive", "migration-sensitive", "short-admin"):
+        assert secret not in response.text
+    assert all(set(entry) == {"path", "rule"} for entry in response.json()["field_errors"])
+    assert not (setup.directory / "installing.json").exists()
+
+
+def test_setup_pair_reports_authoritative_timezones(setup):
+    with TestClient(create_setup_app(setup), client=("127.0.0.1", 12345)) as client:
+        result = client.post("/api/v1/setup/pair", headers={
+            "Origin": setup.origin, "X-Setup-Code": setup.code,
+        }, json={})
+    assert result.status_code == 200
+    assert "America/Mexico_City" in result.json()["timezones"]
+
+
 def test_existing_type_without_tables_is_not_a_virgin_database():
     from app.services.installation import inspect_role
 

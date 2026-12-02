@@ -286,12 +286,22 @@ def pairing_event(setup, *, renew=False):
     return {"event": "setup_ready", **details}
 
 
+def dispose_application(app):
+    state = getattr(app, "state", None)
+    runtime = getattr(state, "runtime", None)
+    state = getattr(runtime, "state", None) if runtime is not None else state
+    factory = getattr(state, "session_factory", None)
+    options = getattr(factory, "kw", {})
+    engine = options.get("bind") if isinstance(options, dict) else None
+    if engine is not None:
+        engine.dispose()
+
+
 def start_server(arguments):
     import uvicorn
+    from app.core.evidence import private_root
     from fastapi import HTTPException
     from fastapi.responses import FileResponse
-
-    from app.core.evidence import private_root
     from tools.delivery_runtime import runtime_app
 
     if "PGPASSWORD" in os.environ:
@@ -333,6 +343,8 @@ def start_server(arguments):
         app,
         host="127.0.0.1",
         port=arguments.port,
+        timeout_graceful_shutdown=2,
+        timeout_keep_alive=2,
         access_log=False,
         proxy_headers=False,
         ssl_certfile=str(arguments.tls_cert) if arguments.tls_cert else None,
