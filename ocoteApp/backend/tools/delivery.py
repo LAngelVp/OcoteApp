@@ -303,7 +303,7 @@ def dispose_application(app):
         engine.dispose()
 
 
-def start_server(arguments):
+def start_server(arguments, *, verified_manifest=None):
     import uvicorn
     from fastapi import HTTPException
     from fastapi.responses import FileResponse
@@ -317,13 +317,19 @@ def start_server(arguments):
         if not arguments.tls_cert or not arguments.tls_key:
             raise ValueError("Explicit TLS or an approved HTTPS proxy is required")
         private_root(arguments.tls_key.resolve().parent)
-    verify_directory(ROOT)
-    from tools.delivery_security import verify_signature
+    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    if verified_manifest is None:
+        verify_directory(ROOT)
+        from tools.delivery_security import verify_signature
 
-    trusted = verify_signature(arguments.artifact, arguments.signature, arguments.public_key)
-    if trusted["manifest_sha256"] != sha(
-        canonical(json.loads((ROOT / "manifest.json").read_text()))
-    ):
+        trusted = verify_signature(arguments.artifact, arguments.signature, arguments.public_key)
+        verified_manifest = trusted["manifest_sha256"]
+    else:
+        if not callable(getattr(verified_manifest, "check", None)):
+            raise ValueError("A process-local verified distribution receipt is required")
+        verified_manifest = verified_manifest.check(ROOT)
+    if (verified_manifest != sha(canonical(manifest)) or manifest.get("head") != HEAD
+            or any(not allowed(name) for name in manifest["files"])):
         raise ValueError("Extracted release is not the signed artifact")
     if arguments.action == "setup":
         from app.routers.setup import create_setup_app

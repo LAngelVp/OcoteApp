@@ -76,6 +76,173 @@ def test_inherited_windows_profile_is_normalized_without_changing_parents(bootst
         assert after == before
 
 
+def test_inventory_checks_root_once_and_preserves_hashes(bootstrap, tmp_path, monkeypatch):
+    import hashlib
+
+    root = tmp_path / "inventory"
+    (root / "nested").mkdir(parents=True)
+    (root / "one.py").write_bytes(b"one")
+    (root / "nested/two.py").write_bytes(b"two")
+    validate = MagicMock(wraps=bootstrap.plain_path)
+    monkeypatch.setattr(bootstrap, "plain_path", validate)
+    assert bootstrap.tree_files(root) == {
+        "one.py": {"bytes": 3, "sha256": hashlib.sha256(b"one").hexdigest()},
+        "nested/two.py": {"bytes": 3, "sha256": hashlib.sha256(b"two").hexdigest()},
+    }
+    validate.assert_called_once_with(root.absolute())
+
+
+def test_opening_verification_is_process_local_and_rejects_changes(
+    bootstrap, tmp_path, monkeypatch
+):
+    root = tmp_path / "bundle"
+    root.mkdir()
+    file = root / "one.py"
+    file.write_bytes(b"one")
+    verify = MagicMock(return_value={"format": "verified"})
+    monkeypatch.setattr(bootstrap, "verify_bundle", verify)
+    opening = bootstrap.OpeningVerification(root)
+    assert opening.bundle(root) == {"format": "verified"}
+    assert opening.bundle(root) == {"format": "verified"}
+    verify.assert_called_once_with(root)
+    file.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="OPENING_CHANGED"):
+        opening.bundle(root)
+
+
+def test_opening_reuses_same_signed_zip_with_identical_public_anchor(
+    bootstrap, tmp_path, monkeypatch
+):
+    artifact, signature, public, anchor = [tmp_path / name for name in (
+        "release.zip", "release.sig", "public.pem", "anchor.pem",
+    )]
+    for path in (artifact, signature):
+        path.write_bytes(b"signed fixture")
+    for path in (public, anchor):
+        path.write_bytes(b"same public identity")
+    monkeypatch.setattr(bootstrap, "verify_bundle", MagicMock(return_value={}))
+    verify = MagicMock(return_value=({}, "signed-manifest"))
+    monkeypatch.setattr(bootstrap, "verify_artifact", verify)
+    opening = bootstrap.OpeningVerification(tmp_path)
+    opening.artifact(artifact, signature, public)
+    opening.artifact(artifact, signature, anchor)
+    assert verify.call_count == 1
+    anchor.write_bytes(b"different public identity")
+    opening.artifact(artifact, signature, anchor)
+    assert verify.call_count == 2
+
+
+def test_verified_distribution_rejects_changes_and_other_root(bootstrap, tmp_path):
+    file = tmp_path / "one.py"
+    file.write_bytes(b"one")
+    receipt = bootstrap.VerifiedDistribution(tmp_path, "signed-manifest")
+    assert receipt.check(tmp_path) == "signed-manifest"
+    with pytest.raises(ValueError, match="OPENING_CHANGED"):
+        receipt.check(tmp_path / "other")
+    file.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="OPENING_CHANGED"):
+        receipt.check(tmp_path)
+
+
+def test_inventory_cancellation_is_local_and_does_not_modify_files(bootstrap, tmp_path):
+    import threading
+
+    file = tmp_path / "one.py"
+    file.write_bytes(b"unchanged")
+    cancellation = threading.Event()
+    cancellation.set()
+    with bootstrap.cancellable_inventory(cancellation):
+        with pytest.raises(ValueError, match="START_CANCELLED"):
+            bootstrap.digest(file)
+    assert bootstrap.digest(file)
+    assert file.read_bytes() == b"unchanged"
+
+
+def test_inventory_rejects_nested_git(bootstrap, tmp_path):
+    root = tmp_path / "inventory"
+    (root / "nested/.git").mkdir(parents=True)
+    with pytest.raises(ValueError, match="REPOSITORY_REJECTED"):
+        bootstrap.tree_files(root)
+
+
+def test_inventory_rejects_reparse_entries_without_following(bootstrap, tmp_path, monkeypatch):
+    import stat
+    from types import SimpleNamespace
+
+    root = tmp_path / "inventory"
+    root.mkdir()
+    entry = SimpleNamespace(
+        name="junction", path=str(root / "junction"),
+        stat=MagicMock(return_value=SimpleNamespace(
+            st_mode=stat.S_IFDIR, st_file_attributes=0x400,
+        )),
+    )
+    scan = MagicMock()
+    scan.__enter__.return_value = [entry]
+    monkeypatch.setattr(bootstrap.os, "scandir", lambda _path: scan)
+    with pytest.raises(ValueError, match="PATH_REJECTED"):
+        bootstrap.tree_files(root)
+    entry.stat.assert_called_once_with(follow_symlinks=False)
+
+
+def test_existing_private_acl_is_checked_without_rewriting(bootstrap, tmp_path, monkeypatch):
+    root = tmp_path / "private"
+    root.mkdir()
+    native = MagicMock()
+    repair = MagicMock()
+    monkeypatch.setattr(bootstrap, "_windows_directory", native)
+    monkeypatch.setattr(bootstrap, "normalize_private", repair)
+    bootstrap.ensure_private(root)
+    native.assert_called_once_with(root, False)
+    repair.assert_not_called()
+    native.side_effect = ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
+    bootstrap.ensure_private(root)
+    repair.assert_called_once_with(root)
+
+
+@pytest.mark.parametrize("outcome", ["success", "error", "cancel"])
+def test_preflight_services_focus_and_stop_without_blocking_ui(desktop, monkeypatch, outcome):
+    import queue
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    callbacks = queue.SimpleQueue()
+    done = SimpleNamespace(value=False, set=lambda value: setattr(done, "value", value))
+    root, splash = MagicMock(), MagicMock()
+    instance = SimpleNamespace(requests=queue.SimpleQueue())
+    instance.requests.put("focus")
+    if outcome == "cancel":
+        instance.requests.put("stop")
+    root.after.side_effect = lambda _delay, action: callbacks.put(action)
+
+    def wait(_variable):
+        deadline = time.monotonic() + 2
+        pause = threading.Event()
+        while not done.value and time.monotonic() < deadline:
+            if not callbacks.empty():
+                callbacks.get()()
+            pause.wait(0.001)
+        assert done.value
+
+    root.wait_variable.side_effect = wait
+    monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(BooleanVar=lambda *_a, **_k: done))
+
+    def operation(on_ui):
+        if outcome == "error":
+            raise ValueError("synthetic")
+        return on_ui(lambda: "configured")
+
+    if outcome == "error":
+        with pytest.raises(ValueError, match="synthetic"):
+            desktop.run_preflight(root, instance, splash, operation)
+    else:
+        assert desktop.run_preflight(root, instance, splash, operation) == (
+            None if outcome == "cancel" else "configured"
+        )
+    splash.lift.assert_called()
+
+
 def test_bootstrap_classifies_new_state_without_creating_it(bootstrap, tmp_path):
     state = tmp_path / "state"
     assert bootstrap.installation_state(state) == "NEW"
@@ -719,6 +886,7 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
     spec = importlib.util.spec_from_file_location("cold_real_runtime_host", host_path)
     cold_host = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cold_host)
+    monkeypatch.setattr(cold_host.launcher, "port_open", lambda _port: False)
     started = threading.Event()
 
     class StopInput:
@@ -742,7 +910,7 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
                 waiting.wait(0.02)
             raise AssertionError("Cold server did not stop")
 
-    def cold_start(_arguments):
+    def cold_start(_arguments, *, verified_manifest=None):
         private_root(state)
         delivery.verify_directory(Path(values.local["release_directory"]))
         uvicorn.run(object(), host="127.0.0.1", port=8443, access_log=False)
@@ -759,7 +927,11 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
         assert desktop.RuntimeSession(values, config, base / "log").entry_url.endswith("/login")
     assert (state / "installing.json").read_bytes() == bootstrap.canonical(checkpoint)
     assert bootstrap.installation_state(state) == "SEALED"
-    assert not list((bundle / "python").rglob("*.pyc"))
+    bytecode = __import__("json").loads(
+        (bundle / "runtime-inventory.json").read_text(encoding="utf-8")
+    )
+    assert bytecode["bytecode_mode"] == "checked-hash"
+    assert {"python/" + name for name in bytecode["derived_bytecode"]} <= inventory_files.keys()
     assert not list(Path(values.local["release_directory"]).rglob("*.pyc"))
     if os.name == "nt":
         after_binary_acl = subprocess.run(
@@ -789,6 +961,9 @@ def test_offline_builder_rejects_signed_package_without_point1_capability(
 def test_bootstrap_does_not_enable_site_before_signature(bootstrap, tmp_path, monkeypatch):
     import site
 
+    (tmp_path / "delivery").mkdir()
+    for name in ("release.zip", "release.zip.sig", "public.pem"):
+        (tmp_path / "delivery" / name).write_bytes(b"untrusted fixture")
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.setattr(bootstrap, "verify_bundle", lambda _root: {})
     monkeypatch.setattr(
@@ -928,6 +1103,7 @@ def test_local_configuration_is_explicit_and_never_uses_developer_defaults(deskt
 
 
 def test_port_detection_is_read_only_and_handles_unavailable_port(desktop, monkeypatch):
+    monkeypatch.setattr(desktop, "native_port_open", MagicMock(side_effect=OSError()))
     connection = MagicMock()
     monkeypatch.setattr(desktop.socket, "create_connection", lambda *_args, **_kwargs: connection)
     assert desktop.port_open(8443)
@@ -1210,8 +1386,9 @@ def test_reopen_reports_pending_only_after_twelve_seconds(desktop):
     assert error.value.code == "STOP_PENDING"
 
 
-def test_reopen_running_instance_only_focuses(desktop):
-    instance = MagicMock(remote_state="RUNNING")
+@pytest.mark.parametrize("state", ["STARTING", "RUNNING"])
+def test_reopen_running_instance_only_focuses(desktop, state):
+    instance = MagicMock(remote_state=state)
     instance.acquire.return_value = False
     assert desktop.ReopenWait(instance).check() == "focused"
     instance.acquire.assert_called_once()
@@ -1223,14 +1400,15 @@ def test_cancelled_reopen_joins_pending_acquisition(desktop, monkeypatch, wait_f
 
     root, window, worker = MagicMock(), MagicMock(), MagicMock()
     tkinter = SimpleNamespace(
-        Toplevel=MagicMock(return_value=window), messagebox=MagicMock(), ttk=MagicMock()
+        Toplevel=MagicMock(return_value=window), messagebox=MagicMock(), ttk=MagicMock(),
+        BooleanVar=MagicMock(),
     )
     monkeypatch.setitem(sys.modules, "tkinter", tkinter)
     monkeypatch.setattr(desktop.threading, "Thread", MagicMock(return_value=worker))
     instance = MagicMock(remote_state="CLOSING")
     instance.acquire.return_value = False
     if wait_failure:
-        root.wait_window.side_effect = RuntimeError("synthetic window failure")
+        root.wait_variable.side_effect = RuntimeError("synthetic window failure")
         with pytest.raises(RuntimeError, match="synthetic"):
             desktop.wait_for_instance(root, instance)
     else:
@@ -1238,6 +1416,21 @@ def test_cancelled_reopen_joins_pending_acquisition(desktop, monkeypatch, wait_f
     worker.start.assert_called_once()
     worker.join.assert_called_once()
     instance.acquire.assert_called_once()
+
+
+@pytest.mark.parametrize("state", ["STARTING", "RUNNING"])
+def test_secondary_open_never_creates_closing_dialog(desktop, monkeypatch, state):
+    from types import SimpleNamespace
+
+    window, messages = MagicMock(), MagicMock()
+    monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(
+        Toplevel=window, messagebox=messages, ttk=MagicMock(),
+    ))
+    instance = MagicMock(remote_state=state)
+    instance.acquire.return_value = False
+    assert desktop.wait_for_instance(MagicMock(), instance) is False
+    window.assert_not_called()
+    messages.showwarning.assert_not_called()
 
 
 def test_shutdown_redisplays_splash_and_runs_indeterminate_indicator(desktop):
@@ -1290,11 +1483,36 @@ def test_profile_matching_uses_native_process_argv(desktop, tmp_path):
 
 
 def test_port_check_includes_ipv6(desktop, monkeypatch):
+    monkeypatch.setattr(desktop, "native_port_open", MagicMock(side_effect=OSError()))
     connection = MagicMock()
     connection.side_effect = [OSError(), MagicMock()]
     monkeypatch.setattr(desktop.socket, "create_connection", connection)
     assert desktop.port_open(8443)
     assert connection.call_args.args[0] == ("::1", 8443)
+
+
+def test_port_check_uses_native_listener_table_without_connection(desktop, monkeypatch):
+    native = MagicMock(return_value=True)
+    probe = MagicMock()
+    monkeypatch.setattr(desktop, "native_port_open", native)
+    monkeypatch.setattr(desktop.socket, "create_connection", probe)
+    assert desktop.port_open(8443)
+    native.assert_called_once_with(8443)
+    probe.assert_not_called()
+
+
+def test_loopback_tls_keeps_localhost_hostname_and_closes_failed_socket(host, monkeypatch):
+    context, connection = MagicMock(), MagicMock()
+    probe = MagicMock(return_value=connection)
+    monkeypatch.setattr(host.launcher.socket, "create_connection", probe)
+    client = host.LoopbackHTTPSConnection("localhost", port=8443, timeout=3, context=context)
+    client.connect()
+    probe.assert_called_once_with(("127.0.0.1", 8443), 3)
+    context.wrap_socket.assert_called_once_with(connection, server_hostname="localhost")
+    context.wrap_socket.side_effect = ValueError("rejected")
+    with pytest.raises(ValueError):
+        client.connect()
+    connection.close.assert_called_once()
 
 
 def test_private_renewal_command_and_dialog_copy(desktop, tmp_path):
@@ -1547,7 +1765,9 @@ def test_sealed_host_reports_readiness_failure_or_recovers(
     monkeypatch.setattr(host.sys, "stdin", Input())
     monkeypatch.setattr(uvicorn, "Config", lambda *_args, **options: options)
     monkeypatch.setattr(uvicorn, "Server", Server)
-    monkeypatch.setattr(delivery, "start_server", lambda _arguments: uvicorn.run(app))
+    monkeypatch.setattr(
+        delivery, "start_server", lambda _arguments, **_kwargs: uvicorn.run(app)
+    )
     host.run(config)
     for controller in controllers:
         controller.join(timeout=1)

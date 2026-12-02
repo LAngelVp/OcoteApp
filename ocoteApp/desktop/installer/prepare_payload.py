@@ -4,6 +4,7 @@ import base64
 import importlib.metadata
 import json
 import os
+import py_compile
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,22 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import bootstrap
+
+
+def compile_runtime_bytecode(runtime):
+    files = {}
+    for source in sorted((runtime / "Lib").rglob("*.py")):
+        bootstrap.plain_path(source.absolute())
+        relative = source.relative_to(runtime).as_posix()
+        target = py_compile.compile(
+            str(source), dfile="ocote-runtime/" + relative, doraise=True,
+            invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH,
+        )
+        path = Path(target)
+        files[path.relative_to(runtime).as_posix()] = {
+            "bytes": path.stat().st_size, "sha256": bootstrap.digest(path),
+        }
+    return files
 
 
 def package_lock(artifact):
@@ -172,6 +189,7 @@ def prepare(
     runtime_inventory,
     runtime_inventory_sha256,
     wheelhouse,
+    precompile_bytecode=True,
 ):
     bootstrap.verify_artifact(artifact, signature, public_key)
     lock_bytes = package_lock(artifact)
@@ -272,7 +290,11 @@ def prepare(
             delivery / "release.zip.sig",
             delivery / "public.pem",
         )
-        shutil.copyfile(runtime_inventory, output / "runtime-inventory.json")
+        bytecode = compile_runtime_bytecode(runtime) if precompile_bytecode else {}
+        bootstrap.atomic_json(output / "runtime-inventory.json", {
+            **native, "derived_bytecode": bytecode,
+            "bytecode_mode": "checked-hash" if precompile_bytecode else "disabled",
+        })
         for item in native["components"]:
             libraries.append(
                 {
@@ -339,6 +361,9 @@ if __name__ == "__main__":
     ):
         parser.add_argument("--" + field, type=Path, required=True)
     parser.add_argument("--runtime-inventory-sha256", required=True)
+    parser.add_argument(
+        "--precompile-bytecode", action=argparse.BooleanOptionalAction, default=True
+    )
     arguments = parser.parse_args()
     prepare(
         arguments.artifact,
@@ -349,4 +374,5 @@ if __name__ == "__main__":
         runtime_inventory=arguments.runtime_inventory,
         runtime_inventory_sha256=arguments.runtime_inventory_sha256,
         wheelhouse=arguments.wheelhouse,
+        precompile_bytecode=arguments.precompile_bytecode,
     )

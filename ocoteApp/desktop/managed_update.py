@@ -86,7 +86,7 @@ def remember_binding(bundle, base, config):
     })
 
 
-def plan_transition(bundle, base, config):
+def plan_transition(bundle, base, config, *, opening=None):
     bundle, base, config = (Path(value).absolute() for value in (bundle, base, config))
     version = managed_version(bundle)
     if version is None or not config.exists():
@@ -146,9 +146,13 @@ def plan_transition(bundle, base, config):
     if (binding.exists() and version == previous_version
             and saved.get("artifact_sha256") != bootstrap.digest(bundle / "delivery/release.zip")):
         raise DesktopError("SAME_VERSION_REJECTED", "Misma version con artefacto diferente.")
-    if bootstrap.verify_bundle(bundle).get("python_version") != "3.13.12":
+    bundle_manifest = (
+        opening.bundle(bundle) if opening is not None else bootstrap.verify_bundle(bundle)
+    )
+    if bundle_manifest.get("python_version") != "3.13.12":
         raise DesktopError("MANAGED_RUNTIME_REJECTED", "El runtime del bundle no es Python3.13.12.")
-    manifest, identity = bootstrap.verify_artifact(
+    verify = opening.artifact if opening is not None else bootstrap.verify_artifact
+    manifest, identity = verify(
         bundle / "delivery/release.zip", bundle / "delivery/release.zip.sig", anchor
     )
     if manifest.get("python") != "3.13.12":

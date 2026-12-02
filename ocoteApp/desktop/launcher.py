@@ -7,6 +7,7 @@ import queue
 import secrets
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -171,7 +172,39 @@ def silent_process(arguments, **options):
     )
 
 
+def native_port_open(port):
+    from ctypes import wintypes
+
+    api = ctypes.WinDLL("iphlpapi", use_last_error=True)
+    api.GetExtendedTcpTable.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL,
+        wintypes.ULONG, ctypes.c_int, wintypes.ULONG,
+    ]
+    api.GetExtendedTcpTable.restype = wintypes.DWORD
+    for family, stride, position in ((socket.AF_INET, 24, 8), (socket.AF_INET6, 56, 20)):
+        size = wintypes.DWORD()
+        status = api.GetExtendedTcpTable(None, ctypes.byref(size), False, family, 3, 0)
+        if status not in {0, 122} or size.value < 4:
+            raise OSError("TCP_TABLE_UNAVAILABLE")
+        buffer = ctypes.create_string_buffer(size.value)
+        if api.GetExtendedTcpTable(buffer, ctypes.byref(size), False, family, 3, 0):
+            raise OSError("TCP_TABLE_CHANGED")
+        rows = struct.unpack_from("<I", buffer.raw)[0]
+        if 4 + rows * stride > len(buffer):
+            raise OSError("TCP_TABLE_INVALID")
+        for row in range(rows):
+            encoded = struct.unpack_from("<I", buffer.raw, 4 + row * stride + position)[0]
+            if socket.ntohs(encoded & 0xffff) == port:
+                return True
+    return False
+
+
 def port_open(port):
+    if os.name == "nt":
+        try:
+            return native_port_open(port)
+        except OSError:
+            pass
     for host in ("127.0.0.1", "::1"):
         try:
             with socket.create_connection((host, port), timeout=1):
@@ -304,22 +337,30 @@ class RuntimeSession:
                 "Falta instalar el paquete, Python, un certificado o el estado sellado de OCOTE.",
             )
         self.log = self.log_path.open("a", encoding="utf-8")
-        self.process = silent_process(
-            self.command(),
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=self.log,
-            text=True,
-            bufsize=1,
-            cwd=Path(local["release_directory"]) / "backend",
-        )
+        with self.control_lock:
+            if self.stop_requested or self.closed:
+                self.log.close()
+                raise DesktopError("START_CANCELLED", "El inicio fue cancelado.")
+            self.process = silent_process(
+                self.command(),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=self.log,
+                text=True,
+                bufsize=1,
+                cwd=Path(local["release_directory"]) / "backend",
+            )
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
         deadline = time.monotonic() + self.config.startup_timeout
         while time.monotonic() < deadline:
+            if self.stop_requested:
+                raise DesktopError("START_CANCELLED", "El inicio fue cancelado.")
             if self.failure is not None:
                 raise self.failure
             if self.ready.wait(0.1):
+                if self.stop_requested:
+                    raise DesktopError("START_CANCELLED", "El inicio fue cancelado.")
                 if self.failure is not None:
                     raise self.failure
                 self.lifecycle.transition("RUNNING")
@@ -461,12 +502,14 @@ class RuntimeSession:
     def close(self):
         if self.closed:
             return
+        with self.control_lock:
+            first_stop = not self.stop_requested
+            self.stop_requested = True
         self.lifecycle.transition("CLOSING")
         try:
             if self.process is not None:
                 if self.process.poll() is None:
-                    if not self.stop_requested:
-                        self.stop_requested = True
+                    if first_stop:
                         try:
                             self.process.stdin.write("STOP\n")
                             self.process.stdin.flush()
@@ -802,17 +845,16 @@ class SingleInstance:
             try:
                 self.focus_existing()
             except DesktopError:
-                self.remote_state = "STOP_PENDING"
+                self.remote_state = "STARTING"
             return False
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         self.server.bind(("127.0.0.1", 0))
         self.server.listen(4)
         self.server.settimeout(0.5)
-        self.path.write_text(
-            json.dumps({"port": self.server.getsockname()[1], "token": self.token}),
-            encoding="utf-8",
-        )
+        from bootstrap import atomic_json
+
+        atomic_json(self.path, {"port": self.server.getsockname()[1], "token": self.token})
         threading.Thread(target=self._serve, daemon=True).start()
         return True
 
@@ -884,7 +926,7 @@ class ReopenWait:
     def check(self):
         if self.instance.acquire():
             return "acquired"
-        if self.instance.remote_state == "RUNNING":
+        if self.instance.remote_state in {"STARTING", "RUNNING"}:
             return "focused"
         if self.clock() >= self.deadline:
             raise DesktopError(
@@ -916,6 +958,7 @@ def wait_for_instance(root, instance):
     events = queue.SimpleQueue()
     cancelled = threading.Event()
     acquired = []
+    complete = tk.BooleanVar(root, value=False)
 
     def run():
         while not cancelled.wait(0.25):
@@ -937,19 +980,95 @@ def wait_for_instance(root, instance):
                 acquired.append(True)
             elif event == "error":
                 messagebox.showwarning("OCOTE - Cierre pendiente", error.message, parent=window)
-            window.destroy()
+            if event != "acquired":
+                window.destroy()
+            complete.set(True)
             return
         window.after(100, poll)
 
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
     window.after(100, poll)
+    def cancel():
+        cancelled.set()
+        window.destroy()
+        complete.set(True)
+
+    window.protocol("WM_DELETE_WINDOW", cancel)
     try:
-        root.wait_window(window)
+        root.wait_variable(complete)
     finally:
         cancelled.set()
         worker.join()
+    if acquired:
+        instance.waiting_window = window
     return bool(acquired)
+
+
+def run_preflight(root, instance, splash, operation):
+    import tkinter as tk
+
+    events = queue.SimpleQueue()
+    cancelled = threading.Event()
+    done = tk.BooleanVar(root, value=False)
+    result, failures = [], []
+
+    def on_ui(action):
+        signal, value, error = threading.Event(), [], []
+        events.put(("ui", (action, signal, value, error)))
+        while not signal.wait(0.1):
+            if cancelled.is_set():
+                raise DesktopError("START_CANCELLED", "Inicio cancelado; se conservaron los datos.")
+        if error:
+            raise error[0]
+        return value[0]
+
+    def prepare():
+        try:
+            from bootstrap import cancellable_inventory
+
+            with cancellable_inventory(cancelled):
+                events.put(("result", operation(on_ui)))
+        except Exception as error:
+            events.put(("error", error))
+
+    def poll():
+        while not instance.requests.empty():
+            request = instance.requests.get()
+            if request == "stop":
+                cancelled.set()
+                instance.state_provider = lambda: "CLOSING"
+            splash.deiconify()
+            splash.lift()
+            splash.focus_force()
+        while not events.empty():
+            event, value = events.get()
+            if event == "ui":
+                action, signal, answer, error = value
+                try:
+                    if cancelled.is_set():
+                        raise DesktopError("START_CANCELLED", "Inicio cancelado.")
+                    answer.append(action())
+                except Exception as exception:
+                    error.append(exception)
+                finally:
+                    signal.set()
+            else:
+                (result if event == "result" else failures).append(value)
+                done.set(True)
+                return
+        root.after(50, poll)
+
+    worker = threading.Thread(target=prepare, daemon=True)
+    worker.start()
+    root.after(50, poll)
+    root.wait_variable(done)
+    worker.join()
+    if cancelled.is_set():
+        return None
+    if failures:
+        raise failures[0]
+    return result[0]
 
 
 def show_shutdown(splash, status, spinner):
@@ -1081,9 +1200,11 @@ def main():
         base = Path(os.environ["LOCALAPPDATA"]) / "OCOTE"
         private = base / "desktop"
         log_path = private / "launcher.log"
-        from bootstrap import normalize_profile
+        from bootstrap import ensure_private, normal_directory
 
-        normalize_profile(base)
+        normal_directory(base)
+        if private.exists():
+            ensure_private(private)
         private_directory(private)
         if installer_active():
             raise DesktopError("INSTALLER_ACTIVE", "Termina el instalador antes de abrir OCOTE.")
@@ -1093,15 +1214,39 @@ def main():
         instance.state_provider = lambda: application_lifecycle.state
         if not wait_for_instance(root, instance):
             return
+        splash = getattr(instance, "waiting_window", None) or tk.Toplevel(root)
+        for child in splash.winfo_children():
+            child.destroy()
+        splash.title("OCOTE")
+        splash.geometry("390x140")
+        splash.resizable(False, False)
+        ttk.Label(splash, text="OCOTE", font=("Segoe UI", 20, "bold")).pack(pady=(18, 8))
+        status = ttk.Label(
+            splash, text="Comprobando instalacion y conexion segura...", wraplength=350,
+            justify="center",
+        )
+        status.pack()
+        spinner = ttk.Progressbar(splash, mode="indeterminate", length=340)
+        spinner.pack(pady=(10, 4))
+        spinner.start(40)
         bundle = Path(__file__).resolve().parent.parent
         if (bundle / "desktop/offline-anchor.sha256").is_file():
-            from bootstrap import configure_installed, trust_current_user_ca
-            from managed_update import guided_upgrade
+            from bootstrap import activate_bundle, configure_installed, trust_current_user_ca
 
             startup_stage = "RUNTIME_INVENTORY"
-            config_path, created = configure_installed(
-                bundle, base, update_sealed=lambda plan: guided_upgrade(root, plan)
-            )
+            def prepare(on_ui):
+                opening = activate_bundle(bundle)
+                from managed_update import guided_upgrade
+
+                return configure_installed(
+                    bundle, base, opening=opening,
+                    update_sealed=lambda plan: on_ui(lambda: guided_upgrade(root, plan)),
+                )
+
+            prepared = run_preflight(root, instance, splash, prepare)
+            if prepared is None:
+                return
+            config_path, created = prepared
             if created or "--trust-ca" in __import__("sys").argv:
                 candidate = load_config(config_path)
                 if candidate.mode == "local":
@@ -1123,21 +1268,6 @@ def main():
             return
         startup_stage = "BROWSER_RESOLVE"
         executable = browser_executable(config.browser)
-        splash = tk.Toplevel(root)
-        splash.title("OCOTE")
-        splash.geometry("390x140")
-        splash.resizable(False, False)
-        ttk.Label(splash, text="OCOTE", font=("Segoe UI", 20, "bold")).pack(pady=(18, 8))
-        status = ttk.Label(
-            splash,
-            text="Comprobando instalacion y conexion segura...",
-            wraplength=350,
-            justify="center",
-        )
-        status.pack()
-        spinner = ttk.Progressbar(splash, mode="indeterminate", length=340)
-        spinner.pack(pady=(10, 4))
-        spinner.start(40)
         session = RuntimeSession(config, config_path, log_path)
         events = queue.SimpleQueue()
         closing = False
@@ -1213,6 +1343,8 @@ def main():
             while not events.empty():
                 event, value = events.get()
                 if event == "ready":
+                    if closing:
+                        continue
                     application_lifecycle.transition("RUNNING")
                     try:
                         profile = private / "browser-profile" / uuid4().hex

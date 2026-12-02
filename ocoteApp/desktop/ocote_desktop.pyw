@@ -8,9 +8,9 @@ if __name__ == "__main__":
         os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
         directory = Path(__file__).resolve().parent
         sys.path.insert(0, str(directory))
-        from bootstrap import activate_bundle
+        from bootstrap import verify_launcher
 
-        activate_bundle(directory.parent)
+        verify_launcher(directory.parent)
         from launcher import main
 
         main()

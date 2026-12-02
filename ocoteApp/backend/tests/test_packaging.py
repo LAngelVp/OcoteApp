@@ -28,6 +28,35 @@ def web_bootstrap():
     return module
 
 
+def test_runtime_bytecode_is_checked_hash_and_reproducible(tmp_path, monkeypatch):
+    import importlib.util
+    import struct
+
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.syspath_prepend(str(root / "desktop"))
+    spec = importlib.util.spec_from_file_location(
+        "bytecode_builder_test", root / "desktop/installer/prepare_payload.py"
+    )
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    inventories = []
+    binaries = []
+    for name in ("first", "second"):
+        runtime = tmp_path / name
+        source = runtime / "Lib/site-packages/synthetic.py"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"VALUE = 42\n")
+        inventory = builder.compile_runtime_bytecode(runtime)
+        inventories.append(inventory)
+        file = runtime / next(iter(inventory))
+        content = file.read_bytes()
+        assert content[:4] == importlib.util.MAGIC_NUMBER
+        assert struct.unpack("<I", content[4:8])[0] == 3
+        binaries.append(content)
+    assert inventories[0] == inventories[1]
+    assert binaries[0] == binaries[1]
+
+
 def public_key(path):
     key = Ed25519PrivateKey.generate()
     path.write_bytes(key.public_key().public_bytes(

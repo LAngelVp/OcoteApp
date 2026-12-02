@@ -1,6 +1,7 @@
 import argparse
 import base64
 import hashlib
+import http.client
 import importlib
 import json
 import os
@@ -13,7 +14,7 @@ import urllib.error
 import urllib.request
 import zipfile
 from contextlib import contextmanager
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
@@ -100,21 +101,14 @@ def verify_release(config):
         raise ValueError("Unsupported application")
     if json.loads((root / "manifest.json").read_text()) != manifest:
         raise ValueError("Extracted manifest differs")
-    for name, metadata in manifest["files"].items():
-        relative = PurePosixPath(name)
-        candidate = root.joinpath(*relative.parts)
-        if (
-            relative.is_absolute()
-            or ".." in relative.parts
-            or "\\" in name
-            or ":" in name
-            or not plain_path(candidate)
-            or not candidate.resolve().is_relative_to(root.resolve())
-            or not candidate.is_file()
-            or candidate.stat().st_size != metadata["bytes"]
-            or digest(candidate) != metadata["sha256"]
-        ):
-            raise ValueError("Extracted file differs")
+    from bootstrap import tree_files
+
+    encoded = canonical(manifest)
+    files = {**manifest["files"], "manifest.json": {
+        "bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest(),
+    }}
+    if tree_files(root) != files:
+        raise ValueError("Extracted file differs")
     return root, expected["manifest_sha256"]
 
 
@@ -243,10 +237,27 @@ def readiness_failure(error):
     return "HEALTH_CONNECTION_PENDING", True, "HEALTH_READY"
 
 
+class LoopbackHTTPSConnection(http.client.HTTPSConnection):
+    def connect(self):
+        if self.host != "localhost" or self._tunnel_host:
+            raise ValueError("DESKTOP_TLS_TARGET_REJECTED")
+        connection = launcher.socket.create_connection(("127.0.0.1", self.port), self.timeout)
+        try:
+            self.sock = self._context.wrap_socket(connection, server_hostname="localhost")
+        except Exception:
+            connection.close()
+            raise
+
+
+class LoopbackHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(LoopbackHTTPSConnection, request, context=self._context)
+
+
 def runtime_identity(config, bootstrap, manifest_hash, *, context=None):
     context = context if context is not None else runtime_tls_context(config)
     opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=context)
+        urllib.request.ProxyHandler({}), NoRedirect(), LoopbackHTTPSHandler(context=context)
     )
     with opener.open(config.origin + "/api/v1/health/live", timeout=3) as response:
         if response.status != 200 or json.loads(response.read(4096)) != {"status": "alive"}:
@@ -314,6 +325,9 @@ def run(config, check_running=False, allow_maintenance=False):
 
     startup_event("APP_MANIFEST")
     root, manifest_hash = startup_check("APP_MANIFEST", lambda: verify_release(config))
+    from bootstrap import VerifiedDistribution
+
+    verified = VerifiedDistribution(root, manifest_hash)
     sys.path.insert(0, str(root / "backend"))
     startup_event("RUNTIME_IMPORTS")
     import uvicorn
@@ -463,7 +477,8 @@ def run(config, check_running=False, allow_maintenance=False):
                         log_file=state / "desktop-runtime.log",
                         log_max_bytes=10485760,
                         log_files=5,
-                    )
+                    ),
+                    verified_manifest=verified,
                 )
     finally:
         stop.set()

@@ -1,5 +1,67 @@
 # OCOTE: estado actual y roadmap
 
+## 43. Auditoria Integral Y Perfilado De OCOTE Desktop (2026-12-02)
+
+El titular autorizo auditoria/mejoras de la cadena pyw -> launcher -> bootstrap -> host -> delivery/PostgreSQL/Uvicorn -> payload, conservando acta42 y protegidos. Posteriormente autorizo explicitamente actividad tecnica inevitable de iniciar/cerrar PG propio y STOP IPC de la instancia activa solo tras verificar identidad; no DDL/DML, captura administrativa, migracion, instalador, keygen cliente o commit. Resultados fuera del perfil; configuracion/TLS/checkpoints JSON/DPAPI se compararon por SHA256 antes/despues. Esta autorizacion no se reutiliza como permiso general de operacion.
+
+### Hallazgos Y Cambios
+
+1. **I/O de inventario:** rglob + plain_path por archivo repetia sondeos de padres/.git y stat. scandir sin seguir enlaces obtiene metadata una vez por entrada; rechaza reparse points/junctions, Git anidado, archivos especiales, rutas inseguras, colisiones y archivos adicionales. SHA256 por bloques de1MiB permite cancelacion por bloque sin cambiar hashes. Comparacion inicial sobre7160 archivos: verify_bundle30481 ->11134ms, inventarios identicos. No se omite ningun archivo del inventario.
+2. **Verificaciones repetidas:** activate_bundle, configure_installed y plan_transition hacian tres inventarios completos; ZIP/firma se repetian ante una copia identica de la clave publica durable. OpeningVerification reutiliza solo dentro del proceso/apertura con comprobacion de metadata del arbol y de entradas del artefacto; identidad publica distinta invalida. No se persiste cache ni se transmite como autoridad al host. El host verifica independientemente firma/ZIP y arbol completo antes de backend; VerifiedDistribution liga la recepcion al directorio y detecta cambios antes de evitar verify_directory/firma consecutivos en delivery. Entrada CLI independiente conserva verificacion completa; una huella suelta no es recepcion valida.
+3. **ACL:** no habia una normalizacion DACL recursiva, sino repeticion de chequeos de padres durante el inventario. ensure_private comprueba la DACL existente y solo repara la ruta privada si no cumple; no reescribe ACL correctas ni padres/binarios. DPAPI/estado/TLS mantienen sus fronteras de validacion; las dos lecturas de bootstrap sellado y validaciones TLS independientes se conservan.
+4. **UI/instancia:** pyw verifica la entrada minima del launcher antes de importar; inventario completo/firma/site se ejecutan tras reservar la instancia y mostrar splash. Preflight pesado va a un trabajador, con callbacks Tk en hilo UI para upgrade; atiende foco/STOP y cancelacion. STARTING/RUNNING secundarios enfocan y terminan sin dialogo de cierre; CLOSING/STOP_PENDING esperan con limite y reutilizan la ventana de espera al adquirir. Registro IPC atomico; un mutex existente cuyo IPC aun no se publico no se inventa como STOP_PENDING. Recepcion ready durante cierre se descarta; control_lock/stop_requested evita crear un host despues de cancelarlo. Pruebas de foco/error/STOP usan event loop simulado e hilos reales; no afirmar verificacion visual nativa de todos esos cruces.
+5. **Sondeos Windows:** connect IPv4/IPv6 gastaba unos2s por puerto vacio. GetExtendedTcpTable de listeners IPv4/IPv6 evita conexiones; si la API falla, mantiene fallback acotado. La salud HTTPS con localhost intentaba IPv6 antes de servidor IPv4: conexion fija a127.0.0.1 mantiene SNI/hostname localhost, CA/CERT_REQUIRED, identidad y no redirects/proxy. Socket fallido se cierra; no cambia TLS remoto o PostgreSQL ni la compatibilidad TLS acotada del acta42.
+6. **Cierre:** se conserva STOP privado -> Uvicorn2s/force_exit solo HTTP -> dispose -> pg_ctl fast/wait de PG propio verificado. Dispose final se conserva por el camino HTTP forzado; no se elimina una guarda de limpieza por ahorrar0-1ms. No force-kill de PG ni borrar PID. STOP_PENDING conserva el bloqueo y exige revision, no se considera cierre sano.
+7. **Bytecode:** prepare_payload genera pyc CHECKED_HASH reproducible con dfile relativo estable, registra derived_bytecode en runtime-inventory y hashes en SBOM/offline-manifest/ancla. Se valida antes de site y el cliente conserva -B/PYTHONDONTWRITEBYTECODE: lee caches precompiladas, no escribe en arbol instalado. Precompilacion activada para payloads nuevos; --no-precompile-bytecode permite excluirla explicitamente. El ZIP/backend firmado sigue sin pyc: no se altera su contrato ni las revisiones. No se precompilo ni modifico el runtime instalado.
+
+### Comparacion Real Antes Y Despues
+
+Baseline exacto de esta evidencia:7e025ef1c52f53a9a12451f110f41edcf9ec66dc. Para repetir despues de otro commit, usar --baseline-ref con esa referencia; el perfilador la transmite a los dos interpretes. --stop-existing solo se utiliza con nueva autorizacion explicita de STOP cooperativo y tras comprobar identidad, nunca como permiso permanente.
+
+[Perfilador reproducible](../packaging/desktop_profile.py): baseline HEAD de acta42 y codigo actual sobre los mismos archivos firmados/configuracion/CA/BD; launcher y host en interpretes nuevos separados. Solo salud, sin login humano, navegador ni instalador. Normalizacion del perfil sustituida por comprobaciones sin escritura durante el perfilado; logs Uvicorn no van al perfil. PG puede escribir archivos tecnicos por la autorizacion explicita. Baseline primero, optimizado despues: cache SO/antivirus/carga de maquina influyen; una pareja no es percentil ni SLA. Los tiempos de funciones son inclusivos y no deben sumarse con subtareas o etapas acumuladas.
+
+| Etapa / medida en ms | Antes | Despues |
+| --- | ---: | ---: |
+| Pipeline instrumentado hasta ready, sin GUI |135821|30981|
+| Preflight launcher total |101015|14726|
+| verify_bundle, total de llamadas |93832 (3)|8633 (1)|
+| ZIP/firma en preflight, total |3743 (2)|2026 (1)|
+| configure_installed, inclusivo |42489|2263|
+| plan_transition, inclusivo |20003|1064|
+| load_config por llamada |1|0-1|
+| Host hasta ready |31879|15364|
+| verify_release / arbol firmado |5768|1771|
+| Imports backend frios, perfilados separadamente |11419|10104|
+| Estado, DPAPI inicial y sondeo hasta runtime-build, delta |2250|130|
+| read_bootstrap inicial |130|119|
+| Sondeo HTTP libre |2018|3|
+| Runtime-build hasta HTTP_START, delta |7386|2039|
+| verify_directory consecutivo |3508|No repetido; recepcion comprobada|
+| read_bootstrap de runtime_app |106|115|
+| runtime_app, inclusivo |2022|1818|
+| ensure_started PG, inclusivo |1227|1004|
+| postgres --version |160|68|
+| pg_ctl status |125|113|
+| pg_ctl start |827|697|
+| HTTP_START hasta READY, delta |5056|1099|
+| Validacion TLS local de readiness |374|502|
+| Handshake/liveness/readiness, inclusivo |4474|376|
+| STOP -> HTTP detenido |171|144|
+| Pool final dispose |0|1|
+| PG stop verificado, total |238|246|
+
+Reduccion del pipeline en este par:77.2%; host51.8%. Frente a acta42, host15364ms contra52441ms y preflight14726ms contra231880ms, pero las mediciones historicas no eran un doble clic completo ni se obtuvieron bajo la misma carga; no sumar ni vender esos cocientes como benchmark controlado. Una comparacion intermedia de un solo proceso dio60279 ->31456ms; se reemplazo como referencia por la de dos procesos para incluir imports del host en su frontera correcta. READY implica live/ready200 y coincidencia de instancia/manifiesto; no acredita tiempo de pintura o primera interaccion de Angular. Tk, foco visual nativo, creacion de ventana Chromium y render/login humanos quedan para piloto UI separado; no se fabrican milisegundos de etapas no ejecutadas.
+
+Evidencia temporal privada: ocote-desktop-profile-t1l8ouoh/results.json, ramas before/after y logs; comparacion intermedia en ocote-desktop-profile-x8v1f_hr. Ambas ramas retornaron0, emitieron ready y dejaron HTTP libre; hashes de config/TLS/checkpoints iguales. No snapshot integral de filas ni prueba de recuperacion off-host por estas consultas de salud. Origen conocido/sellado no se migro ni inicializo; no se reabrieron fases cerradas.
+
+### Evaluacion Real De Bytecode
+
+Dos copias temporales de site-packages del runtime aprobado, app.main del backend firmado, tres interpretes nuevos -I/-S/-B por modo. Fuentes:9537/7496/8123ms, mediana8123; CHECKED_HASH:2579/2359/2397ms, mediana2397, reduccion70.5%. Inventario de copias24944ms/5072 archivos frente24915ms/8431; variabilidad/caches impiden afirmar coste nulo por archivo extra. Compilacion de3359 caches74701ms solo en build; contenido e inventario deterministas entre rutas distintas comprobados. Evidencia ocote-bytecode-evaluation-ok4x8fr2/evaluation.json; copias source/compiled retiradas tras medir, JSON conservado. Esta ganancia no se suma al pipeline30981ms: el piloto instalado no tiene las caches nuevas.
+
+### Gates Y Limites
+
+Ruff backend desktop packaging, pytest desktop/packaging168 aprobadas/4 advertencias/32.42s, pip check y git diff --check aprobados. Payload sintetico fisico con bytecode/inventarios/imports comprobados y plantilla real compilada con ISCC7; EXE temporal no ejecutado. Regresiones STARTING/RUNNING silenciosos, espera/cancelacion de cierre, foco/STOP en preflight, recepcion invalida/cambios, firma/site, TCP nativo/fallback, SNI/hostname, ACL sin reescritura y bytecode reproducible; PG de tests con dobles, mediciones reales separadas. Scripts/, revisiones0001-0012, logos y ambos locks intactos; sin commit/keygen cliente/EXE instalado ni cambios de configuracion/TLS/negocio. Nuevos cambios necesitan entrega coherente; no reutilizar EXE/cache anterior. Persisten imports backend de~10s y variacion de inventario por SO/antivirus; no se desactiva antivirus ni se omiten firmas para acelerar. Cruces GUI/instalador reales, fallo de alimentacion/host bloqueado y latencia percentil siguen sin homologacion por estos gates.
+
 ## 42. Reapertura TLS Python313 Y Readiness Diagnosticable (2026-12-02)
 
 El titular reporto instalacion/configuracion correctas y timeout al reabrir tras llegar al login. Cierre anterior completo: HTTP2303ms/pool1ms/PG2206ms; AuthlibDeprecationWarning/WinError10054/CancelledError de cierre no prueban fallo de BD. Causa de reapertura confirmada offline: Python3.13 activa VERIFY_X509_STRICT y los certificados desktop legados no tienen AKI del servidor/SKI de CA. OpenSSL verify -x509_strict devuelve errores85/86; Uvicorn arrancaba, pero el host ocultaba el rechazo TLS y agotaba120s sin emitir ready. No era huella de manifiesto distinta: ambos lados usan el mismo JSON canonico.

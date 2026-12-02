@@ -4,14 +4,33 @@ import json
 import os
 import shutil
 import ssl
+import stat
 import sys
 import zipfile
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+_cancellation = ContextVar("desktop_inventory_cancellation", default=None)
+
+
+@contextmanager
+def cancellable_inventory(event):
+    token = _cancellation.set(event)
+    try:
+        yield
+    finally:
+        _cancellation.reset(token)
+
+
+def check_cancelled():
+    event = _cancellation.get()
+    if event is not None and event.is_set():
+        raise ValueError("DESKTOP_START_CANCELLED")
 
 
 def canonical(value):
@@ -20,7 +39,13 @@ def canonical(value):
 
 def digest(path):
     with Path(path).open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        checksum = hashlib.sha256()
+        while True:
+            check_cancelled()
+            block = stream.read(1024 * 1024)
+            if not block:
+                return checksum.hexdigest()
+            checksum.update(block)
 
 
 def plain_path(path):
@@ -60,12 +85,32 @@ def relative_path(name):
 def tree_files(root):
     root = plain_path(Path(root).absolute())
     result = {}
-    for path in root.rglob("*"):
-        plain_path(path)
-        if path.is_file():
-            name = path.relative_to(root).as_posix()
-            relative_path(name)
-            result[name] = {"bytes": path.stat().st_size, "sha256": digest(path)}
+    pending = [(root, "")]
+    while pending:
+        directory, prefix = pending.pop()
+        with os.scandir(directory) as entries:
+            names = set()
+            for entry in entries:
+                check_cancelled()
+                name = prefix + entry.name
+                relative_path(name)
+                folded = entry.name.casefold()
+                if folded in names:
+                    raise ValueError("DESKTOP_CASE_COLLISION")
+                names.add(folded)
+                if folded == ".git":
+                    raise ValueError("DESKTOP_REPOSITORY_REJECTED")
+                metadata = entry.stat(follow_symlinks=False)
+                if (stat.S_ISLNK(metadata.st_mode)
+                        or getattr(metadata, "st_file_attributes", 0) & 0x400):
+                    raise ValueError("DESKTOP_PATH_REJECTED")
+                path = Path(entry.path)
+                if stat.S_ISDIR(metadata.st_mode):
+                    pending.append((path, name + "/"))
+                elif stat.S_ISREG(metadata.st_mode):
+                    result[name] = {"bytes": metadata.st_size, "sha256": digest(path)}
+                else:
+                    raise ValueError("DESKTOP_PATH_REJECTED")
     if len({name.casefold() for name in result}) != len(result):
         raise ValueError("DESKTOP_CASE_COLLISION")
     return result
@@ -151,16 +196,93 @@ def verify_bundle(directory):
     return manifest
 
 
-def activate_bundle(directory):
+def verify_launcher(directory):
+    directory = plain_path(Path(directory).absolute())
+    path = directory / "offline-manifest.json"
+    if digest(path) != (directory / "desktop/offline-anchor.sha256").read_text().strip():
+        raise ValueError("DESKTOP_BOOTSTRAP_INTEGRITY")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if manifest.get("format") != "ocote-desktop-offline-v1":
+        raise ValueError("DESKTOP_BOOTSTRAP_INTEGRITY")
+    for name in ("desktop/bootstrap.py", "desktop/launcher.py"):
+        source = plain_path(directory / name)
+        expected = manifest["files"][name]
+        if source.stat().st_size != expected["bytes"] or digest(source) != expected["sha256"]:
+            raise ValueError("DESKTOP_BOOTSTRAP_INTEGRITY")
+
+
+class OpeningVerification:
+    def __init__(self, directory):
+        self.directory = Path(directory).absolute()
+        self.snapshot = self._snapshot()
+        self.manifest = verify_bundle(self.directory)
+        if self._snapshot() != self.snapshot:
+            raise ValueError("DESKTOP_OPENING_CHANGED")
+        self.artifacts = {}
+
+    def _snapshot(self):
+        plain_path(self.directory)
+        values = {}
+        for parent, directories, files in os.walk(self.directory, followlinks=False):
+            for name in directories + files:
+                check_cancelled()
+                path = Path(parent) / name
+                metadata = path.lstat()
+                if (stat.S_ISLNK(metadata.st_mode)
+                        or getattr(metadata, "st_file_attributes", 0) & 0x400):
+                    raise ValueError("DESKTOP_PATH_REJECTED")
+                values[str(path)] = (
+                    metadata.st_ino, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns,
+                )
+        return values
+
+    def bundle(self, directory):
+        if Path(directory).absolute() != self.directory:
+            return verify_bundle(directory)
+        if self._snapshot() != self.snapshot:
+            raise ValueError("DESKTOP_OPENING_CHANGED")
+        return self.manifest
+
+    def artifact(self, artifact, signature, public):
+        paths = tuple(Path(path).absolute() for path in (artifact, signature, public))
+        for path in paths:
+            plain_path(path)
+        metadata = [path.stat() for path in paths[:2]]
+        stamps = tuple((item.st_size, item.st_mtime_ns, item.st_ctime_ns, item.st_ino)
+                       for item in metadata)
+        key = (paths[:2], stamps, hashlib.sha256(paths[2].read_bytes()).hexdigest())
+        if key not in self.artifacts:
+            self.artifacts[key] = verify_artifact(*paths)
+        return self.artifacts[key]
+
+
+class VerifiedDistribution:
+    def __init__(self, directory, manifest_hash):
+        self.directory = plain_path(Path(directory).absolute())
+        self.manifest_hash = manifest_hash
+        self.snapshot = OpeningVerification._snapshot(self)
+
+    def check(self, directory):
+        if (Path(directory).absolute() != self.directory
+                or OpeningVerification._snapshot(self) != self.snapshot):
+            raise ValueError("DESKTOP_OPENING_CHANGED")
+        return self.manifest_hash
+
+
+def activate_bundle(directory, *, opening=None):
     import site
     import sys
 
     directory = Path(directory).absolute()
-    verify_bundle(directory)
+    opening = opening or OpeningVerification(directory)
+    opening.bundle(directory)
     sys.path.append(str(directory / "python/Lib/site-packages"))
     delivery = directory / "delivery"
-    verify_artifact(delivery / "release.zip", delivery / "release.zip.sig", delivery / "public.pem")
+    opening.artifact(
+        delivery / "release.zip", delivery / "release.zip.sig", delivery / "public.pem"
+    )
     site.main()
+    return opening
 
 
 def _windows_directory(path, create, *, repair=False):
@@ -331,6 +453,20 @@ def normalize_private(path):
     return path
 
 
+def ensure_private(path):
+    path = plain_path(Path(path).absolute())
+    try:
+        if os.name == "nt":
+            _windows_directory(path, False)
+        elif path.stat().st_mode & 0o077:
+            raise ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
+    except ValueError as error:
+        if str(error) != "DESKTOP_PRIVATE_DIRECTORY_REJECTED":
+            raise
+        normalize_private(path)
+    return path
+
+
 def normalize_profile(base):
     base = normal_directory(base)
     desktop = normal_directory(base / "desktop")
@@ -348,7 +484,7 @@ def normalize_profile(base):
     if config.exists():
         targets.append(config)
     for target in targets:
-        normalize_private(target)
+        ensure_private(target)
     return base
 
 
@@ -718,10 +854,12 @@ def trust_current_user_ca(directory, *, consent=False):
     return True
 
 
-def configure_installed(bundle, base, *, update_sealed=None):
+def configure_installed(bundle, base, *, update_sealed=None, opening=None):
     bundle, base = Path(bundle).absolute(), Path(base).absolute()
     startup_check("PRIVATE_DATA_ACL", lambda: normalize_profile(base))
-    manifest = startup_check("RUNTIME_INVENTORY", lambda: verify_bundle(bundle))
+    manifest = startup_check("RUNTIME_INVENTORY", lambda: (
+        opening.bundle(bundle) if opening is not None else verify_bundle(bundle)
+    ))
     home = base / "desktop-installation"
     state, tls, config = home / "state", home / "tls", base / "desktop-config.json"
     if config.exists():
@@ -742,7 +880,9 @@ def configure_installed(bundle, base, *, update_sealed=None):
             startup_check("TLS_VERIFY", lambda: validate_tls(tls))
         from managed_update import commit_transition, plan_transition
 
-        plan = startup_check("APP_MANIFEST", lambda: plan_transition(bundle, base, config))
+        plan = startup_check("APP_MANIFEST", lambda: plan_transition(
+            bundle, base, config, opening=opening
+        ))
         if plan is not None:
             if plan["sealed"]:
                 if update_sealed is None:
