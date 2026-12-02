@@ -248,12 +248,57 @@ def test_bootstrap_extracts_only_verified_release_and_checks_reuse(
         bootstrap.prepare_release(artifact, signature, public, tmp_path / "versions")
 
 
+def tls_handshake(tls, context, *, hostname="localhost"):
+    import socket
+    import ssl
+    import threading
+
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(str(tls / "server.crt"), str(tls / "server.key"))
+    errors = []
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        listener.settimeout(3)
+
+        def handshake():
+            try:
+                connection, _address = listener.accept()
+                with connection, server_context.wrap_socket(connection, server_side=True) as secure:
+                    secure.sendall(b"ok")
+            except (OSError, ValueError) as error:
+                errors.append(error)
+
+        worker = threading.Thread(target=handshake)
+        worker.start()
+        try:
+            with socket.create_connection(listener.getsockname(), timeout=3) as connection:
+                with context.wrap_socket(connection, server_hostname=hostname) as secure:
+                    assert secure.recv(2) == b"ok"
+        finally:
+            worker.join(timeout=4)
+        assert not worker.is_alive()
+        assert not errors
+
+
 def test_bootstrap_tls_is_distinct_valid_and_never_rotated_silently(bootstrap, tmp_path):
+    import ssl
     from datetime import UTC, datetime, timedelta
+
+    from cryptography import x509
 
     tls = tmp_path / "tls"
     bootstrap.prepare_tls(tls)
     ca = bootstrap.validate_tls(tls)
+    server_certificate = x509.load_pem_x509_certificate((tls / "server.crt").read_bytes())
+    assert server_certificate.extensions.get_extension_for_class(
+        x509.AuthorityKeyIdentifier
+    ).value.key_identifier == ca.extensions.get_extension_for_class(
+        x509.SubjectKeyIdentifier
+    ).value.digest
+    context = ssl.create_default_context(cafile=str(tls / "ca.crt"))
+    assert context.verify_flags & ssl.VERIFY_X509_STRICT
+    tls_handshake(tls, context)
     assert (tls / "ca.crt").read_bytes() != (tls / "server.crt").read_bytes()
     before = bootstrap.tree_files(tls)
     bootstrap.prepare_tls(tls)
@@ -261,6 +306,68 @@ def test_bootstrap_tls_is_distinct_valid_and_never_rotated_silently(bootstrap, t
     with pytest.raises(ValueError, match="TLS_REJECTED"):
         bootstrap.validate_tls(tls, now=datetime.now(UTC) + timedelta(days=400))
     assert ca.extensions
+
+
+@pytest.mark.parametrize("case", [
+    "local", "external", "hostname", "foreign_signature", "noncritical",
+])
+def test_legacy_tls_compatibility_is_local_and_preserves_certificates(
+    bootstrap, desktop, tmp_path, monkeypatch, case
+):
+    import ssl
+
+    from cryptography import x509
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    tls = tmp_path / ("external-tls" if case == "external" else "OCOTE/desktop-installation/tls")
+    original = x509.CertificateBuilder.add_extension
+
+    def legacy_extension(builder, extension, critical):
+        if isinstance(extension, (x509.SubjectKeyIdentifier, x509.AuthorityKeyIdentifier)):
+            return builder
+        if isinstance(extension, x509.KeyUsage) and not extension.key_cert_sign:
+            return builder
+        if case == "noncritical" and isinstance(extension, x509.BasicConstraints):
+            critical = False
+        return original(builder, extension, critical)
+
+    with monkeypatch.context() as legacy:
+        legacy.setattr(x509.CertificateBuilder, "add_extension", legacy_extension)
+        bootstrap.prepare_tls(tls)
+    if case == "foreign_signature":
+        other = tmp_path / "other-tls"
+        bootstrap.prepare_tls(other)
+        for name in ("server.crt", "server.key"):
+            (tls / name).write_bytes((other / name).read_bytes())
+    values = local_values(tmp_path)
+    values["local"].update({
+        "ca_file": str(tls / "ca.crt"), "tls_certificate": str(tls / "server.crt"),
+        "tls_key": str(tls / "server.key"),
+    })
+    config = desktop.Configuration.parse(values)
+    before = bootstrap.tree_files(tls)
+    if case == "foreign_signature":
+        with pytest.raises(bootstrap.StartupError) as error:
+            bootstrap.runtime_tls_context(config)
+        assert error.value.stage == "TLS_VERIFY"
+    else:
+        strict = ssl.create_default_context(cafile=str(tls / "ca.crt"))
+        with pytest.raises(ssl.SSLCertVerificationError):
+            tls_handshake(tls, strict)
+        context = bootstrap.runtime_tls_context(config)
+        assert context.verify_mode == ssl.CERT_REQUIRED
+        assert context.check_hostname
+        if case in {"external", "noncritical"}:
+            assert context.verify_flags & ssl.VERIFY_X509_STRICT
+        else:
+            assert not context.verify_flags & ssl.VERIFY_X509_STRICT
+        if case in {"external", "hostname", "noncritical"}:
+            with pytest.raises(ssl.SSLCertVerificationError):
+                tls_handshake(tls, context, hostname="wrong.example" if case == "hostname"
+                              else "localhost")
+        else:
+            tls_handshake(tls, context)
+    assert bootstrap.tree_files(tls) == before
 
 
 def test_bootstrap_rejects_partial_tls_without_generating_secrets(bootstrap, tmp_path):
@@ -1243,10 +1350,12 @@ def test_host_stop_closes_server_then_owned_postgres(
     root.mkdir()
     started = threading.Event()
     order = []
+    stop_requested_at = []
 
     class Input:
         def __iter__(self):
             assert started.wait(5)
+            stop_requested_at.append(time.monotonic())
             yield "STOP\n"
 
     class Server:
@@ -1290,13 +1399,13 @@ def test_host_stop_closes_server_then_owned_postgres(
     monkeypatch.setattr(uvicorn, "Config", lambda *_args, **options: options)
     monkeypatch.setattr(uvicorn, "Server", Server)
     monkeypatch.setattr(delivery, "logging_profile", lambda *_args: {})
-    before = time.monotonic()
     if pool_failure:
         with pytest.raises(RuntimeError, match="pool failure"):
             host.run(config)
     else:
         host.run(config)
-    assert time.monotonic() - before < 3
+    assert len(stop_requested_at) == 1
+    assert time.monotonic() - stop_requested_at[0] < 3
     assert order == ["http_stopped", "db_disposed", "postgres_stopped"]
     owner.close.assert_called_once()
     engine.dispose.assert_called_once()
@@ -1309,6 +1418,214 @@ def test_host_stop_closes_server_then_owned_postgres(
         for name in ("http_stop_ms", "db_dispose_ms", "pg_stop_ms"):
             assert name in output
         assert ('"phase": "http_forced"' in output) is keep_alive
+
+
+@pytest.mark.parametrize("instance,manifest,code", [
+    ("other-instance", "signed-manifest", "RUNTIME_INSTANCE_MISMATCH"),
+    ("sealed-instance", "other-manifest", "RUNTIME_MANIFEST_MISMATCH"),
+    ("sealed-instance", "signed-manifest", None),
+])
+def test_runtime_readiness_requires_sealed_identity(
+    host, desktop, tmp_path, monkeypatch, instance, manifest, code
+):
+    import io
+    from types import SimpleNamespace
+
+    config = desktop.Configuration.parse(local_values(tmp_path))
+    live, ready = MagicMock(), MagicMock()
+    live.__enter__.return_value = SimpleNamespace(
+        status=200, read=io.BytesIO(b'{"status":"alive"}').read
+    )
+    ready.__enter__.return_value = SimpleNamespace(
+        status=200, read=io.BytesIO(b'{"status":"ready"}').read,
+        headers={"X-OCOTE-Instance": instance, "X-OCOTE-Manifest": manifest},
+    )
+    opener = MagicMock()
+    opener.open.side_effect = [live, ready]
+    monkeypatch.setattr(host.ssl, "create_default_context", MagicMock())
+    monkeypatch.setattr(host.urllib.request, "build_opener", lambda *_args: opener)
+    monitor = {"instance": "sealed-instance", "health_token": "private-monitor-token"}
+    if code is None:
+        assert host.runtime_identity(config, monitor, "signed-manifest")
+    else:
+        with pytest.raises(host.DesktopError) as error:
+            host.runtime_identity(config, monitor, "signed-manifest")
+        assert error.value.code == code
+        assert "private-monitor-token" not in str(error.value)
+
+
+@pytest.mark.parametrize("kind,code,retry,stage", [
+    ("certificate", "TLS_VERIFY_FAILED", False, "TLS_VERIFY"),
+    ("forbidden", "HEALTH_AUTH_REJECTED", False, "HEALTH_READY"),
+    ("unavailable", "HEALTH_READY_UNAVAILABLE", True, "HEALTH_READY"),
+    ("connection", "HEALTH_CONNECTION_PENDING", True, "HEALTH_READY"),
+    ("json", "HEALTH_RESPONSE_INVALID", False, "HEALTH_READY"),
+])
+def test_readiness_failure_does_not_hide_permanent_errors(host, kind, code, retry, stage):
+    import ssl
+    import urllib.error
+
+    errors = {
+        "certificate": urllib.error.URLError(ssl.SSLCertVerificationError("private detail")),
+        "forbidden": urllib.error.HTTPError("https://localhost", 403, "private detail", {}, None),
+        "unavailable": urllib.error.HTTPError("https://localhost", 503, "private detail", {}, None),
+        "connection": urllib.error.URLError(ConnectionRefusedError("private detail")),
+        "json": ValueError("private detail"),
+    }
+    result = host.readiness_failure(errors[kind])
+    assert result == (code, retry, stage)
+    assert "private detail" not in str(result)
+
+
+@pytest.mark.parametrize("failure", ["auth", "tls", "identity", "transient"])
+def test_sealed_host_reports_readiness_failure_or_recovers(
+    host, desktop, tmp_path, monkeypatch, capsys, failure
+):
+    import json
+    import ssl
+    import threading
+    import urllib.error
+    from types import SimpleNamespace
+
+    import bootstrap
+    import uvicorn
+
+    from tools import delivery, delivery_runtime
+
+    config = desktop.Configuration.parse(local_values(tmp_path))
+    root = tmp_path / "release"
+    root.mkdir()
+    finished = threading.Event()
+    controllers = []
+    owner = MagicMock(record=None)
+    app = SimpleNamespace(state=SimpleNamespace(runtime=None))
+    errors = {
+        "auth": urllib.error.HTTPError("https://localhost", 403, "private detail", {}, None),
+        "tls": urllib.error.URLError(ssl.SSLCertVerificationError("private detail")),
+        "identity": host.DesktopError("RUNTIME_INSTANCE_MISMATCH", "private detail"),
+        "transient": urllib.error.HTTPError("https://localhost", 503, "private detail", {}, None),
+    }
+    identity = MagicMock(side_effect=[errors[failure], True])
+
+    class Input:
+        def __iter__(self):
+            controllers.append(threading.current_thread())
+            assert finished.wait(5)
+            yield "STOP\n"
+
+    class Server:
+        def __init__(self, _options):
+            self.started = False
+            self.should_exit = False
+            self.force_exit = False
+
+        def run(self):
+            self.started = True
+            waiting = threading.Event()
+            for _attempt in range(300):
+                if self.should_exit:
+                    finished.set()
+                    return
+                if failure == "transient" and identity.call_count == 2:
+                    finished.set()
+                waiting.wait(0.01)
+            raise AssertionError("Readiness did not finish cooperatively")
+
+    monkeypatch.setattr(bootstrap, "installation_state", lambda *_args, **_kwargs: "SEALED")
+    monkeypatch.setattr(host, "verify_release", lambda _config: (root, "signed-manifest"))
+    monkeypatch.setattr(delivery_runtime, "read_bootstrap", lambda _state: {
+        "auth_origin": config.origin, "instance": "sealed-instance",
+        "health_token": "private token",
+    })
+    monkeypatch.setattr(host, "runtime_identity", identity)
+    monkeypatch.setattr(host, "runtime_tls_context", lambda _config: SimpleNamespace(
+        verify_flags=ssl.VERIFY_X509_STRICT,
+    ))
+    monkeypatch.setattr(host, "OwnedPostgres", lambda: owner)
+    monkeypatch.setitem(sys.modules, "launcher", desktop)
+    monkeypatch.setattr(desktop, "port_open", lambda _port: False)
+    monkeypatch.setattr(host.sys, "stdin", Input())
+    monkeypatch.setattr(uvicorn, "Config", lambda *_args, **options: options)
+    monkeypatch.setattr(uvicorn, "Server", Server)
+    monkeypatch.setattr(delivery, "start_server", lambda _arguments: uvicorn.run(app))
+    host.run(config)
+    for controller in controllers:
+        controller.join(timeout=1)
+        assert not controller.is_alive()
+    owner.close.assert_called_once()
+    output = capsys.readouterr().out
+    messages = [json.loads(line) for line in output.splitlines()]
+    assert "private detail" not in output
+    assert "private token" not in output
+    assert any(message.get("phase") == "complete" for message in messages)
+    if failure == "transient":
+        assert identity.call_count == 2
+        assert any(message.get("event") == "ready" for message in messages)
+        assert not any(message.get("event") == "error" for message in messages)
+    else:
+        assert identity.call_count == 1
+        assert not any(message.get("event") == "ready" for message in messages)
+        assert any(message.get("event") == "error" for message in messages)
+
+
+def test_launcher_rejects_readiness_error_without_waiting_for_host_exit(
+    desktop, tmp_path, monkeypatch
+):
+    import json
+
+    import bootstrap
+
+    config = desktop.Configuration.parse(local_values(tmp_path))
+    for name, value in config.local.items():
+        if name != "state_directory":
+            path = Path(value)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+    session = desktop.RuntimeSession(config, tmp_path / "config", tmp_path / "log")
+    process = MagicMock()
+    process.poll.return_value = None
+    process.stdout = [json.dumps({
+        "event": "error", "stage": "TLS_VERIFY", "code": "TLS_VERIFY_FAILED",
+    })]
+    monkeypatch.setattr(bootstrap, "installation_state", lambda *_args, **_kwargs: "SEALED")
+    monkeypatch.setattr(desktop, "port_open", lambda _port: False)
+    monkeypatch.setattr(desktop, "silent_process", lambda *_args, **_kwargs: process)
+    reader = MagicMock()
+    reader.start.side_effect = session._read
+    monkeypatch.setattr(desktop.threading, "Thread", lambda **_kwargs: reader)
+    session.ready = MagicMock()
+    with pytest.raises(desktop.DesktopError) as error:
+        session.start()
+    assert error.value.code == "TLS_VERIFY_FAILED"
+    session.ready.wait.assert_not_called()
+    process.poll.assert_not_called()
+    process.terminate.assert_not_called()
+    process.kill.assert_not_called()
+    session.log.close()
+
+
+def test_launcher_records_only_safe_startup_diagnostics(desktop, tmp_path):
+    import io
+    import json
+    from types import SimpleNamespace
+
+    session = desktop.RuntimeSession(
+        desktop.Configuration.parse(local_values(tmp_path)), tmp_path / "config", tmp_path / "log"
+    )
+    session.log = io.StringIO()
+    session.process = SimpleNamespace(stdout=[json.dumps({
+        "event": "startup", "stage": "HEALTH_READY", "code": "HEALTH_READY_UNAVAILABLE",
+        "elapsed_ms": 1200, "health_token": "private detail",
+    }), json.dumps({
+        "event": "startup", "stage": "TLS_VERIFY", "code": "private detail", "elapsed_ms": -1,
+    })])
+    session._read()
+    assert session.startup_stage == "TLS_VERIFY"
+    assert session.startup_code is None
+    assert "HEALTH_READY_UNAVAILABLE" in session.log.getvalue()
+    assert '"elapsed_ms": 1200' in session.log.getvalue()
+    assert "private detail" not in session.log.getvalue()
+    assert '"elapsed_ms": -1' not in session.log.getvalue()
 
 
 def test_missing_owned_pg_pid_skips_stop_without_waiting(host, tmp_path, monkeypatch):

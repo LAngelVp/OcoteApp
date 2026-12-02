@@ -520,6 +520,75 @@ def validate_tls(directory, now=None):
     return ca
 
 
+def runtime_tls_context(config):
+    import ipaddress
+    from uuid import UUID
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, ExtensionOID, NameOID
+
+    local = config.local
+    context = ssl.create_default_context(cafile=local["ca_file"])
+    directory = Path(os.environ.get("LOCALAPPDATA", "")) / "OCOTE/desktop-installation/tls"
+    expected = {
+        "ca_file": directory / "ca.crt",
+        "tls_certificate": directory / "server.crt",
+        "tls_key": directory / "server.key",
+    }
+    if config.mode != "local" or any(
+        Path(local[name]).absolute() != path.absolute() for name, path in expected.items()
+    ):
+        return context
+    ca = startup_check("TLS_VERIFY", lambda: validate_tls(directory))
+    server = x509.load_pem_x509_certificate(expected["tls_certificate"].read_bytes())
+    if {item.oid for item in ca.extensions} != {
+        ExtensionOID.BASIC_CONSTRAINTS, ExtensionOID.KEY_USAGE,
+    } or {item.oid for item in server.extensions} != {
+        ExtensionOID.BASIC_CONSTRAINTS, ExtensionOID.SUBJECT_ALTERNATIVE_NAME,
+        ExtensionOID.EXTENDED_KEY_USAGE,
+    }:
+        return context
+    names = ca.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+    prefix = "OCOTE Desktop CA "
+    if len(names) != 1 or not names[0].value.startswith(prefix):
+        return context
+    suffix = names[0].value[len(prefix):]
+    try:
+        legacy_name = len(suffix) == 32 and UUID(suffix).hex == suffix
+    except ValueError:
+        legacy_name = False
+    if not legacy_name:
+        return context
+    ca_key, server_key = ca.public_key(), server.public_key()
+    constraints = ca.extensions.get_extension_for_class(x509.BasicConstraints)
+    usage = ca.extensions.get_extension_for_class(x509.KeyUsage)
+    server_constraints = server.extensions.get_extension_for_class(x509.BasicConstraints)
+    san = server.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+    purpose = server.extensions.get_extension_for_class(x509.ExtendedKeyUsage)
+    if (
+        not isinstance(ca_key, rsa.RSAPublicKey) or ca_key.key_size != 3072
+        or not isinstance(server_key, rsa.RSAPublicKey) or server_key.key_size != 3072
+        or ca.signature_hash_algorithm.name != "sha256"
+        or server.signature_hash_algorithm.name != "sha256"
+        or len(ca.subject) != 1
+        or server.subject != x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+        or not constraints.critical or constraints.value.path_length != 0
+        or not server_constraints.critical or server_constraints.value.path_length is not None
+        or san.critical or purpose.critical
+        or purpose.value != x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH])
+        or not usage.critical
+        or usage.value != x509.KeyUsage(False, False, False, False, False, True, True, False, False)
+        or san.value != x509.SubjectAlternativeName([
+            x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+            x509.IPAddress(ipaddress.ip_address("::1")),
+        ])
+    ):
+        return context
+    context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+    return context
+
+
 def prepare_tls(directory):
     import ipaddress
 
@@ -552,6 +621,13 @@ def prepare_tls(directory):
             x509.KeyUsage(False, False, False, False, False, True, True, False, False),
             critical=True,
         )
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(authority_key.public_key()), critical=False
+        )
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(authority_key.public_key()),
+            critical=False,
+        )
         .sign(authority_key, hashes.SHA256())
     )
     server = (
@@ -563,6 +639,17 @@ def prepare_tls(directory):
         .not_valid_before(now - timedelta(minutes=5))
         .not_valid_after(now + timedelta(days=397))
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(True, False, True, False, False, False, False, False, False),
+            critical=True,
+        )
+        .add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(server_key.public_key()), critical=False
+        )
+        .add_extension(
+            x509.AuthorityKeyIdentifier.from_issuer_public_key(authority_key.public_key()),
+            critical=False,
+        )
         .add_extension(
             x509.SubjectAlternativeName(
                 [

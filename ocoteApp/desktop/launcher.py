@@ -235,6 +235,8 @@ class RuntimeSession:
         self.progress = "starting"
         self.reader = None
         self.allow_maintenance = False
+        self.startup_stage = "RUNTIME_START"
+        self.startup_code = None
         self.close_timings = {}
         self.setup_code = None
         self.setup_expires_at = None
@@ -315,7 +317,11 @@ class RuntimeSession:
         self.reader.start()
         deadline = time.monotonic() + self.config.startup_timeout
         while time.monotonic() < deadline:
+            if self.failure is not None:
+                raise self.failure
             if self.ready.wait(0.1):
+                if self.failure is not None:
+                    raise self.failure
                 self.lifecycle.transition("RUNNING")
                 return "started"
             if self.process.poll() is not None:
@@ -328,7 +334,9 @@ class RuntimeSession:
                 )
         raise DesktopError(
             "START_TIMEOUT",
-            "OCOTE no quedo listo dentro del tiempo configurado. Se solicito su cierre seguro.",
+            "OCOTE no quedo listo dentro del tiempo configurado ("
+            + self.startup_stage + (":" + self.startup_code if self.startup_code else "")
+            + "). Se solicito su cierre seguro.",
         )
 
     def _read(self):
@@ -338,6 +346,28 @@ class RuntimeSession:
             except ValueError:
                 continue
             self.messages.append(message.get("event", "unknown"))
+            if message.get("event") == "startup" and message.get("stage") in {
+                "APP_MANIFEST", "RUNTIME_IMPORTS", "STATE_CLASSIFICATION", "RUNTIME_BUILD",
+                "HTTP_START", "TLS_VERIFY", "HEALTH_READY", "READY",
+            }:
+                self.startup_stage = message["stage"]
+                code = message.get("code")
+                self.startup_code = code if isinstance(code, str) and code in {
+                    "HEALTH_AUTH_REJECTED", "HEALTH_READY_UNAVAILABLE", "HEALTH_HTTP_REJECTED",
+                    "TLS_VERIFY_FAILED", "TLS_HANDSHAKE_FAILED", "TLS_CA_MISSING",
+                    "HEALTH_RESPONSE_INVALID", "HEALTH_CONNECTION_PENDING",
+                    "HEALTH_LIVE_REJECTED", "HEALTH_READY_REJECTED",
+                    "RUNTIME_INSTANCE_MISMATCH", "RUNTIME_MANIFEST_MISMATCH",
+                    "TLS_PROFILE_REJECTED", "TLS_LEGACY_LOCAL",
+                } else None
+                diagnostic = {"stage": self.startup_stage, "code": self.startup_code}
+                elapsed = message.get("elapsed_ms")
+                if (isinstance(elapsed, (int, float)) and not isinstance(elapsed, bool)
+                        and math.isfinite(elapsed) and elapsed >= 0):
+                    diagnostic["elapsed_ms"] = elapsed
+                if self.log is not None and not self.log.closed:
+                    self.log.write("DESKTOP_START:" + json.dumps(diagnostic) + "\n")
+                    self.log.flush()
             if message.get("event") == "error":
                 code = message.get("code", "RUNTIME_FAILED")
                 if not isinstance(code, str) or not code.replace("_", "").isalnum():
@@ -352,7 +382,7 @@ class RuntimeSession:
                     stage = message.get("stage", "RUNTIME_START")
                     if stage not in {
                         "APP_MANIFEST", "RUNTIME_INVENTORY", "STATE_CLASSIFICATION", "TLS_VERIFY",
-                        "CONFIG_INVALID", "PRIVATE_DATA_ACL", "RUNTIME_START",
+                        "CONFIG_INVALID", "PRIVATE_DATA_ACL", "RUNTIME_START", "HEALTH_READY",
                     }:
                         stage = "RUNTIME_START"
                     self.log.write("DESKTOP_UNAVAILABLE:" + stage + ":" + code + "\n")

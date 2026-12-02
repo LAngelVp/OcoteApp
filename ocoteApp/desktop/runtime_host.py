@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import zipfile
 from contextlib import contextmanager
@@ -25,6 +26,7 @@ DesktopError, NoRedirect, load_config = (
     launcher.NoRedirect,
     launcher.load_config,
 )
+runtime_tls_context = importlib.import_module("bootstrap").runtime_tls_context
 
 
 @contextmanager
@@ -218,25 +220,49 @@ def lifecycle_event(phase, **metrics):
     print(json.dumps({"event": "lifecycle", "phase": phase, **metrics}), flush=True)
 
 
-def runtime_identity(config, bootstrap, manifest_hash):
-    context = ssl.create_default_context(cafile=config.local["ca_file"])
+def readiness_failure(error):
+    if getattr(error, "stage", None) == "TLS_VERIFY":
+        return "TLS_PROFILE_REJECTED", False, "TLS_VERIFY"
+    if isinstance(error, DesktopError):
+        return error.code, False, "HEALTH_READY"
+    if isinstance(error, urllib.error.HTTPError):
+        if error.code in {401, 403}:
+            return "HEALTH_AUTH_REJECTED", False, "HEALTH_READY"
+        if 500 <= error.code < 600:
+            return "HEALTH_READY_UNAVAILABLE", True, "HEALTH_READY"
+        return "HEALTH_HTTP_REJECTED", False, "HEALTH_READY"
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "TLS_VERIFY_FAILED", False, "TLS_VERIFY"
+    if isinstance(reason, ssl.SSLError):
+        return "TLS_HANDSHAKE_FAILED", False, "TLS_VERIFY"
+    if isinstance(reason, FileNotFoundError):
+        return "TLS_CA_MISSING", False, "TLS_VERIFY"
+    if isinstance(reason, ValueError):
+        return "HEALTH_RESPONSE_INVALID", False, "HEALTH_READY"
+    return "HEALTH_CONNECTION_PENDING", True, "HEALTH_READY"
+
+
+def runtime_identity(config, bootstrap, manifest_hash, *, context=None):
+    context = context if context is not None else runtime_tls_context(config)
     opener = urllib.request.build_opener(
         urllib.request.ProxyHandler({}), NoRedirect(), urllib.request.HTTPSHandler(context=context)
     )
     with opener.open(config.origin + "/api/v1/health/live", timeout=3) as response:
         if response.status != 200 or json.loads(response.read(4096)) != {"status": "alive"}:
-            return False
+            raise DesktopError("HEALTH_LIVE_REJECTED", "La comprobacion de salud no coincide.")
     request = urllib.request.Request(
         config.origin + "/api/v1/health/ready",
         headers={"X-Health-Token": bootstrap["health_token"]},
     )
     with opener.open(request, timeout=3) as response:
-        return (
-            response.status == 200
-            and json.loads(response.read(4096)) == {"status": "ready"}
-            and response.headers.get("X-OCOTE-Instance") == bootstrap["instance"]
-            and response.headers.get("X-OCOTE-Manifest") == manifest_hash
-        )
+        if response.status != 200 or json.loads(response.read(4096)) != {"status": "ready"}:
+            raise DesktopError("HEALTH_READY_REJECTED", "La instalacion no esta lista.")
+        if response.headers.get("X-OCOTE-Instance") != bootstrap["instance"]:
+            raise DesktopError("RUNTIME_INSTANCE_MISMATCH", "La instancia no coincide.")
+        if response.headers.get("X-OCOTE-Manifest") != manifest_hash:
+            raise DesktopError("RUNTIME_MANIFEST_MISMATCH", "El manifiesto no coincide.")
+        return True
 
 
 def setup_application(root, state, origin, monitor):
@@ -278,8 +304,18 @@ def setup_application(root, state, origin, monitor):
 def run(config, check_running=False, allow_maintenance=False):
     from bootstrap import startup_check
 
+    startup_started = time.monotonic()
+
+    def startup_event(stage, code=None):
+        print(json.dumps({
+            "event": "startup", "stage": stage, "code": code,
+            "elapsed_ms": round((time.monotonic() - startup_started) * 1000),
+        }), flush=True)
+
+    startup_event("APP_MANIFEST")
     root, manifest_hash = startup_check("APP_MANIFEST", lambda: verify_release(config))
     sys.path.insert(0, str(root / "backend"))
+    startup_event("RUNTIME_IMPORTS")
     import uvicorn
     from app.services import portable_postgres
     from tools.delivery import dispose_application, logging_profile, pairing_event, start_server
@@ -288,6 +324,7 @@ def run(config, check_running=False, allow_maintenance=False):
     from bootstrap import installation_state
 
     state = Path(config.local["state_directory"])
+    startup_event("STATE_CLASSIFICATION")
     phase = startup_check("STATE_CLASSIFICATION", lambda: installation_state(
         state, allow_maintenance=allow_maintenance
     ))
@@ -348,18 +385,37 @@ def run(config, check_running=False, allow_maintenance=False):
         applications.append(app)
         if stop.is_set():
             return
+        startup_event("HTTP_START")
 
         def ready():
+            last_failure = None
+            tls_context = None
             while not stop.wait(0.2):
+                if not server.started:
+                    continue
                 try:
-                    if server.started and setup is not None:
+                    if setup is not None:
                         print(json.dumps(pairing_event(setup)), flush=True)
                         return
-                    if server.started and runtime_identity(config, monitor, manifest_hash):
+                    if tls_context is None:
+                        tls_context = runtime_tls_context(config)
+                        if not tls_context.verify_flags & ssl.VERIFY_X509_STRICT:
+                            startup_event("TLS_VERIFY", "TLS_LEGACY_LOCAL")
+                    if runtime_identity(config, monitor, manifest_hash, context=tls_context):
+                        startup_event("READY")
                         print('{"event":"ready"}', flush=True)
                         return
-                except (OSError, ValueError):
-                    continue
+                except (DesktopError, OSError, ValueError) as error:
+                    code, retry, stage = readiness_failure(error)
+                    if code != last_failure:
+                        startup_event(stage, code)
+                        last_failure = code
+                    if not retry:
+                        print(json.dumps({
+                            "event": "error", "stage": stage, "code": code,
+                        }), flush=True)
+                        server.should_exit = True
+                        return
 
         threading.Thread(target=ready, daemon=True).start()
         try:
@@ -374,6 +430,7 @@ def run(config, check_running=False, allow_maintenance=False):
     uvicorn.run = serve
     threading.Thread(target=control, daemon=True).start()
     try:
+        startup_event("RUNTIME_BUILD")
         with observe_postgres(owned, portable_postgres):
             if phase in {"NEW", "PREPARED"}:
                 if phase == "PREPARED":
