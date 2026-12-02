@@ -296,7 +296,23 @@ def atomic_json(path, value):
         temporary.unlink(missing_ok=True)
 
 
-def installation_state(directory):
+class StartupError(ValueError):
+    def __init__(self, stage):
+        self.stage = stage
+        super().__init__("DESKTOP_UNAVAILABLE:" + stage)
+
+
+def startup_check(stage, action):
+    try:
+        return action()
+    except Exception as error:
+        if getattr(error, "code", None):
+            error.stage = stage
+            raise
+        raise StartupError(stage) from None
+
+
+def installation_state(directory, *, allow_maintenance=False):
     directory = Path(directory)
     if any(path.is_symlink() or path.is_junction() for path in (directory, *directory.parents)):
         raise ValueError("DESKTOP_STATE_LINKED")
@@ -305,18 +321,57 @@ def installation_state(directory):
     if not directory.is_dir() or any(
         (directory / name).exists()
         for name in (
-            "maintenance.json",
-            "installing.json",
             "local-failure.json",
         )
     ):
         raise ValueError("DESKTOP_RECOVERY_REQUIRED")
+    if (directory / "maintenance.json").exists() and not allow_maintenance:
+        raise ValueError("DESKTOP_RECOVERY_REQUIRED")
     sealed = directory / "sealed.json"
     if not sealed.is_file():
+        entries = list(directory.iterdir())
+        markers = [path for path in entries if path.name in {"prepared.json", "paired.json"}]
+        if (not (directory / "maintenance.json").exists() and markers
+                and all(path.is_file() and path.name in {
+                    "prepared.json", "paired.json", "desktop-runtime.log",
+                } for path in entries)):
+            for path in markers:
+                plain_path(path.absolute())
+                value = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(value, dict) or value.get("state") != path.stem:
+                    raise ValueError("DESKTOP_RECOVERY_REQUIRED")
+            return "PREPARED"
         raise ValueError("DESKTOP_RECOVERY_REQUIRED")
-    if not isinstance(json.loads(sealed.read_text(encoding="utf-8")), dict):
+    plain_path(sealed.absolute())
+    receipt = json.loads(sealed.read_text(encoding="utf-8"))
+    if not isinstance(receipt, dict):
         raise ValueError("DESKTOP_STATE_INVALID")
+    checkpoint = directory / "installing.json"
+    if checkpoint.exists():
+        plain_path(checkpoint.absolute())
+        installing = json.loads(checkpoint.read_text(encoding="utf-8"))
+        if (
+            not isinstance(installing, dict)
+            or receipt.get("state") != "sealed"
+            or installing.get("state") != "installing"
+            or not receipt.get("instance") or not receipt.get("request_id")
+            or not receipt.get("head")
+            or installing.get("instance") != receipt["instance"]
+            or installing.get("request_id") != receipt["request_id"]
+            or installing.get("target") != receipt["head"]
+        ):
+            raise ValueError("DESKTOP_RECOVERY_REQUIRED")
     return "SEALED"
+
+
+def reopen_prepared_state(directory):
+    directory = Path(directory).absolute()
+    if installation_state(directory) != "PREPARED":
+        raise ValueError("DESKTOP_RECOVERY_REQUIRED")
+    private_directory(directory.parent)
+    archive = directory.with_name("setup-reopen-" + uuid4().hex)
+    directory.rename(archive)
+    return archive
 
 
 def prepare_release(artifact, signature, public_key, versions):
@@ -355,6 +410,8 @@ def validate_tls(directory, now=None):
     from cryptography.x509.oid import ExtendedKeyUsageOID
 
     directory = plain_path(Path(directory).absolute())
+    if not directory.is_dir():
+        raise ValueError("DESKTOP_TLS_REQUIRED")
     private_directory(directory)
     ca = x509.load_pem_x509_certificate((directory / "ca.crt").read_bytes())
     server = x509.load_pem_x509_certificate((directory / "server.crt").read_bytes())
@@ -502,21 +559,45 @@ def trust_current_user_ca(directory, *, consent=False):
     return True
 
 
-def configure_installed(bundle, base):
+def configure_installed(bundle, base, *, update_sealed=None):
     bundle, base = Path(bundle).absolute(), Path(base).absolute()
-    manifest = verify_bundle(bundle)
+    manifest = startup_check("RUNTIME_INVENTORY", lambda: verify_bundle(bundle))
     home = base / "desktop-installation"
     state, tls, config = home / "state", home / "tls", base / "desktop-config.json"
     if config.exists():
-        plain_path(config)
-        existing = json.loads(config.read_text(encoding="utf-8"))
+        startup_check("CONFIG_INVALID", lambda: plain_path(config))
+        existing = startup_check("CONFIG_INVALID", lambda: json.loads(
+            config.read_text(encoding="utf-8")
+        ))
         if existing.get("mode") == "remote":
             return config, False
-        installation_state(Path(existing["local"]["state_directory"]))
+        from launcher import Configuration
+
+        startup_check("CONFIG_INVALID", lambda: Configuration.parse(existing))
+        selected_state = Path(existing["local"]["state_directory"])
+        startup_check("STATE_CLASSIFICATION", lambda: installation_state(selected_state))
         if (home / "bootstrap.pending.json").exists():
-            raise ValueError("DESKTOP_RECOVERY_REQUIRED")
+            raise StartupError("STATE_CLASSIFICATION")
         if Path(existing["local"]["tls_key"]).parent == tls:
-            validate_tls(tls)
+            startup_check("TLS_VERIFY", lambda: validate_tls(tls))
+        from managed_update import commit_transition, plan_transition
+
+        plan = startup_check("APP_MANIFEST", lambda: plan_transition(bundle, base, config))
+        if plan is not None:
+            if plan["sealed"]:
+                if update_sealed is None:
+                    from launcher import DesktopError
+
+                    raise DesktopError("UPGRADE_REQUIRED", "Se requiere actualizar antes de abrir.")
+                plan["verified_reopening"] = update_sealed(plan)
+            commit_transition(plan)
+        phase = startup_check("STATE_CLASSIFICATION", lambda: installation_state(selected_state))
+        if phase == "PREPARED":
+            from launcher import Configuration, port_open
+
+            if selected_state != state or port_open(Configuration.parse(existing).port):
+                raise StartupError("STATE_CLASSIFICATION")
+            startup_check("STATE_CLASSIFICATION", lambda: reopen_prepared_state(selected_state))
         return config, False
     installation_state(state)
     if (home / "bootstrap.pending.json").exists():
@@ -547,4 +628,7 @@ def configure_installed(bundle, base):
     atomic_json(config, {"mode": "local", "url": "https://localhost:8443", "local": values})
     atomic_json(home / "bootstrap.json", {"format": manifest["format"], "release": str(release)})
     (home / "bootstrap.pending.json").unlink()
+    from managed_update import remember_binding
+
+    remember_binding(bundle, base, config)
     return config, True

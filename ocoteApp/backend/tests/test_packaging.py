@@ -107,6 +107,60 @@ def test_existing_inputs_require_force_without_writes(release_tools, tmp_path, m
     assert marker.read_bytes() == b"original inputs"
 
 
+def test_desktop_update_delegates_to_verified_upgrade_and_reopen(tmp_path, monkeypatch):
+    import json
+    from uuid import uuid4
+
+    from tools import delivery_desktop
+
+    state = tmp_path / "state"
+    identity = str(uuid4())
+    config = SimpleNamespace(origin="https://localhost:8443", local={
+        "state_directory": str(state), "release_directory": str(tmp_path / "release"),
+        "artifact": str(tmp_path / "app.zip"), "signature": str(tmp_path / "app.sig"),
+        "public_key": str(tmp_path / "pub.pem"), "ca_file": str(tmp_path / "ca.crt"),
+    })
+    (tmp_path / "app.zip").write_bytes(b"synthetic artifact")
+    sealed = {
+        "instance": identity, "auth_origin": config.origin,
+        "connection": {"mode": "local", "host": "127.0.0.1", "approved_address": "127.0.0.1",
+                       "port": 5432, "database": "ocoteAppDatabase",
+                       "runtime_role": "ocote_runtime", "migrator_role": "ocote_migrador",
+                       "sslmode": "disable", "ca_pem": "", "runtime_password": "sealed-old"},
+        "portable_postgres": {"data_directory": str(state / "postgres-data"), "port": 5432},
+    }
+    monkeypatch.setattr(
+        delivery_desktop, "read_bootstrap", lambda _state: json.loads(json.dumps(sealed))
+    )
+    monkeypatch.setattr(delivery_desktop, "verify_directory", lambda _root: None)
+    digest = delivery_desktop.sha((tmp_path / "app.zip").read_bytes())
+    monkeypatch.setattr(delivery_desktop, "verify_signature", lambda *_args: {"zip_sha256": digest})
+    upgrade = MagicMock(return_value={"state": "verified_pending_reopening"})
+    reopening = MagicMock(return_value={"state": "reopened"})
+    monkeypatch.setattr(delivery_desktop, "upgrade", upgrade)
+    monkeypatch.setattr(delivery_desktop, "reopen", reopening)
+    owner = MagicMock()
+    credentials = {"operator": "Synthetic operator", "runtime_password": "runtime-secret",
+                   "migrator_password": "migrator-secret"}
+    evidence = tmp_path / "evidence"
+    delivery_desktop.desktop_update(config, evidence, credentials, owner)
+    owner.observe.assert_called_once()
+    assert upgrade.call_args.kwargs["restore_database"].startswith("ocote_f2_restore_")
+    assert len(upgrade.call_args.kwargs["restore_database"].removeprefix("ocote_f2_restore_")) == 32
+    assert upgrade.call_args.kwargs["maintenance"] == state / "maintenance.json"
+    delivery_desktop.desktop_update(config, evidence, credentials, owner, reopening=True)
+    assert reopening.call_args.kwargs["expected_instance"] == identity
+    assert reopening.call_args.kwargs["receipt"] == evidence / "complete.json"
+
+
+def test_desktop_upgrade_helper_is_in_signed_package_inventory():
+    import inspect
+
+    from tools import delivery
+
+    assert '"delivery_desktop.py"' in inspect.getsource(delivery.inventory)
+
+
 def test_render_checks_python_before_decoding_the_payload(release_tools, tmp_path):
     public = public_key(tmp_path / "approved.pem")
     output = tmp_path / "ocote-web-instalar.cmd"

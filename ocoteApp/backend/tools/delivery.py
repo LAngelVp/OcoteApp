@@ -124,6 +124,7 @@ def inventory(root, build, postgres_dir=None):
                 "delivery.py",
                 "delivery_runtime.py",
                 "delivery_upgrade.py",
+                "delivery_desktop.py",
                 "delivery_security.py",
                 "delivery_sbom.py",
                 "delivery_operations.py",
@@ -177,11 +178,16 @@ def inventory(root, build, postgres_dir=None):
     return values
 
 
-def package(root, build, destination, postgres_dir=None):
+def package(root, build, destination, postgres_dir=None, *, application_version=None):
+    if application_version is not None:
+        from packaging.version import Version
+
+        Version(application_version)
     values = inventory(root, build, postgres_dir)
     manifest = {
         "format": 1,
         "application": "OCOTE",
+        "application_version": application_version,
         "target": "windows-x64",
         "python": "3.13.12",
         "postgresql_major": 18,
@@ -398,6 +404,7 @@ def main():
     pack.add_argument("--build", type=Path, default=ROOT / "dist/ocote-app/browser")
     pack.add_argument("--output", type=Path, required=True)
     pack.add_argument("--postgres-dir", type=Path)
+    pack.add_argument("--application-version")
     check = commands.add_parser("verify")
     check.add_argument("artifact", type=Path)
     keys = commands.add_parser("keygen")
@@ -460,7 +467,10 @@ def main():
     reopening.add_argument("--execute", action="store_true", required=True)
     arguments = parser.parse_args()
     if arguments.action == "package":
-        result = package(ROOT, arguments.build, arguments.output, arguments.postgres_dir)
+        result = package(
+            ROOT, arguments.build, arguments.output, arguments.postgres_dir,
+            application_version=arguments.application_version,
+        )
         print(
             json.dumps(
                 {

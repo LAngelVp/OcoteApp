@@ -271,17 +271,18 @@ def setup_application(root, state, origin, monitor):
     return app, setup
 
 
-def run(config, check_running=False):
+def run(config, check_running=False, allow_maintenance=False):
     root, manifest_hash = verify_release(config)
     sys.path.insert(0, str(root / "backend"))
     import uvicorn
     from app.services import portable_postgres
-    from bootstrap import installation_state
     from tools.delivery import dispose_application, logging_profile, pairing_event, start_server
     from tools.delivery_runtime import read_bootstrap
 
+    from bootstrap import installation_state
+
     state = Path(config.local["state_directory"])
-    phase = installation_state(state)
+    phase = installation_state(state, allow_maintenance=allow_maintenance)
     monitor = {}
     if phase == "SEALED":
         bootstrap = read_bootstrap(state)
@@ -366,7 +367,11 @@ def run(config, check_running=False):
     threading.Thread(target=control, daemon=True).start()
     try:
         with observe_postgres(owned, portable_postgres):
-            if phase == "NEW":
+            if phase in {"NEW", "PREPARED"}:
+                if phase == "PREPARED":
+                    from bootstrap import reopen_prepared_state
+
+                    reopen_prepared_state(state)
                 app, setup = setup_application(root, state, config.origin, monitor)
                 serve(
                     app,
@@ -427,14 +432,42 @@ def run(config, check_running=False):
         lifecycle_event("complete", **timings)
 
 
+def update_from_stdin(config, evidence, reopening=False):
+    root, _manifest_hash = verify_release(config)
+    sys.path.insert(0, str(root / "backend"))
+    from tools.delivery_desktop import desktop_update
+
+    text = sys.stdin.read(32769)
+    if len(text) > 32768:
+        raise ValueError("Private input too large")
+    credentials = json.loads(text)
+    owner = OwnedPostgres()
+    try:
+        desktop_update(config, evidence, credentials, owner, reopening=reopening)
+    finally:
+        credentials.clear()
+        owner.close()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--check-running", action="store_true")
+    parser.add_argument("--maintenance-runtime", action="store_true")
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--upgrade", action="store_true")
+    operation.add_argument("--reopen", action="store_true")
+    parser.add_argument("--evidence", type=Path)
     arguments = parser.parse_args()
     try:
         with hidden_native_children():
-            run(load_config(arguments.config), arguments.check_running)
+            config = load_config(arguments.config)
+            if arguments.upgrade or arguments.reopen:
+                if arguments.evidence is None:
+                    raise ValueError("New evidence directory required")
+                update_from_stdin(config, arguments.evidence, arguments.reopen)
+            else:
+                run(config, arguments.check_running, arguments.maintenance_runtime)
     except Exception as error:
         code = getattr(error, "code", "DESKTOP_RUNTIME_FAILED")
         allowed = {

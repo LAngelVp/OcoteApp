@@ -152,11 +152,13 @@ def load_config(path):
 
 
 def runtime_environment():
-    return {
+    values = {
         name: value
         for name, value in os.environ.items()
         if not name.upper().startswith(("PG", "PYTHON"))
     }
+    values["PYTHONDONTWRITEBYTECODE"] = "1"
+    return values
 
 
 def silent_process(arguments, **options):
@@ -228,6 +230,7 @@ class RuntimeSession:
         self.stop_requested = False
         self.progress = "starting"
         self.reader = None
+        self.allow_maintenance = False
         self.close_timings = {}
         self.setup_code = None
         self.setup_expires_at = None
@@ -241,7 +244,8 @@ class RuntimeSession:
     def entry_url(self):
         return (
             self.config.origin + "/instalacion"
-            if self.setup_mode or self.setup_code else self.config.url
+            if self.setup_mode or self.setup_code
+            else self.config.origin + "/login" if self.config.mode == "local" else self.config.url
         )
 
     @property
@@ -261,16 +265,20 @@ class RuntimeSession:
             "--config",
             str(self.config_path),
         ]
-        return command + (["--check-running"] if check else [])
+        return command + (["--check-running"] if check else []) + (
+            ["--maintenance-runtime"] if self.allow_maintenance else []
+        )
 
-    def start(self):
+    def start(self, *, allow_maintenance=False):
         if self.config.mode == "remote":
             self.lifecycle.transition("RUNNING")
             return "remote"
         from bootstrap import installation_state
 
+        self.allow_maintenance = allow_maintenance
         try:
-            installation_state(Path(self.config.local["state_directory"]))
+            state = Path(self.config.local["state_directory"])
+            installation_state(state, allow_maintenance=allow_maintenance)
         except (ValueError, OSError):
             raise DesktopError(
                 "DESKTOP_RECOVERY_REQUIRED",
@@ -1014,6 +1022,22 @@ def configure(root, config_path, private):
     return result[0] if result else None
 
 
+def installer_active():
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.OpenMutexW.restype = ctypes.c_void_p
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel.OpenMutexW(0x00100000, False, "Local\\OCOTE-Desktop-Installer")
+    if handle:
+        kernel.CloseHandle(handle)
+        return True
+    if ctypes.get_last_error() not in {0, 2}:
+        return True
+    return False
+
+
 def main():
     import tkinter as tk
     from tkinter import messagebox, ttk
@@ -1025,6 +1049,7 @@ def main():
         root.iconbitmap(default=str(icon))
     session = browser = instance = None
     log_path = None
+    startup_stage = "PROFILE_PERMISSIONS"
     try:
         if os.name != "nt" or not os.environ.get("LOCALAPPDATA"):
             raise DesktopError(
@@ -1035,6 +1060,8 @@ def main():
         private = base / "desktop"
         private_directory(private)
         log_path = private / "launcher.log"
+        if installer_active():
+            raise DesktopError("INSTALLER_ACTIVE", "Termina el instalador antes de abrir OCOTE.")
         config_path = base / "desktop-config.json"
         instance = SingleInstance(private / "instance.json")
         application_lifecycle = Lifecycle()
@@ -1044,8 +1071,12 @@ def main():
         bundle = Path(__file__).resolve().parent.parent
         if (bundle / "desktop/offline-anchor.sha256").is_file():
             from bootstrap import configure_installed, trust_current_user_ca
+            from managed_update import guided_upgrade
 
-            config_path, created = configure_installed(bundle, base)
+            startup_stage = "RUNTIME_INVENTORY"
+            config_path, created = configure_installed(
+                bundle, base, update_sealed=lambda plan: guided_upgrade(root, plan)
+            )
             if created or "--trust-ca" in __import__("sys").argv:
                 candidate = load_config(config_path)
                 if candidate.mode == "local":
@@ -1057,6 +1088,7 @@ def main():
                         parent=root,
                     )
                     trust_current_user_ca(Path(candidate.local["ca_file"]).parent, consent=consent)
+        startup_stage = "CONFIG_INVALID"
         config = (
             configure(root, config_path, private)
             if not config_path.exists() or "--configure" in __import__("sys").argv
@@ -1064,6 +1096,7 @@ def main():
         )
         if config is None:
             return
+        startup_stage = "BROWSER_RESOLVE"
         executable = browser_executable(config.browser)
         splash = tk.Toplevel(root)
         splash.title("OCOTE")
@@ -1238,6 +1271,7 @@ def main():
                     log.write(
                         error.code if isinstance(error, DesktopError) else "DESKTOP_UNAVAILABLE"
                     )
+                    log.write(":" + getattr(error, "stage", startup_stage))
                     log.write("\n")
                 message += "\n\nLog privado: " + str(log_path)
             except OSError:

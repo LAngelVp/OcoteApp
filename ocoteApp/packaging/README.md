@@ -1,5 +1,9 @@
 # Empaquetado OCOTE
 
+**Version y actualizacion desktop:** package ahora firma application_version; estos scripts pasan la version exacta automaticamente. El launcher compara carpeta/version firmada y ancla durable previa, no acepta downgrade ni ZIP antiguo renombrado. Igual version solo mismo artefacto para reparar binarios. Ver [recorrido desktop](../desktop/README.md#cambiar-de-version-sin-perder-estado) y [acta38](../docs/03-estado-actual-y-roadmap.md#38-revinculacion-y-actualizacion-gestionada-de-desktop-2026-12-02). El ZIP incluye delivery_desktop.py para ejecutar upgrade/reopen desde el nuevo release verificado; no se empaquetan credenciales.
+
+Inno usa AppId/accesos por version y bloquea procesos gestionados antes de instalar/desinstalar. No actualiza datos por copiar el EXE: el asistente del primer arranque ejecuta el protocolo de release cuando hay sellado. Una salida o cache creada antes de estos cambios necesita otra version y gates nuevos; no editar su manifiesto o ancla para reutilizarla. Ruff.toml de esta carpeta extiende la politica backend existente, no agrega deps ni cambia locks.
+
 Esta carpeta es la fuente versionada de las herramientas. OCOTE-Releases solo guarda insumos,
 trabajo de construccion y entregables; borrarla no elimina los scripts. No contiene Python,
 wheels, EXE, certificados ni claves. No modifica scripts/, migraciones, logos o locks.

@@ -350,6 +350,7 @@ def artifact_inputs(version, public, private, commit):
     artifact, signature = cache / name, cache / (name + ".sig")
     execute([python, "-B", "-m", "tools.delivery", "package", "--build",
              "dist/ocote-app/browser", "--postgres-dir", "database/postgres",
+             "--application-version", version.removeprefix("v"),
              "--output", artifact])
     execute([python, "-B", "-m", "tools.delivery", "sign", artifact,
              "--private-key", private, "--signature", signature])

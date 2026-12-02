@@ -65,10 +65,59 @@ def test_bootstrap_blocks_partial_state_without_repairing_it(bootstrap, tmp_path
     assert list(state.iterdir()) == before
 
 
+def test_bootstrap_accepts_only_matching_completed_installation_checkpoint(bootstrap, tmp_path):
+    import json
+
+    sealed = {"state": "sealed", "instance": "synthetic-instance",
+              "request_id": "synthetic-request", "head": "20261130_0012"}
+    checkpoint = {"state": "installing", "instance": sealed["instance"],
+                  "request_id": sealed["request_id"], "target": sealed["head"]}
+    (tmp_path / "sealed.json").write_text(json.dumps(sealed))
+    (tmp_path / "installing.json").write_text(json.dumps(checkpoint))
+    (tmp_path / "prepared.json").write_text("{}")
+    (tmp_path / "paired.json").write_text("{}")
+    (tmp_path / "desktop-runtime.log").write_text("synthetic closed runtime")
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    assert bootstrap.installation_state(tmp_path) == "SEALED"
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+    checkpoint["request_id"] = "another-attempt"
+    (tmp_path / "installing.json").write_text(json.dumps(checkpoint))
+    with pytest.raises(ValueError, match="RECOVERY_REQUIRED"):
+        bootstrap.installation_state(tmp_path)
+
+
 def test_bootstrap_recognizes_sealed_state_without_rewriting_it(bootstrap, tmp_path):
     (tmp_path / "sealed.json").write_text("{}")
     assert bootstrap.installation_state(tmp_path) == "SEALED"
     assert (tmp_path / "sealed.json").read_text() == "{}"
+
+
+def test_prepared_reopen_archives_only_ephemeral_state_and_refuses_pgdata(bootstrap, tmp_path):
+    home = bootstrap.private_directory(tmp_path / "private-profile")
+    state = home / "state"
+    bootstrap.private_directory(state)
+    (state / "prepared.json").write_text('{"state":"prepared"}')
+    (state / "paired.json").write_text('{"state":"paired"}')
+    (state / "desktop-runtime.log").write_text("synthetic setup closed")
+    assert bootstrap.installation_state(state) == "PREPARED"
+    archive = bootstrap.reopen_prepared_state(state)
+    assert not state.exists() and (archive / "prepared.json").is_file()
+    bootstrap.private_directory(state)
+    (state / "prepared.json").write_text('{"state":"prepared"}')
+    (state / "postgres-data").mkdir()
+    with pytest.raises(ValueError):
+        bootstrap.reopen_prepared_state(state)
+    assert state.exists() and (state / "postgres-data").is_dir()
+
+
+def test_startup_diagnostics_include_stage_without_exception_content(bootstrap):
+    def invalid():
+        raise ValueError("synthetic-password-never-log")
+
+    with pytest.raises(bootstrap.StartupError) as error:
+        bootstrap.startup_check("STATE_CLASSIFICATION", invalid)
+    assert str(error.value) == "DESKTOP_UNAVAILABLE:STATE_CLASSIFICATION"
+    assert "synthetic-password" not in str(error.value)
 
 
 @pytest.fixture
@@ -81,7 +130,8 @@ def signed_delivery(bootstrap, tmp_path):
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-    def create(name="example.txt", extra_files=None, python_version="3.13.12"):
+    def create(name="example.txt", extra_files=None, python_version="3.13.12",
+               application_version=None, signing_key=None):
         artifact, signature, public = (
             tmp_path / item for item in ("app.zip", "app.sig", "pub.pem")
         )
@@ -89,6 +139,7 @@ def signed_delivery(bootstrap, tmp_path):
         files = {name: content, **(extra_files or {})}
         manifest = {
             "application": "OCOTE",
+            "application_version": application_version,
             "format": 1,
             "python": python_version,
             "files": {
@@ -100,7 +151,7 @@ def signed_delivery(bootstrap, tmp_path):
             archive.writestr("manifest.json", bootstrap.canonical(manifest))
             for name, value in files.items():
                 archive.writestr(name, value)
-        key = Ed25519PrivateKey.generate()
+        key = signing_key or Ed25519PrivateKey.generate()
         public.write_bytes(
             key.public_key().public_bytes(
                 serialization.Encoding.PEM,
@@ -390,6 +441,7 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
                 "synthetic_package-1.0.dist-info/licenses/LICENSE.txt,,\n"
             )
 
+    actual_run = offline_builder.subprocess.run
     monkeypatch.setattr(offline_builder.subprocess, "run", process)
     bundle = offline_builder.prepare(
         artifact,
@@ -411,6 +463,57 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
     assert created and set(values.local) == desktop.LOCAL_FIELDS
     assert not Path(values.local["state_directory"]).exists()
     assert bootstrap.configure_installed(bundle, base) == (config, False)
+    monkeypatch.setattr(offline_builder.subprocess, "run", actual_run)
+    monkeypatch.setattr(desktop, "port_open", lambda _port: False)
+    child = MagicMock(returncode=0)
+    child.poll.return_value = None
+    child.stdout = []
+    monkeypatch.setattr(desktop, "silent_process", lambda *_args, **_kwargs: child)
+    first = desktop.RuntimeSession(values, config, base / "first-launch.log")
+    first.setup_mode = True
+    first.ready.set()
+    assert first.start() == "started" and first.entry_url.endswith("/instalacion")
+    from uuid import uuid4
+
+    from app.core.vault import OSSealedFile
+    from app.services.installation import Setup
+    from tools.delivery_runtime import read_bootstrap
+
+    state = Path(values.local["state_directory"])
+    setup = Setup(state, values.origin, legacy_paths=())
+    setup.pair()
+    request_id = str(uuid4())
+    instance = str(setup.identity)
+    checkpoint = {"state": "installing", "instance": instance,
+                  "request_id": request_id, "target": "20261130_0012"}
+    seal = {"state": "sealed", "instance": instance,
+            "request_id": request_id, "head": "20261130_0012"}
+    (state / "installing.json").write_bytes(bootstrap.canonical(checkpoint))
+    OSSealedFile(state / "bootstrap.dpapi", setup.identity).create(bootstrap.canonical({
+        "state": "sealed", "instance": instance, "auth_origin": values.origin,
+        "connection": {"runtime_password": "synthetic-sealed-password"},
+    }))
+    (state / "sealed.json").write_bytes(bootstrap.canonical(seal))
+    (state / "desktop-runtime.log").write_text("synthetic clean close")
+    (state / "postgres-data").mkdir()
+    (state / "postgres-data/PG_VERSION").write_text("18")
+    before_config = config.read_bytes()
+    tls_directory = Path(values.local["ca_file"]).parent
+    before_tls = {path.name: path.read_bytes() for path in tls_directory.iterdir()}
+    first.close()
+    child.stdin.write.assert_called_once_with("STOP\n")
+    assert first.closed and read_bootstrap(state)["instance"] == instance
+    assert bootstrap.configure_installed(bundle, base) == (config, False)
+    second = desktop.RuntimeSession(desktop.load_config(config), config, base / "second-launch.log")
+    second.ready.set()
+    assert second.start() == "started" and second.entry_url.endswith("/login")
+    second.close()
+    assert config.read_bytes() == before_config
+    assert {path.name: path.read_bytes() for path in tls_directory.iterdir()} == before_tls
+    assert (state / "installing.json").read_bytes() == bootstrap.canonical(checkpoint)
+    assert bootstrap.installation_state(state) == "SEALED"
+    assert not list((bundle / "python").rglob("*.pyc"))
+    assert not list(Path(values.local["release_directory"]).rglob("*.pyc"))
     import site
 
     monkeypatch.setattr(sys, "path", list(sys.path))
@@ -1109,6 +1212,219 @@ def test_host_port_race_is_rejected_before_setup_or_postgres(host, desktop, tmp_
         host.run(config)
     setup.assert_not_called()
     owner.assert_not_called()
+
+
+@pytest.fixture
+def managed_transition(desktop, signed_delivery, tmp_path, monkeypatch):
+    import importlib
+    import shutil
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    managed = importlib.import_module("managed_update")
+    boot = managed.bootstrap
+    programs = tmp_path / "Programs/OCOTE Desktop"
+    previous, current = programs / "1.2.0-rc4", programs / "1.2.0-rc5"
+    key = Ed25519PrivateKey.generate()
+    for bundle in (previous, current):
+        artifact, signature, public = signed_delivery(
+            application_version=bundle.name, signing_key=key
+        )
+        (bundle / "delivery").mkdir(parents=True)
+        (bundle / "python").mkdir()
+        (bundle / "python/python.exe").write_bytes(b"synthetic runtime; never execute")
+        for source, name in ((artifact, "release.zip"), (signature, "release.zip.sig"),
+                             (public, "public.pem")):
+            shutil.copy2(source, bundle / "delivery" / name)
+    base = tmp_path / "profile"
+    tls, state = base / "desktop-installation/tls", base / "desktop-installation/state"
+    boot.private_directory(tls)
+    for name in ("ca.crt", "server.crt", "server.key"):
+        (tls / name).write_bytes(b"synthetic preserved TLS")
+    release = base / "versions" / ("0" * 64) / "release"
+    boot.private_directory(release)
+    config = base / "desktop-config.json"
+    boot.atomic_json(config, {"mode": "local", "url": "https://localhost:8443", "local": {
+        "release_directory": str(release), "python_executable": str(previous / "python/python.exe"),
+        "state_directory": str(state), "artifact": str(previous / "delivery/release.zip"),
+        "signature": str(previous / "delivery/release.zip.sig"),
+        "public_key": str(previous / "delivery/public.pem"), "ca_file": str(tls / "ca.crt"),
+        "tls_certificate": str(tls / "server.crt"), "tls_key": str(tls / "server.key"),
+    }})
+    monkeypatch.setattr(managed, "managed_root", lambda: programs)
+    monkeypatch.setattr(managed, "port_open", lambda _port: False)
+    monkeypatch.setattr(boot, "verify_bundle", lambda _bundle: {"python_version": "3.13.12"})
+    monkeypatch.setattr(boot, "validate_tls", lambda _tls: True)
+    monkeypatch.setattr(boot, "prepare_release", lambda *_args: release)
+    managed.remember_binding(previous, base, config)
+    return managed, previous, current, base, config, state, tls
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_managed_preinstallation_rebinds_and_preserves_tls(managed_transition, desktop, removed):
+    import shutil
+
+    managed, previous, current, base, config, state, tls = managed_transition
+    managed.bootstrap.private_directory(state)
+    (state / "prepared.json").write_text('{"state":"prepared"}')
+    (state / "paired.json").write_text('{"state":"paired"}')
+    before = {file.name: file.read_bytes() for file in tls.iterdir()}
+    if removed:
+        shutil.rmtree(previous)
+    plan = managed.plan_transition(current, base, config)
+    assert plan["sealed"] is False
+    managed.commit_transition(plan)
+    updated = desktop.load_config(config)
+    assert updated.local["python_executable"] == str(current / "python/python.exe")
+    assert updated.local["state_directory"] == str(state)
+    assert not state.exists()
+    assert list((base / "desktop-installation").glob("setup-before-*/prepared.json"))
+    assert list(base.glob("desktop-config-before-*.json"))
+    assert {file.name: file.read_bytes() for file in tls.iterdir()} == before
+    session = desktop.RuntimeSession(updated, config, base / "log")
+    session.setup_mode = True
+    assert session.entry_url == "https://localhost:8443/instalacion"
+
+
+@pytest.mark.parametrize("removed", [False, True])
+def test_managed_sealed_requires_protocol_and_preserves_data(managed_transition, removed):
+    import json
+    import shutil
+
+    managed, previous, current, base, config, state, tls = managed_transition
+    managed.bootstrap.private_directory(state)
+    (state / "sealed.json").write_text(json.dumps({"state": "sealed", "instance": "synthetic"}))
+    (state / "postgres-data").mkdir()
+    (state / "postgres-data/PG_VERSION").write_text("18")
+    before = (state / "sealed.json").read_bytes(), (tls / "server.key").read_bytes()
+    if removed:
+        shutil.rmtree(previous)
+    plan = managed.plan_transition(current, base, config)
+    assert plan["sealed"] is True
+    with pytest.raises(managed.DesktopError, match="actualizar"):
+        managed.bootstrap.configure_installed(current, base)
+    def completed_protocol(_plan):
+        receipt = base / "desktop-installation/test-upgrade/reopen.json"
+        managed.bootstrap.atomic_json(receipt, {
+            "state": "reopened", "instance": "synthetic",
+            "artifact_sha256": managed.bootstrap.digest(current / "delivery/release.zip"),
+        })
+        return receipt
+
+    with pytest.raises(managed.DesktopError):
+        managed.commit_transition(plan)
+    protocol = MagicMock(side_effect=completed_protocol)
+    managed.bootstrap.configure_installed(current, base, update_sealed=protocol)
+    protocol.assert_called_once()
+    assert (state / "sealed.json").read_bytes() == before[0]
+    assert (state / "postgres-data/PG_VERSION").read_text() == "18"
+    assert (tls / "server.key").read_bytes() == before[1]
+    assert json.loads(config.read_text())["local"]["python_executable"].startswith(str(current))
+
+
+@pytest.mark.parametrize("marker", ["installing.json", "maintenance.json", "local-failure.json"])
+def test_managed_transition_rejects_partial_state_without_changes(managed_transition, marker):
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    managed.bootstrap.private_directory(state)
+    (state / marker).write_text("{}")
+    before = config.read_bytes()
+    with pytest.raises(managed.DesktopError) as error:
+        managed.plan_transition(current, base, config)
+    assert error.value.code == "PARTIAL_INSTALL_BLOCKED"
+    assert config.read_bytes() == before and (state / marker).exists()
+
+
+def test_managed_transition_rejects_downgrade_and_signer_change(managed_transition):
+    import shutil
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    managed, previous, current, base, config, _state, _tls = managed_transition
+    older = previous.with_name("1.2.0-rc3")
+    shutil.copytree(current, older)
+    with pytest.raises(managed.DesktopError) as error:
+        managed.plan_transition(older, base, config)
+    assert error.value.code == "DOWNGRADE_REJECTED"
+    other = Ed25519PrivateKey.generate().public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    (current / "delivery/public.pem").write_bytes(other)
+    with pytest.raises(managed.DesktopError) as error:
+        managed.plan_transition(current, base, config)
+    assert error.value.code == "SIGNER_MISMATCH"
+
+
+def test_managed_transition_rejects_renamed_signed_package(managed_transition):
+    import shutil
+
+    managed, _previous, current, base, config, _state, _tls = managed_transition
+    renamed = current.with_name("1.2.0-rc6")
+    shutil.copytree(current, renamed)
+    with pytest.raises(managed.DesktopError) as error:
+        managed.plan_transition(renamed, base, config)
+    assert error.value.code == "VERSION_UNVERIFIED"
+
+
+def test_preinstallation_with_pgdata_is_never_reset(managed_transition):
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    managed.bootstrap.private_directory(state)
+    (state / "postgres-data").mkdir()
+    (state / "postgres-data/PG_VERSION").write_text("18")
+    before = config.read_bytes()
+    with pytest.raises(managed.DesktopError) as error:
+        managed.plan_transition(current, base, config)
+    assert error.value.code == "PARTIAL_INSTALL_BLOCKED"
+    assert config.read_bytes() == before
+    assert (state / "postgres-data/PG_VERSION").read_text() == "18"
+
+
+@pytest.mark.parametrize("mode", ["remote", "custom"])
+def test_managed_transition_never_overwrites_remote_or_external_paths(managed_transition, mode):
+    import json
+
+    managed, _previous, current, base, config, _state, _tls = managed_transition
+    if mode == "remote":
+        values = {"mode": "remote", "url": "https://ocote.example.invalid"}
+    else:
+        values = json.loads(config.read_text())
+        values["local"]["python_executable"] = str(base / "custom/python/python.exe")
+    managed.bootstrap.atomic_json(config, values)
+    before = config.read_bytes()
+    assert managed.plan_transition(current, base, config) is None
+    assert config.read_bytes() == before
+
+
+def test_managed_transition_rejects_corrupt_routes(managed_transition):
+    import json
+
+    managed, _previous, current, base, config, _state, _tls = managed_transition
+    values = json.loads(config.read_text())
+    values["local"]["state_directory"] = str(base / "foreign-state")
+    managed.bootstrap.atomic_json(config, values)
+    with pytest.raises(managed.DesktopError) as error:
+        managed.plan_transition(current, base, config)
+    assert error.value.code == "MANAGED_PATH_REJECTED"
+
+
+def test_installer_mutex_blocks_launcher_without_stopping_processes(desktop, monkeypatch):
+    kernel = MagicMock()
+    kernel.OpenMutexW.return_value = 123
+    monkeypatch.setattr(desktop.ctypes, "WinDLL", lambda *_args, **_kwargs: kernel)
+    assert desktop.installer_active()
+    kernel.CloseHandle.assert_called_once_with(123)
+
+
+def test_new_inno_blocks_processes_and_keeps_shortcuts_versioned():
+    source = (
+        Path(__file__).resolve().parents[2] / "desktop/installer/ocote-desktop.iss"
+    ).read_text()
+    assert "function InitializeSetup" in source and "function InitializeUninstall" in source
+    assert "function PrepareToInstall" in source and "Win32_Process" in source
+    assert "AppId=OCOTE.Desktop.{#DesktopVersion}" in source
+    assert "OCOTE-Desktop-Installer" in source and "DeinitializeUninstall" in source
+    assert '{autodesktop}\\OCOTE {#DesktopVersion}' in source
+    assert "[UninstallDelete]" not in source
 
 
 def test_app_mode_browser_cleanup_cannot_touch_runtime(desktop, monkeypatch):

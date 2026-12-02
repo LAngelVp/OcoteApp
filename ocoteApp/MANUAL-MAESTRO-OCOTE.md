@@ -1,5 +1,9 @@
 # MANUAL MAESTRO OCOTE
 
+**Reinstalacion y actualizacion desktop (2 de diciembre de2026):** el nuevo acceso comprueba version firmada y la misma publica del equipo. Conserva certificados, configuracion y datos. Si el intento anterior solo mostro el asistente y nunca creo datos, lo respalda y vuelve a /instalacion con codigo nuevo. Si ya esta instalada, muestra una ventana de actualizacion: pide operador/credenciales SQL de forma privada, comprueba un respaldo cifrado y su recuperacion aislada, actualiza y verifica la reapertura antes de cambiar rutas y abrir acceso. No se salta ese protocolo por tener la misma revision de BD. Ver [recorrido desktop](desktop/README.md#cambiar-de-version-sin-perder-estado) y [acta38](docs/03-estado-actual-y-roadmap.md#38-revinculacion-y-actualizacion-gestionada-de-desktop-2026-12-02).
+
+Cerrar OCOTE antes de instalar/desinstalar. Los accesos y registros nuevos son por version; los desinstaladores antiguos no se corrigen por actualizar el codigo. Downgrade, otra publica, estado inconcluso o mantenimiento quedan bloqueados con mensaje especifico. Si faltan binarios antiguos y tambien la copia de su publica autorizada, pedir recuperacion: no usar la publica nueva como prueba de la anterior. No borrar state, postgres-data, TLS, evidencias o markers para continuar. El flujo se probo con dobles; requiere nuevo paquete y piloto autorizado, no EXE instalado por esta tarea.
+
 **Actualizacion de herramientas (2 de diciembre de2026):** los scripts ahora viven en [packaging](packaging/README.md), dentro del repositorio. OCOTE-Releases solo almacena insumos y entregables; si se elimina, se regenera con `bash packaging/prepare-offline-inputs.sh`. No genera claves ni instala EXE. Las entregas Web agregan el wrapper ocote-cliente.cmd al comando principal y a las huellas: seis archivos en total. Las herramientas no crean tags ni publicaciones; esas acciones son separadas.
 
 ## Alcance, fecha y forma de usarlo
@@ -243,6 +247,7 @@ NG_CLI_ANALYTICS=false NG_BUILD_PARALLEL_TS=0 NG_BUILD_MAX_WORKERS=1 \
   node backend/tools/delivery_build.cjs
 env -u PGPASSWORD PYTHONPATH=backend backend/.venv/Scripts/python -m tools.delivery package \
   --build dist/ocote-app/browser --postgres-dir database/postgres \
+  --application-version 1.2.0-rc3 \
   --output "$OUT/ocote-v1.2.0-rc3.zip"
 env -u PGPASSWORD PYTHONPATH=backend backend/.venv/Scripts/python -m tools.delivery sign \
   "$OUT/ocote-v1.2.0-rc3.zip" --private-key "$KEY_DIR/signing-private.pem" \

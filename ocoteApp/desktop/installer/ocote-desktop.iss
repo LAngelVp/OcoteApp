@@ -16,7 +16,7 @@
 #endif
 
 [Setup]
-AppId={{8E2EDCF7-C6E6-4567-8E61-CA1316C6F011}
+AppId=OCOTE.Desktop.{#DesktopVersion}
 AppName=OCOTE
 AppVersion={#DesktopVersion}
 DefaultDirName={localappdata}\Programs\OCOTE Desktop\{#DesktopVersion}
@@ -42,10 +42,102 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 Source: "{#OfflinePayload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autodesktop}\OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
-Name: "{group}\OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
-Name: "{group}\Configurar OCOTE (avanzado)"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"" --configure"; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
-Name: "{group}\Confiar CA local de OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"" --trust-ca"; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
+Name: "{autodesktop}\OCOTE {#DesktopVersion}"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
+Name: "{group}\{#DesktopVersion}\OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
+Name: "{group}\{#DesktopVersion}\Configurar OCOTE (avanzado)"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"" --configure"; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
+Name: "{group}\{#DesktopVersion}\Confiar CA local de OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"" --trust-ca"; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
 
 [Run]
 Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; Description: "Abrir OCOTE"; Flags: postinstall nowait skipifsilent
+
+[Code]
+var
+  InstallerMutex: Integer;
+
+function CreateMutexW(Attributes: Integer; InitialOwner: Boolean; Name: String): Integer;
+  external 'CreateMutexW@kernel32.dll stdcall';
+function CloseHandle(Handle: Integer): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function OwnedDesktopActive: Boolean;
+var
+  Locator, Services, Processes, Process: Variant;
+  Index: Integer;
+  Image, CommandLine, ProgramsRoot, VersionsRoot: String;
+begin
+  Result := True;
+  try
+    ProgramsRoot := Lowercase(ExpandConstant('{localappdata}\Programs\OCOTE Desktop\'));
+    VersionsRoot := Lowercase(ExpandConstant('{localappdata}\OCOTE\versions\'));
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Services := Locator.ConnectServer('.', 'root\CIMV2');
+    Processes := Services.ExecQuery('SELECT ExecutablePath,CommandLine FROM Win32_Process WHERE Name="python.exe" OR Name="pythonw.exe" OR Name="postgres.exe"');
+    for Index := 0 to Processes.Count - 1 do begin
+      Process := Processes.ItemIndex(Index);
+      Image := '';
+      CommandLine := '';
+      if not VarIsNull(Process.ExecutablePath) then
+        Image := Lowercase(Process.ExecutablePath);
+      if not VarIsNull(Process.CommandLine) then
+        CommandLine := Lowercase(Process.CommandLine);
+      if (Image = '') and (CommandLine = '') then
+        Exit;
+      if (Pos(ProgramsRoot, Image) = 1) or (Pos(VersionsRoot, Image) = 1) or
+         (Pos(ProgramsRoot, CommandLine) > 0) then
+        Exit;
+    end;
+    Result := False;
+  except
+    Log('No se pudo verificar el cierre de OCOTE; instalacion bloqueada.');
+  end;
+end;
+
+function ConfirmDesktopClosed: Boolean;
+begin
+  Result := not OwnedDesktopActive;
+  if not Result then
+    MsgBox('Cierra OCOTE y espera su cierre seguro antes de instalar o desinstalar. No se detuvo ningun proceso.', mbError, MB_OK);
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := ConfirmDesktopClosed;
+  if Result then begin
+    InstallerMutex := CreateMutexW(0, False, 'Local\OCOTE-Desktop-Installer');
+    Result := InstallerMutex <> 0;
+  end;
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  Result := ConfirmDesktopClosed;
+  if Result then begin
+    InstallerMutex := CreateMutexW(0, False, 'Local\OCOTE-Desktop-Installer');
+    Result := InstallerMutex <> 0;
+  end;
+end;
+
+procedure DeinitializeSetup;
+begin
+  if InstallerMutex <> 0 then CloseHandle(InstallerMutex);
+end;
+
+procedure CurStepChanged(NewStep: TSetupStep);
+begin
+  if (NewStep = ssPostInstall) and (InstallerMutex <> 0) then begin
+    CloseHandle(InstallerMutex);
+    InstallerMutex := 0;
+  end;
+end;
+
+procedure DeinitializeUninstall;
+begin
+  if InstallerMutex <> 0 then CloseHandle(InstallerMutex);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := '';
+  if OwnedDesktopActive then
+    Result := 'OCOTE sigue abierto. Cierra la aplicacion y reintenta.';
+end;
