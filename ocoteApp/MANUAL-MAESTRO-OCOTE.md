@@ -1,5 +1,7 @@
 # MANUAL MAESTRO OCOTE
 
+**Actualizacion de herramientas (2 de diciembre de2026):** los scripts ahora viven en [packaging](packaging/README.md), dentro del repositorio. OCOTE-Releases solo almacena insumos y entregables; si se elimina, se regenera con `bash packaging/prepare-offline-inputs.sh`. No genera claves ni instala EXE. Las entregas Web agregan el wrapper ocote-cliente.cmd al comando principal y a las huellas: seis archivos en total. Las herramientas no crean tags ni publicaciones; esas acciones son separadas.
+
 ## Alcance, fecha y forma de usarlo
 
 Guía para **quien ofrece OCOTE**, **quien lo instala y administra** y **quien continúa su desarrollo**. Actualizada el **1 de diciembre de 2026**, después de la migración a **Python3.13.12 de64 bits**, en la rama `feature/desktop-app`, commit `d6ff811`.
@@ -146,7 +148,7 @@ El SBOM Web es CycloneDX1.6 y deriva de los locks; incluye componentes runtime y
 | SHA-256 | Comprueba igualdad del archivo contra una huella confiable; útil en transferencia y recepción. | Un hash pegado junto a un archivo no acredita al emisor. |
 | Authenticode | Firma comercial de ejecutables Windows con identidad del editor; requiere certificado/proceso y sellado de tiempo aprobados. | No la genera Inno automáticamente ni garantiza eliminar todos los avisos de SmartScreen: también intervienen reputación y políticas del equipo. |
 
-**Cliente Web recibe una carpeta de la versión con cinco archivos:** `ocote-<version>.zip`, `ocote-<version>.zip.sig`, `ocote-release-public.pem`, `ocote-web-instalar.cmd` y `SHA256SUMS.txt`. Los primeros cuatro permiten instalar; el quinto sirve para comprobar las huellas. La clave pública y las huellas se confirman por un canal distinto al envío. No se entrega solo el nombre antiguo `ocote-cliente.cmd`: ese acceso necesita el comando nuevo junto a él. Las entregas anteriores conservan sus scripts antiguos y no se consideran actualizadas.
+**Cliente Web recibe una carpeta de la versión con seis archivos:** `ocote-<version>.zip`, `ocote-<version>.zip.sig`, `ocote-release-public.pem`, `ocote-web-instalar.cmd`, `ocote-cliente.cmd` y `SHA256SUMS.txt`. Los primeros cuatro son el flujo principal; el quinto es acceso de compatibilidad y el sexto registra huellas. La clave pública y las huellas se confirman por otro canal. No entregar solo `ocote-cliente.cmd`: necesita el comando nuevo junto a él. Las entregas anteriores no se actualizan automáticamente.
 
 **Usuario desktop recibe `OCOTE-Setup.exe`**, más su huella SHA256 por canal confiable y la documentación/avisos legales acordados. El instalador incluye internamente ZIP, SIG, pública, bootstrap y runtime; no necesita entregar el CMD ni pedir nueve rutas manuales. Un EXE antiguo rc1 no equivale al nuevo instalador autosuficiente.
 
@@ -166,11 +168,10 @@ Las rutas de desarrollo son las inspeccionadas en este equipo. `C:\OCOTE` es la 
 | --- | --- |
 | `C:\Users\XML0234\Documents\personal\productividad-app\ocoteApp` | Raíz operativa del código; no instalar allí un cliente ni guardar evidencia productiva. |
 | `C:\Users\XML0234\Documents\personal\productividad-app` | Raíz Git real. |
-| `C:\Users\XML0234\OCOTE-Releases\release.sh` | Acceso al generador Web actual; no forma parte del clon. |
-| `C:\Users\XML0234\OCOTE-Releases\build-web.sh`, `build-desktop.sh` | Generan respectivamente la entrega Web y el EXE de escritorio; no ejecutarlos para leer este manual. |
-| `C:\Users\XML0234\OCOTE-Releases\ocote-web-instalar.cmd` | Plantilla Web con el verificador y la identidad pública aprobada. |
-| `C:\Users\XML0234\OCOTE-Releases\ocote-cliente.cmd` | Acceso de compatibilidad al comando Web nuevo; por sí solo no instala. |
-| `C:\Users\XML0234\OCOTE-Releases\<version>\web\` | Entrega Web terminada, con los cinco archivos. Exige salida nueva. |
+| `packaging/prepare-offline-inputs.sh` | Fuente en Git para regenerar Python313, wheels, licencias e inventarios externos. |
+| `packaging/build-web.sh`, `packaging/build-desktop.sh` | Fuentes en Git para generar entregas; no necesitan scripts maestros fuera del repo. |
+| `packaging/ocote_release_tools.py`, `packaging/ocote_web_bootstrap.py` | Generador y fuente del verificador que se incrusta con la pública vigente en cada entrega. |
+| `C:\Users\XML0234\OCOTE-Releases\<version>\web\` | Entrega Web terminada con seis archivos; CMD principal y wrapper se generan aquí. Exige salida nueva. |
 | `C:\Users\XML0234\OCOTE-Releases\<version>\desktop\` | Entrega de escritorio terminada: EXE y huella. Exige salida nueva. |
 | `%LOCALAPPDATA%\OCOTE\release-signing` | Directorio de firma que usa el wrapper por defecto; `OCOTE_SIGNING_DIR` permite otro directorio aprobado. No se lee su contenido secreto para este manual. |
 | `backend\.venv\Scripts\python.exe` | Python del entorno de desarrollo/release, no runtime cliente redistribuible. |
@@ -221,14 +222,14 @@ Antes de generar una entrega: código revisado en la rama aprobada, Git limpio, 
 Comando recomendado, solo para una futura entrega autorizada:
 
 ```bash
-bash ~/OCOTE-Releases/build-web.sh v1.2.0-rc3
+bash packaging/build-web.sh v1.2.0-rc3
 ```
 
-`v1.2.0-rc3` es un ejemplo de versión de prueba, no una versión reservada ni aprobada aquí. Comprobar que no exista antes de usarla y elegir otra si ya fue utilizada. `release.sh` llama al mismo generador Web. Los generadores reciben `<version> [--tag]`, no `--postgres-dir`; cuando crean un ZIP nuevo incluyen el PostgreSQL portable de `database/postgres`.
+`v1.2.0-rc3` es solo un ejemplo; si ya se utilizó, elegir una versión nueva, por ejemplo rc4. Los generadores versionados reciben únicamente `<version>`, no --tag ni --postgres-dir. Al crear un ZIP incluyen el PostgreSQL portable de `database/postgres`. No dependen del antiguo release.sh externo, eliminado con la carpeta anterior.
 
 Resultado: `~/OCOTE-Releases/v1.2.0-rc3/web/`, con ZIP, firma, pública, comando Web y lista de huellas. Si no existe un ZIP compatible de esa versión, primero comprueba código/dependencias y pruebas locales, construye Angular y crea/firma un ZIP en una carpeta de trabajo privada. Si ya existe un ZIP, comprueba firma, Python3.13.12 y capacidad de instalación antes de reutilizarlo. La suite Angular completa sigue siendo una revisión previa aparte. Nunca renombrar un ZIP312 para hacerlo pasar por313.
 
-`--tag` solo se usa con autorización de publicación: crea una etiqueta Git y la envía a `origin`. No fusiona ramas ni crea por sí solo una publicación de GitHub con archivos adjuntos. Sin esa opción no etiqueta ni publica.
+Las herramientas versionadas solo construyen entregables: no aceptan --tag, fusionan ramas ni publican en GitHub. El titular aprueba y realiza esas operaciones por separado.
 
 Equivalente directo del empaquetado/firma, desde la misma carpeta y con salida nueva ya elegida. Los nombres de privada/pública siguientes son los producidos por `keygen`; confirmar las rutas de la custodia real sin imprimir la privada:
 
@@ -253,11 +254,10 @@ env -u PGPASSWORD PYTHONPATH=backend backend/.venv/Scripts/python -m tools.deliv
   --signature "$OUT/ocote-v1.2.0-rc3.zip.sig"
 cp "$KEY_DIR/signing-public.pem" "$OUT/ocote-release-public.pem"
 env -u PGPASSWORD backend/.venv/Scripts/python -I -B \
-  "$HOME/OCOTE-Releases/ocote_release_tools.py" render-web
-cp "$HOME/OCOTE-Releases/ocote-web-instalar.cmd" "$OUT/ocote-web-instalar.cmd"
+  packaging/ocote_release_tools.py render-web --output "$OUT/ocote-web-instalar.cmd"
 pushd "$OUT"
 sha256sum ocote-v1.2.0-rc3.zip ocote-v1.2.0-rc3.zip.sig \
-  ocote-release-public.pem ocote-web-instalar.cmd > SHA256SUMS.txt
+  ocote-release-public.pem ocote-web-instalar.cmd ocote-cliente.cmd > SHA256SUMS.txt
 popd
 ```
 
@@ -287,7 +287,7 @@ Insumos obligatorios:
 **Camino recomendado, después de aprobar los insumos:** desde `ocoteApp`, Git Bash y Git limpio:
 
 ```bash
-bash ~/OCOTE-Releases/build-desktop.sh v1.2.0-rc3
+bash packaging/build-desktop.sh v1.2.0-rc3
 ```
 
 Prepara/verifica el paquete y compila el EXE; no instala ni ejecuta ese EXE. Guarda el resultado en `~/OCOTE-Releases/v1.2.0-rc3/desktop/`. Los componentes actuales están marcados para piloto: el generador solo permite versiones de prueba como `-rc3`, no una versión final sin ese sufijo. No quitar esa marca para evitar la aprobación. Web y desktop pueden compartir el ZIP de una misma versión, pero cada salida debe ser nueva.
@@ -412,7 +412,7 @@ Esta es la conducta implementada prevista para el nuevo EXE, aún pendiente de v
 
 **Antes de instalar, TI prepara:** una cuenta Windows persistente, Python3.13.12 de64 bits, la biblioteca `cryptography` aprobada para comprobar firmas, HTTPS y la conexión a PostgreSQL. Si no habrá Internet, prepara también todas las bibliotecas del paquete en una carpeta offline. El verificador no descarga sus propios requisitos desde un ZIP todavía sin comprobar.
 
-Recibir juntos los cinco archivos descritos en1.4, con **un solo ZIP** por carpeta. Comprobar emisor, firma y huellas; no usar los comandos de una entrega anterior con un paquete nuevo ni sustituir la pública por otra sin aprobación.
+Recibir juntos los seis archivos descritos en1.4, con **un solo ZIP** por carpeta. Comprobar emisor, firma y huellas; no usar los comandos de una entrega anterior con un paquete nuevo ni sustituir la pública por otra sin aprobación.
 
 Para una futura instalación autorizada, abrir **Símbolo del sistema (`cmd`)** en la carpeta recibida. Ejemplo de ubicación elegida por TI:
 
@@ -719,13 +719,13 @@ Las excepciones históricas con vencimiento2026-12-24 no se renuevan por este do
 | Build producción | `ocoteApp` | Git Bash | `NG_CLI_ANALYTICS=false NG_BUILD_PARALLEL_TS=0 NG_BUILD_MAX_WORKERS=1 node backend/tools/delivery_build.cjs` | `dist/ocote-app/browser` y `architect-result.json`. |
 | Planificar PG1 | `ocoteApp` | Git Bash | Sintaxis `tools.delivery_cut2` de4.4, solo con manifest/plan/autorización nuevos | Captura DPAPI/UUID/gates/recibos privados; no autorización por sí misma. |
 | Crear una autoridad de firma nueva | `ocoteApp` | Git Bash | `PYTHONPATH=backend backend/.venv/Scripts/python -m tools.delivery keygen --directory "$LOCALAPPDATA/OCOTE/release-signing"` | Par nuevo privado; no sobrescribir ni distribuir privada. |
-| Preparar entrega Web | `ocoteApp`, Git limpio | Git Bash | `bash ~/OCOTE-Releases/build-web.sh v1.2.0-rc3`, con versión nueva y autorización | Cinco archivos en `~/OCOTE-Releases/v1.2.0-rc3/web/`; todavía requiere piloto/aprobación. |
+| Preparar entrega Web | `ocoteApp`, Git limpio | Git Bash | `bash packaging/build-web.sh v1.2.0-rc3`, con versión nueva y autorización | Seis archivos en `~/OCOTE-Releases/v1.2.0-rc3/web/`; todavía requiere piloto/aprobación. |
 | Empaquetar Web directamente | `ocoteApp` | Git Bash | Alternativa avanzada de2.2; verificar clave del comando Web y generar huellas | ZIP, firma, pública, comando Web y huellas; no usar además del generador sobre la misma salida. |
 | Preparar desktop offline | `ocoteApp` | Git Bash | Comando completo de2.3 de `prepare_payload.py` | Payload externo nuevo, inventario/SBOM/ancla; exige insumos aprobados. |
-| Compilar desktop | `ocoteApp`, Git limpio | Git Bash | `bash ~/OCOTE-Releases/build-desktop.sh v1.2.0-rc3`, con insumos/versión aprobados; alternativa Inno en2.3 | EXE y huella en `~/OCOTE-Releases/v1.2.0-rc3/desktop/`; no instala ni ejecuta el EXE. |
+| Compilar desktop | `ocoteApp`, Git limpio | Git Bash | `bash packaging/build-desktop.sh v1.2.0-rc3`, con insumos/versión aprobados; alternativa Inno en2.3 | EXE y huella en `~/OCOTE-Releases/v1.2.0-rc3/desktop/`; no instala ni ejecuta el EXE. |
 | Comprobar EXE recibido | Carpeta del EXE | `cmd` | `certutil -hashfile OCOTE-Setup.exe SHA256` | Comparación con huella confiable, sin PowerShell. |
 | Instalar desktop nuevo | Carpeta del EXE aprobado | Explorador Windows | Doble clic `OCOTE-Setup.exe`, después icono OCOTE | Bootstrap/Wizard humano y estado privado, no una base existente reinicializada. |
-| Instalar Web | Carpeta con los cinco archivos recibidos | `cmd` | `ocote-web-instalar.cmd instalar` | Verifica firma/Python antes de preparar la aplicación; necesita requisitos de TI y autorización. |
+| Instalar Web | Carpeta con los seis archivos recibidos | `cmd` | `ocote-web-instalar.cmd instalar` | Verifica firma/Python antes de preparar la aplicación; necesita requisitos de TI y autorización. |
 | Generar plantillas Web | Carpeta de entrega compatible | `cmd` | `ocote-web-instalar.cmd plantillas` | Carpeta nueva dentro de `C:\OCOTE\plantillas`; TI debe revisar e instalar las tareas. |
 | Solicitar actualización Web | Carpeta de entrega nueva | `cmd` | `ocote-web-instalar.cmd actualizar` | Prepara versión nueva y proceso de2.4; exige procesos detenidos y ventana aprobada. |
 | Reabrir tras actualización válida | Carpeta de entrega correcta | `cmd` | `ocote-web-instalar.cmd reabrir` | Con API nueva en mantenimiento, comprueba resultado, HTTPS e identidad antes de permitir trabajo. |

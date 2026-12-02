@@ -1,5 +1,15 @@
 # OCOTE: estado actual y roadmap
 
+## 35. Herramientas De Empaquetado Versionadas (2026-12-02)
+
+Tras borrado accidental de OCOTE-Releases, el titular autorizo packaging/ como fuente en Git, sin modificar scripts/, revisiones0001-0012, logos o locks. Tres wrappers Bash, ocote_release_tools.py, fuente ocote_web_bootstrap.py y README; ningun binario/wheel/llave en esa carpeta. OCOTE-Releases queda para insumos/trabajo externo/entregables, no unica copia de scripts. [Uso vigente](../packaging/README.md).
+
+prepare-offline-inputs.sh ejecutado: copia limpia de Python3.13.12 x64/Tcl-Tk8.6.15,60 wheels exactas por hashes del lock, licencias originales/inventario ocote-python313-tk-v1/huellas/marca piloto. Destino offline-inputs/python31312, inventario SHA256 d81997a4c48f13c5519d5824e032d1d84c93840a98bc8ca2b50e617b8060c17d. Rutas de sonda normalizadas para no depender del UUID de staging. --force o ruta limpia exigidos si existe; preparacion/promocion atomica y respaldo previo, sin borrar insumos ajenos ni adoptar Python como redistribucion homologada.
+
+build-web/build-desktop exigen Git limpio en ocoteApp, claves existentes de la custodia y version nueva, nunca keygen/commit/tag/push. ZIP cacheado debe coincidir con commit/ancla y target313; firma verificada antes de usarlo. Web genera CMD con publica vigente incrustada y wrapper de compatibilidad, seis archivos con huellas en version/web. Bootstrap conserva instalar/plantillas/actualizar/reabrir, estado/TLS/perfil/versiones y mantenimiento/restore/recibo, sin SQL ni servicios ejecutados en esta validacion. Desktop valida insumos/piloto -rc*/Inno7/Spanish, usa prepare_payload y DesktopVersion/OfflinePayload, genera EXE/huella en version/desktop solo al invocarlo autorizadamente.
+
+Seis pruebas focales aprobadas de render/ancla incorrecta/version/llaves ausentes/Git sucio/inputs existentes, sin claves privadas persistidas ni builds reales. Ruff packaging/sintaxis Bash aprobados. No build Angular, firma de entrega, compilacion/instalacion EXE, keygen, PG1/SQL, servicios, commits o renovacion de excepciones. Falta revision/commit por el titular para disponer de Git limpio antes de construir y posterior piloto/redistribucion; reconstruccion de insumos no homologa cliente.
+
 ## 34. Correcciones De Ciclo De Vida Y Setup Del Piloto Desktop (2026-12-01)
 
 El titular reporto cuatro fallos del piloto real v1.2.0-rc3 y autorizo corregir codigo en feature/desktop-app, sin EXE/commits ni archivos protegidos. Estas correcciones se validaron localmente; no se repitio el piloto instalado ni se alteraron sus procesos, state, PostgreSQL, certificados o secretos. Las actas33 y anteriores conservan evidencia historica; los nuevos resultados no renuevan permisos administrativos ni excepciones.

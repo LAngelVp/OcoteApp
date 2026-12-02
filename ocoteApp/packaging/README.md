@@ -1,0 +1,58 @@
+# Empaquetado OCOTE
+
+Esta carpeta es la fuente versionada de las herramientas. OCOTE-Releases solo guarda insumos,
+trabajo de construccion y entregables; borrarla no elimina los scripts. No contiene Python,
+wheels, EXE, certificados ni claves. No modifica scripts/, migraciones, logos o locks.
+
+## Preparar Insumos
+
+Desde ocoteApp en Git Bash, con backend/.venv Python3.13.12 x64 y el lock instalado:
+
+```bash
+bash packaging/prepare-offline-inputs.sh
+```
+
+Prepara ~/OCOTE-Releases/offline-inputs/python31312: Python limpio/Tcl-Tk8.6.15,60 wheels
+exactas del lock Windows313, licencias originales e inventarios/huellas. Prueba una ventana Tk
+oculta usando solo la copia y bloquea si faltan licencias, hashes, version o autonomia.
+Requiere acceso a PyPI y, si faltan terminos locales, al tag fijo de Tcl/Tk en GitHub.
+
+Si ya existe, se detiene sin cambiarla. --force prepara y valida otra copia antes de promoverla,
+conservando la anterior como python31312.previous-<UUID>. Solo acepta reemplazar insumos313
+identificados; --inputs permite elegir un destino nuevo fuera del repositorio.
+
+```bash
+bash packaging/prepare-offline-inputs.sh --force
+bash packaging/prepare-offline-inputs.sh --inputs "C:/OCOTE-Inputs/python31312"
+```
+
+Estos son comandos alternativos, no una secuencia. Los insumos siguen marcados pilot_only=true
+y production_approved=false. Copiar Python corporativo y tener licencias no homologa redistribucion.
+
+## Generar Entregas
+
+Se requiere Git limpio dentro de ocoteApp, dependencias revisadas, claves Ed25519 existentes
+signing-private.pem/signing-public.pem bajo OCOTE_SIGNING_DIR o
+%LOCALAPPDATA%/OCOTE/release-signing y una version nueva. Nunca se ejecuta keygen.
+
+```bash
+bash packaging/build-web.sh v1.2.0-rc4
+bash packaging/build-desktop.sh v1.2.0-rc4
+```
+
+Cada comando es una operacion autorizada separada. Web crea version/web con ZIP/SIG/publica,
+ocote-web-instalar.cmd, ocote-cliente.cmd de compatibilidad y SHA256SUMS.txt. El verificador
+incrusta la publica vigente y el bootstrap de esta carpeta; necesita Python313/cryptography
+confiable previos en el servidor y comprueba firma/target antes de extraer. Sus acciones son
+instalar, plantillas, actualizar y reabrir; no configura servicios ni reinicia la API por si solo.
+
+Desktop verifica los insumos, usa el ZIP firmado de la misma version/commit/ancla o genera
+uno, prepara el payload y llama Inno Setup7 con Spanish.isl, DesktopVersion y OfflinePayload.
+OCOTE_ISCC permite indicar el compilador aprobado; OCOTE_OFFLINE_INPUTS elige otra carpeta
+de insumos. Guarda EXE/huella en version/desktop, sin instalar ni ejecutar el EXE. Mientras
+los insumos sean piloto, solo admite -rc*. Salidas/caches parciales no se sobrescriben.
+
+No se crean commits, tags ni publicaciones. Una firma Windows posterior cambia el EXE:
+calcular y aprobar otra vez su huella final. Firma/redistribucion/piloto/operacion requieren
+sus aprobaciones; el [protocolo de actualizacion](../docs/05-paquetizacion-instalacion-y-actualizaciones.md#7-actualizacion-controlada)
+se conserva. Nunca incluir datos vivos, credenciales o llaves privadas en Git o entregas.

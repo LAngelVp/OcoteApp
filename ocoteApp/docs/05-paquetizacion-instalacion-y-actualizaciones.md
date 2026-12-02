@@ -1,5 +1,15 @@
 # OCOTE: paquetizacion, instalacion y actualizaciones
 
+## 18. Fuente Versionada De Empaquetado (2026-12-02)
+
+[Acta35](03-estado-actual-y-roadmap.md#35-herramientas-de-empaquetado-versionadas-2026-12-02) y [packaging/README](../packaging/README.md) sustituyen los scripts externos de la seccion17 como fuente operativa. OCOTE-Releases solo contiene insumos, trabajo de construccion y entregas. Los scripts se recuperan del clon, no de esa carpeta eliminable; ninguna llave, wheel o binario se versiona en packaging/.
+
+Desde ocoteApp/Git Bash: bash packaging/prepare-offline-inputs.sh regenera offline-inputs/python31312, con Python3.13.12 x64/Tcl-Tk8.6.15/60 wheels por hashes/licencias/inventarios/piloto. Si existe exige --force o --inputs con ruta nueva; --force conserva respaldo y valida antes de promover, no borra carpetas ajenas. Sin Git limpio requerido para preparar; sin claves ni PostgreSQL ejecutados. No redistribucion homologada por copiar Python corporativo.
+
+bash packaging/build-web.sh VERSION y bash packaging/build-desktop.sh VERSION requieren Git limpio en ocoteApp, signing-private.pem/signing-public.pem existentes en OCOTE_SIGNING_DIR o LOCALAPPDATA/OCOTE/release-signing y version nueva. Nunca keygen/commit/tag/push; no --tag ni --postgres-dir externos. Web entrega seis archivos: ZIP/SIG/publica/CMD principal/wrapper de compatibilidad/SHA256SUMS. Desktop requiere insumos aprobados y piloto -rc*/Inno7/Spanish, usa ZIP firmado del mismo commit/ancla y las definiciones DesktopVersion/OfflinePayload, genera EXE/huella fuera del repo sin instalarlo.
+
+render-web --output de packaging/ocote_release_tools.py usa solo la publica vigente, incrusta bootstrap y fingerprint; no reutiliza un CMD maestro de una carpeta externa ni crea claves. Se mantienen firma/target antes de extraer, identidad/estado/HTTPS, upgrade cifrado con restore aislado y reopen de seccion7. Los comandos construir/instalar necesitan sus permisos; solo la preparacion de insumos se ejecuto en esta pasada. Las secciones anteriores conservan contratos y antecedentes; requisitos de fuente/rutas/cantidad de archivos actuales en esta seccion.
+
 ## 17. Entrega Vigente Con Python3.13.12 (2026-12-01)
 
 Esta seccion alinea las instrucciones operativas con [acta33](03-estado-actual-y-roadmap.md#33-migracion-controlada-a-python31312-2026-12-01) y [la guia desktop](../desktop/README.md). Sustituye referencias anteriores a Python312, cuatro archivos Web y wrappers antiguos; conserva las actas y resultados de sus fechas. La [seccion7](#7-actualizacion-controlada) sigue siendo la fuente unica del protocolo de actualizacion. Actualizar estos documentos no autoriza construir, firmar, instalar, publicar, conectar PostgreSQL ni reutilizar capturas administrativas.
