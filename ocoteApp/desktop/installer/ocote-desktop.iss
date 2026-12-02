@@ -5,6 +5,9 @@
   #error OfflinePayload debe apuntar a una salida offline completa y verificada de prepare_payload.py
 #endif
 #define DesktopSource AddBackslash(SourcePath) + ".."
+#if !FileExists(OfflinePayload + "\python\python313.dll")
+  #error El payload offline requiere CPython 3.13.12 x64
+#endif
 #if !FileExists(OfflinePayload + "\desktop\offline-anchor.sha256")
   #error Falta la huella del bootstrap offline aprobado
 #endif

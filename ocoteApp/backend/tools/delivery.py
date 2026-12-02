@@ -183,7 +183,7 @@ def package(root, build, destination, postgres_dir=None):
         "format": 1,
         "application": "OCOTE",
         "target": "windows-x64",
-        "python": "3.12",
+        "python": "3.13.12",
         "postgresql_major": 18,
         "head": HEAD,
         "compatible_source_revisions": list(COMPATIBLE_SOURCES),

@@ -109,7 +109,7 @@ class Configuration:
                 )
             if Path(local["python_executable"]).name.lower() not in {"python.exe", "pythonw.exe"}:
                 raise DesktopError(
-                    "PYTHON_REJECTED", "Selecciona el Python 3.12 del entorno aprobado de OCOTE."
+                    "PYTHON_REJECTED", "Selecciona el Python 3.13.12 del entorno aprobado de OCOTE."
                 )
         elif local is not None:
             raise DesktopError(
@@ -733,7 +733,7 @@ def configure(root, config_path, private):
     ).grid(row=3, column=1, sticky="ew")
     labels = {
         "release_directory": "Paquete extraido",
-        "python_executable": "Python 3.12 del runtime",
+        "python_executable": "Python 3.13.12 del runtime",
         "state_directory": "Estado sellado",
         "artifact": "ZIP firmado",
         "signature": "Firma del ZIP",
@@ -999,7 +999,7 @@ def main():
             error.message
             if isinstance(error, DesktopError)
             else "No se pudo preparar el escritorio. "
-            "Revisa permisos, configuracion e instalacion de Python 3.12."
+            "Revisa permisos, configuracion e instalacion de Python 3.13.12."
         )
         if log_path is not None:
             try:

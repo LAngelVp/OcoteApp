@@ -1,10 +1,12 @@
 # OCOTE Escritorio Para Windows
 
+**Runtime vigente3.13.12 x64.** [Acta33](../docs/03-estado-actual-y-roadmap.md#33-migracion-controlada-a-python31312-2026-12-01) registra la migracion y sustituye las referencias312 de evidencia historica.82 pruebas desktop aprobadas; sin EXE nuevo ni instalacion cliente. Los insumos externos313 viven en offline-inputs/python31312;312 yrc2 se conservan sin mezclarlos ni reutilizarlos como313.
+
 Lanzador aditivo para el mismo paquete OCOTE web/in-house. No hay un segundo frontend ni backend: se sirve el Angular de produccion y se reutiliza `tools.delivery runtime` del ZIP firmado. El codigo de escritorio vive en esta carpeta y sus pruebas en [test_desktop_launcher.py](../backend/tests/test_desktop_launcher.py). El incremento UX puntos1 y2 agrega preparacion privada de evidencias en backend y prellenado administrativo en Angular; [contrato15](../docs/05-paquetizacion-instalacion-y-actualizaciones.md#15-evidencias-privadas-y-cierre-visible-2026-12-01).
 
 ## Alcance Y Requisitos
 
-- Windows x64 y Microsoft Edge o Google Chrome instalados y registrados. El instalador nuevo incluye Python3.12/Tk/pythonw y dependencias aprobadas: no requiere Python previo ni Internet en cliente.
+- Windows x64 y Microsoft Edge o Google Chrome instalados y registrados. El instalador nuevo requiere Python3.13.12/Tk/pythonw incluido y dependencias aprobadas: no requiere Python previo ni Internet en cliente.
 - Para Local nuevo: bundle firmado y aprobado con PostgreSQL portable, estado inexistente y confirmacion humana en el Wizard. Una instalacion existente exige su estado sellado/identidad/TLS, nunca se reinicializa por caida ni se migra desde el icono. No usar el checkout de desarrollo ni su cluster.
 - Para Servidor: direccion HTTPS aprobada; el shell incluido abre el navegador sin iniciar/parar backend/PostgreSQL locales. La confianza del certificado servidor sigue el procedimiento corporativo.
 - No Electron, paquetes Node, librerias GUI externas ni cambios a los locks. Las dependencias se preinstalan en release desde wheels del lock con --no-index/--require-hashes; no se ejecuta pip ni se descargan componentes al abrir el icono en cliente.
@@ -112,11 +114,11 @@ No se agrego PWA en esta implementacion: requeriria tocar la presentacion/config
 
 ## Preparar Y Compilar OCOTE-Setup.exe
 
-Requiere host de release aprobado Windows x64/Python3.12 e Inno7 con Spanish.isl. El canal web permanece independiente. No ejecutar estos pasos sobre el cliente ni adoptar la instalacion Python del desarrollador como runtime redistribuible.
+Requiere host de release aprobado Windows x64/Python3.13.12 e Inno7 con Spanish.isl. El canal web permanece independiente. No ejecutar estos pasos sobre el cliente ni adoptar la instalacion Python del desarrollador como runtime redistribuible.
 
 1. Construir/firmar un ZIP nuevo con backend de Puntos1/2, cadena0012 y PostgreSQL portable, usando los gates habituales. Un rc1 anterior sin Setup.prepare_evidence se rechaza; no renombrarlo. Mantener ZIP/SIG/publica aprobados fuera del repo, sin empaquetar el CMD en desktop.
-2. Obtener CPython3.12 x64 portable completo con Tcl/Tk, limpio de site-packages ajenos (no venv ni embeddable sin Tk). Aprobar procedencia, parche, redistribucion y licencias CPython/Tcl/Tk/dependencias nativas. Aportar inventario JSON `format=ocote-python312-tk-v1`, `python_version`, `files` por ruta con bytes/sha256 y `components` con name/version/license_files. Debe cubrir todos los archivos y textos legales reales; su SHA256 se aprueba por canal independiente, no se inventa aqui.
-3. Preparar wheelhouse Windows/Python3.12 para todos los pins del requirements.lock firmado, con hashes exactos y licencias dentro de las wheels. Sin sdists, dependencias nuevas ni cambios de pins. El release host obtiene esos insumos por su procedimiento aprobado; la PC cliente no descarga nada.
+2. Obtener CPython3.13.12 x64 portable completo con Tcl/Tk, limpio de site-packages ajenos (no venv ni embeddable sin Tk). Aprobar procedencia, parche exacto, redistribucion y licencias CPython/Tcl/Tk/dependencias nativas. Aportar inventario JSON `format=ocote-python313-tk-v1`, `python_version=3.13.12`, `files` por ruta con bytes/sha256 y `components` con name/version/license_files. Debe cubrir todos los archivos y textos legales reales; su SHA256 se aprueba por canal independiente, no se inventa aqui.
+3. Preparar wheelhouse Windows/Python3.13 para todos los pins del requirements.lock firmado, con hashes exactos y licencias dentro de las wheels. Sin sdists, dependencias nuevas ni cambios de pins. El release host obtiene esos insumos por su procedimiento aprobado; la PC cliente no descarga nada.
 4. Preparar salida nueva fuera de Git. Ejemplo esquematico, reemplazar rutas/huella por insumos aprobados:
 
 ```bash
@@ -124,10 +126,10 @@ backend/.venv/Scripts/python desktop/installer/prepare_payload.py \
   --artifact "C:/OCOTE-Releases/nueva/ocote.zip" \
   --signature "C:/OCOTE-Releases/nueva/ocote.zip.sig" \
   --public-key "C:/OCOTE-Trust/ocote-release-public.pem" \
-  --python-runtime "C:/OCOTE-Inputs/python312-tk" \
-  --runtime-inventory "C:/OCOTE-Inputs/python312-inventory.json" \
+  --python-runtime "C:/OCOTE-Inputs/python313-tk" \
+  --runtime-inventory "C:/OCOTE-Inputs/python313-inventory.json" \
   --runtime-inventory-sha256 HUELLA_SHA256_APROBADA \
-  --wheelhouse "C:/OCOTE-Inputs/wheels-win312" \
+  --wheelhouse "C:/OCOTE-Inputs/wheels-win313" \
   --output "C:/OCOTE-Releases/nueva/offline-payload"
 ```
 

@@ -17,6 +17,8 @@ import bootstrap
 def package_lock(artifact):
     try:
         with zipfile.ZipFile(artifact) as archive:
+            if json.loads(archive.read("manifest.json")).get("python") != "3.13.12":
+                raise ValueError("missing Python3.13.12 target")
             tree = ast.parse(archive.read("backend/app/services/installation.py"))
             setup = next(
                 node
@@ -41,7 +43,7 @@ def runtime_input(directory, inventory, expected_hash):
     required = {
         "python.exe",
         "pythonw.exe",
-        "python312.dll",
+        "python313.dll",
         "DLLs/_tkinter.pyd",
         "DLLs/tcl86t.dll",
         "DLLs/tk86t.dll",
@@ -49,14 +51,14 @@ def runtime_input(directory, inventory, expected_hash):
         "tcl/tk8.6/tk.tcl",
     }
     if (
-        document.get("format") != "ocote-python312-tk-v1"
-        or not document.get("python_version", "").startswith("3.12.")
+        document.get("format") != "ocote-python313-tk-v1"
+        or document.get("python_version") != "3.13.12"
         or files != document["files"]
         or not required <= files.keys()
         or (directory / "pyvenv.cfg").exists()
     ):
         raise ValueError(
-            "Se requiere CPython3.12 x64 portable completo con Tcl/Tk e inventario exacto"
+            "Se requiere CPython3.13.12 x64 portable completo con Tcl/Tk e inventario exacto"
         )
     components = document["components"]
     if not {"CPython", "Tcl", "Tk"} <= {item["name"] for item in components}:
@@ -233,7 +235,7 @@ def prepare(
                 "-B",
                 "-c",
                 "import sys,struct,tkinter,ssl,cryptography,psycopg,xmlsec; "
-                "assert sys.version_info[:2]==(3,12) and struct.calcsize('P')==8; "
+                "assert sys.version_info[:3]==(3,13,12) and struct.calcsize('P')==8; "
                 f"assert sys.version.split()[0]=={native['python_version']!r}; "
                 "assert tkinter.Tcl().eval('info patchlevel').startswith('8.6')",
             ],

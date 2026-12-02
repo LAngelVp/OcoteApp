@@ -115,6 +115,24 @@ def test_native_private_acl_rejects_shared_access(tmp_path):
             tmp_path.chmod(0o700)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Native Windows OWNER RIGHTS required")
+def test_native_owner_rights_requires_current_descriptor_owner(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    root = tmp_path / "python313-private"
+    root.mkdir(mode=0o700)
+    evidence.private_root(root)
+    monkeypatch.setattr(
+        evidence.subprocess,
+        "run",
+        lambda *_arguments, **_options: SimpleNamespace(
+            stdout='"synthetic-other-user","S-1-5-21-0-0-0-1001"'
+        ),
+    )
+    with pytest.raises(CommandError):
+        evidence.private_root(root)
+
+
 def test_storage_under_checkout_is_not_private():
     with pytest.raises(CommandError):
         evidence.private_root(evidence.BACKEND_DIR)

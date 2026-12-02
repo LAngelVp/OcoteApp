@@ -171,12 +171,21 @@ def windows_private_acl(root):
     security.ConvertSidToStringSidW.restype = wintypes.BOOL
     kernel.LocalFree.argtypes = [pointer]
     kernel.LocalFree.restype = pointer
-    acl, descriptor = pointer(), pointer()
+    owner, acl, descriptor = pointer(), pointer(), pointer()
     if security.GetNamedSecurityInfoW(
-        str(root), 1, 4, None, None, ctypes.byref(acl), None, ctypes.byref(descriptor)
+        str(root), 1, 5, ctypes.byref(owner), None, ctypes.byref(acl), None,
+        ctypes.byref(descriptor),
     ):
         raise failure()
     try:
+        owner_sid = wintypes.LPWSTR()
+        if not owner.value or not security.ConvertSidToStringSidW(owner, ctypes.byref(owner_sid)):
+            raise failure()
+        try:
+            if owner_sid.value == current_sid:
+                allowed.add("S-1-3-4")
+        finally:
+            kernel.LocalFree(ctypes.cast(owner_sid, pointer))
         if not acl.value:
             raise failure()
         ace_count = ctypes.c_ushort.from_address(acl.value + 4).value

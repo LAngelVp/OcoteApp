@@ -81,7 +81,7 @@ def signed_delivery(bootstrap, tmp_path):
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-    def create(name="example.txt", extra_files=None):
+    def create(name="example.txt", extra_files=None, python_version="3.13.12"):
         artifact, signature, public = (
             tmp_path / item for item in ("app.zip", "app.sig", "pub.pem")
         )
@@ -90,6 +90,7 @@ def signed_delivery(bootstrap, tmp_path):
         manifest = {
             "application": "OCOTE",
             "format": 1,
+            "python": python_version,
             "files": {
                 name: {"bytes": len(value), "sha256": hashlib.sha256(value).hexdigest()}
                 for name, value in files.items()
@@ -294,10 +295,28 @@ def test_inno_uses_bundled_python_spanish_and_never_cmd():
         Path(__file__).resolve().parents[2] / "desktop/installer/ocote-desktop.iss"
     ).read_text()
     assert "Spanish.isl" in content
+    assert "python313.dll" in content
     assert 'Filename: "{app}\\python\\pythonw.exe"' in content
     assert "-I -S -B" in content
     assert "RegQueryStringValue" not in content
     assert "ocote-cliente.cmd" not in content
+
+
+@pytest.mark.parametrize("python_version", ["3.12", "3.13", "3.13.11", None])
+def test_offline_builder_rejects_other_python_targets(
+    offline_builder, signed_delivery, python_version
+):
+    artifact, _signature, _public = signed_delivery(
+        extra_files={
+            "backend/app/services/installation.py": (
+                b"class Setup:\n    def prepare_evidence(self): pass\n"
+            ),
+            "backend/requirements.lock": b"synthetic==1.0\n",
+        },
+        python_version=python_version,
+    )
+    with pytest.raises(ValueError, match="ZIP nuevo firmado"):
+        offline_builder.package_lock(artifact)
 
 
 def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
@@ -316,7 +335,7 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
     names = [
         "python.exe",
         "pythonw.exe",
-        "python312.dll",
+        "python313.dll",
         "DLLs/_tkinter.pyd",
         "DLLs/tcl86t.dll",
         "DLLs/tk86t.dll",
@@ -329,8 +348,8 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"synthetic only; not executable or a distributable license")
     native = {
-        "format": "ocote-python312-tk-v1",
-        "python_version": "3.12.0",
+        "format": "ocote-python313-tk-v1",
+        "python_version": "3.13.12",
         "files": bootstrap.tree_files(source),
         "components": [
             {"name": name, "version": "synthetic", "license_files": ["LICENSE.txt"]}
@@ -488,9 +507,10 @@ def test_desktop_blocks_partial_before_port_probe_or_process(
 
 
 def test_desktop_setup_reuses_pairing_dispatch_and_human_admin_flow(host, tmp_path, monkeypatch):
-    from app.services import installation
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
+    from app.services import installation
     from tools import delivery_runtime
 
     setup = MagicMock(code="synthetic-capability-not-in-html")
