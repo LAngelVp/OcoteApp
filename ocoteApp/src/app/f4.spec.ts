@@ -73,6 +73,74 @@ describe('F4 views, least privilege and command contracts (browser-only syntheti
     const open = spyOn(fixture.debugElement.injector.get(MatDialog),'open').and.returnValue({ afterClosed:() => of(false) } as MatDialogRef<unknown>);
     return { data:() => open.calls.mostRecent().args[1]!.data as EditData };
   };
+  it('uses rounded navigation and a dark corporate surface without changing permissions', async () => {
+    const fixture = await setup(Shell);
+    const navigation = fixture.nativeElement.querySelector('.main-nav') as HTMLElement;
+    const link = navigation.querySelector('a')!;
+    link.classList.add('active');
+    expect(getComputedStyle(navigation).backgroundColor).toBe('rgb(31, 26, 22)');
+    expect(getComputedStyle(link).borderRadius).toBe('8px');
+    expect(getComputedStyle(link).backgroundColor).toBe('rgb(184, 90, 30)');
+    expect(getComputedStyle(link).color).toBe('rgb(255, 255, 255)');
+    expect(api.writes).toEqual([]);
+  });
+  for (const role of ['admin','colaborador'] as Role[]) it('collapses to named icons and restores the same permitted links for ' + role, async () => {
+    const fixture = await setup(Shell, role);
+    const navigation = fixture.nativeElement.querySelector('.main-nav') as HTMLElement;
+    const links = Array.from(navigation.querySelectorAll('a')).map(link => link.getAttribute('href'));
+    const toggle = fixture.nativeElement.querySelector('.nav-toggle') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    toggle.click(); fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-label')).toBe('Expandir navegacion');
+    for (const link of navigation.querySelectorAll('a')) {
+      expect(link.getAttribute('aria-label')).toBeTruthy();
+      expect(getComputedStyle(link.querySelector('.nav-text')!).display).toBe('none');
+      expect(getComputedStyle(link.querySelector('mat-icon')!).display).not.toBe('none');
+    }
+    toggle.click(); fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(getComputedStyle(navigation.querySelector('.nav-text')!).display).not.toBe('none');
+    expect(Array.from(navigation.querySelectorAll('a')).map(link => link.getAttribute('href'))).toEqual(links);
+    expect(api.writes).toEqual([]);
+  });
+  it('keeps visible blue focus and rounded select overlays in Material controls', async () => {
+    const fixture = await setup(TasksPage);
+    const select = fixture.nativeElement.querySelector('mat-select') as HTMLElement;
+    select.focus();
+    const wrapper = select.closest('.mat-mdc-text-field-wrapper')!;
+    expect(getComputedStyle(wrapper).outlineStyle).toBe('solid');
+    expect(getComputedStyle(wrapper).outlineWidth).toBe('3px');
+    expect(getComputedStyle(wrapper).outlineColor).toBe('rgb(43, 91, 132)');
+    select.click(); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    const panel = document.querySelector('.mat-mdc-select-panel')!;
+    expect(getComputedStyle(panel).borderRadius).toBe('12px');
+    expect(getComputedStyle(panel.querySelector('mat-option')!).borderRadius).toBe('8px');
+    expect(api.writes).toEqual([]);
+  });
+  it('contains the fixed Timeline height within its padded rounded host', async () => {
+    const fixture = await setup(ExecutionPage, 'admin', {}, { view:'timeline' });
+    const host = fixture.nativeElement.querySelector('.timeline-host') as HTMLElement;
+    const timeline = host.querySelector('.vis-timeline') as HTMLElement;
+    const container = host.getBoundingClientRect();
+    const content = timeline.getBoundingClientRect();
+    expect(getComputedStyle(host).borderRadius).toBe('16px');
+    expect(content.height).toBeGreaterThan(0);
+    expect(content.bottom).toBeLessThan(container.bottom);
+    expect(content.right).toBeLessThan(container.right);
+    expect(api.writes).toEqual([]);
+  });
+  it('keeps Kanban cards, lanes and status badges on the shared radius scale', async () => {
+    const fixture = await setup(ExecutionPage, 'admin', {}, { view:'kanban' });
+    fixture.componentInstance.lanes.set([{ stage:{ id:'synthetic-open',name:'Abierta' },count:1,items:[syntheticTask] }]);
+    fixture.detectChanges();
+    const card = fixture.nativeElement.querySelector('.task-card') as HTMLElement;
+    expect(getComputedStyle(card).borderRadius).toBe('12px');
+    expect(getComputedStyle(card).boxShadow).not.toBe('none');
+    expect(getComputedStyle(fixture.nativeElement.querySelector('.kanban-lane')).borderRadius).toBe('16px');
+    expect(getComputedStyle(card.querySelector('.status')!).borderRadius).toBe('9999px');
+    expect(api.writes).toEqual([]);
+  });
   for (const role of ['admin','gerente','lider','colaborador'] as Role[]) {
     it('renders only the permitted navigation for ' + role, async () => {
       const fixture = await setup(Shell,role); const element = fixture.nativeElement as HTMLElement;

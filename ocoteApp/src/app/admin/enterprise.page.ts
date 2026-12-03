@@ -13,18 +13,19 @@ import { Feedback } from '../shared/feedback';
 import { FormNoteComponent } from '../shared/form-note';
 import { FieldHelpComponent } from '../shared/field-help';
 import { codeLabel, fieldLabel } from '../shared/presentation';
+import { LogoImage } from '../shared/logo-image';
 
 const numberField = (key: string, label: string, min: number, max: number): Field => ({ key,label,type:'number',required:true,min,max });
 const selectField = (key: string, label: string, values: string[]): Field => ({ key,label,type:'select',required:true,options:values.map(value => ({ value,label:codeLabel(value) })) });
 
 @Component({
-  imports: [DecimalPipe, MatButtonModule, MatIconModule, MatTabsModule, MatTooltipModule, Feedback, FormNoteComponent, FieldHelpComponent],
+  imports: [DecimalPipe, MatButtonModule, MatIconModule, MatTabsModule, MatTooltipModule, Feedback, FormNoteComponent, FieldHelpComponent, LogoImage],
   styles: [`:host { display:block; min-width:0; } section { padding:24px 0; border-bottom:1px solid var(--ocote-border); }
     h2 { font-size:1.25rem; } .toolbar,.colors,.officials { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }
     .toolbar { justify-content:space-between; } .colors label { display:grid; gap:4px; font-size:.875rem; }
     input[type=color] { width:64px; height:40px; } input[type=file] { max-width:100%; }
     .preview { width:100%; max-width:320px; height:180px; object-fit:contain; } .officials img { width:120px; height:80px; object-fit:contain; }
-    .sample { padding:16px; margin:16px 0; width:fit-content; max-width:100%; overflow-wrap:anywhere; border-radius:8px; }
+    .sample { padding:16px; margin:16px 0; width:fit-content; max-width:100%; overflow-wrap:anywhere; border-radius:var(--ocote-radius-sm); }
     .ratios { display:flex; flex-wrap:wrap; gap:12px; } td,dd { overflow-wrap:anywhere; } .data-table { min-width:0; }
     .calendar-year { max-width:220px; } .calendar-year input { width:100%; min-width:0; }
   `],
@@ -37,12 +38,12 @@ const selectField = (key: string, label: string, values: string[]): Field => ({ 
       <mat-tab label="Modulos"><section><h2>Disponibilidad</h2><table class="data-table"><thead><tr><th>Modulo</th><th>Estado</th><th></th></tr></thead><tbody>@for (module of modules(); track module['code']) { <tr><td>{{ codeLabel(module['code']) }}</td><td>{{ !module['installed'] ? 'No instalado' : module['enabled'] === null ? 'Sin configurar' : module['enabled'] ? 'Activo' : 'Inactivo' }}</td><td><button mat-icon-button aria-label="Configurar modulo" matTooltip="Configurar" [disabled]="!module['installed']" (click)="flag(module)"><mat-icon>tune</mat-icon></button></td></tr> }</tbody></table></section></mat-tab>
       <mat-tab label="Branding"><section><div class="toolbar"><h2>Identidad institucional</h2><div class="actions"><button mat-stroked-button (click)="branding()" [disabled]="!validAA()"><mat-icon>save</mat-icon>Guardar identidad</button><button mat-stroked-button (click)="reset()"><mat-icon>restart_alt</mat-icon>Restablecer OCOTE</button></div></div>
         <ocote-form-note text="Prepara los colores y el logotipo de tu organizacion. La vista previa no publica los cambios; Guardar identidad permite revisar los textos y confirmar la identidad completa, con contraste suficiente." />
-        <img class="preview" [src]="previewLogo() || runtime.logo() || '/logos/ocote-complete.webp'" (error)="imageError($event)" width="1200" height="660" alt="Vista previa institucional"><h3>{{ organizationName() || 'OCOTE' }}</h3>
+        <img ocoteLogo class="preview" [src]="previewLogo() || runtime.logo() || '/logos/ocote-complete.webp'" (error)="imageError($event)" width="1200" height="660" alt="Vista previa institucional"><h3>{{ organizationName() || 'OCOTE' }}</h3>
         <div class="sample" [style.background]="palette()['primary']" [style.color]="palette()['on-primary']">{{ organizationName() || 'OCOTE' }}</div>
         <div class="colors">@for (token of colorTokens; track token) { <div class="field-with-help"><label>{{ fieldLabel(token) }}<input type="color" [value]="palette()[token]" (input)="color(token,$event)"></label><ocote-field-help [label]="fieldLabel(token)" text="Elige un color institucional para esta parte del tema. La vista previa permite revisar su legibilidad; no se guarda una combinacion con contraste insuficiente." /></div> }</div>
         <div class="ratios" aria-live="polite">@for (entry of ratios(); track entry[0]) { <p>{{ entry[0] }}: {{ entry[1] | number:'1.2-2' }}:1</p> }</div>@if (!validAA()) { <p role="alert" class="problem">Contraste insuficiente: minimo 4.5:1 en todos los estados.</p> }
         <div class="field-with-help"><label>Logotipo PNG o JPEG<input type="file" accept="image/png,image/jpeg" (change)="uploadLogo($event)"></label><ocote-field-help label="Logotipo PNG o JPEG" text="Selecciona la imagen oficial en PNG o JPEG, de hasta 1 MiB. Se revisara antes de usarse; registrar la imagen no publica la identidad hasta guardar sus cambios." /></div>
-        <h3>Identidad oficial de respaldo</h3><div class="officials"><img src="/logos/ocote-complete.webp" width="1200" height="660" alt="OCOTE completo"><img src="/logos/ocote-text.webp" width="1000" height="327" alt="OCOTE tipografico"><img src="/logos/ocote-icon.png" width="256" height="256" alt="OCOTE isotipo"></div>
+        <h3>Identidad oficial de respaldo</h3><div class="officials"><img ocoteLogo src="/logos/ocote-complete.webp" width="1200" height="660" alt="OCOTE completo"><img ocoteLogo src="/logos/ocote-text.webp" width="1000" height="327" alt="OCOTE tipografico"><img ocoteLogo src="/logos/ocote-icon.png" width="256" height="256" alt="OCOTE isotipo"></div>
       </section></mat-tab>
       <mat-tab label="Calendarios"><section><div class="toolbar"><h2>Jornadas y festivos</h2><button mat-stroked-button (click)="calendar()"><mat-icon>add</mat-icon>Calendario</button></div>@for (row of calendars(); track row['id']) { <div class="toolbar"><p>{{ row['name'] }} · {{ codeLabel(row['scope_kind']) }}</p><div class="actions"><button mat-icon-button aria-label="Editar calendario" matTooltip="Editar" (click)="calendar(row)"><mat-icon>edit</mat-icon></button><button mat-icon-button aria-label="Festivos" matTooltip="Festivos" (click)="selectCalendar(row)"><mat-icon>event</mat-icon></button></div></div> }
         @if (selectedCalendar()) { <h3>{{ selectedCalendar()?.['name'] }}</h3><ocote-form-note text="Consulta los dias no laborables del calendario elegido. Cambiar el anio solo cambia la consulta; los dias se registran o modifican al confirmar el formulario de Festivo." /><div class="field-with-help calendar-year"><label>Anio <input type="number" min="1900" max="9998" [value]="year()" (change)="changeYear($event)"></label><ocote-field-help label="Anio" text="Indica el anio de los dias no laborables que quieres consultar. Esta seleccion no modifica el calendario." /></div><button mat-stroked-button (click)="holiday()"><mat-icon>add</mat-icon>Festivo</button>@for (row of holidays(); track row['id']) { <div class="toolbar"><p>{{ row['holiday_date'] }} · {{ row['name'] }} · {{ row['is_active'] ? 'Activo' : 'Inactivo' }}</p><button mat-icon-button aria-label="Editar festivo" matTooltip="Editar" (click)="holiday(row)"><mat-icon>edit</mat-icon></button></div> } }

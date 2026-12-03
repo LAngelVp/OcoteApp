@@ -45,6 +45,20 @@ describe('F6 browser contracts, synthetic only', () => {
     fixture.componentInstance.form.controls.period_start.setValue('2025-01-01'); const before = api.reads.length;
     fixture.componentInstance.apply(); expect(api.reads.length).toBe(before); expect(fixture.componentInstance.form.hasError('period')).toBeTrue();
   });
+  it('styles KPI values without changing metrics and resolves chart colors from shared tokens', async () => {
+    const fixture = await setup(AnalyticsPage);
+    const card = fixture.nativeElement.querySelector('.kpi-grid > div') as HTMLElement;
+    expect(getComputedStyle(card).borderRadius).toBe('12px');
+    expect(getComputedStyle(card).backgroundColor).toBe('rgb(255, 255, 255)');
+    expect(getComputedStyle(card).boxShadow).not.toBe('none');
+    expect(card.querySelector('dd')!.textContent).toBe('0');
+    const root = getComputedStyle(document.documentElement);
+    for (const panel of fixture.componentInstance.panels) {
+      expect(panel.chart().color).toEqual(['primary','secondary','series-contrast','accent'].map(token => root.getPropertyValue('--ocote-' + token).trim()));
+      expect(panel.chart().animation).toBeFalse();
+    }
+    expect(api.writes).toEqual([]);
+  });
   it('keeps explicit filters on five-row pages and resets cursors for all page sizes', async () => {
     const fixture = await setup(AnalyticsPage), page = fixture.componentInstance;
     api.response = (path,query) => ({ metrics,filters:query,snapshot_at:evaluation['snapshot_at'],organization_timezone:'America/Mexico_City',items:Array.from({ length:Number(query['limit'] ?? 5) },(_,index) => ({ id:'department-' + index,name:'Department ' + index,month:String(2025 + Math.floor(index / 12)) + '-' + String(index % 12 + 1).padStart(2,'0'),...metrics })),next_cursor:query['cursor'] ? null : path.endsWith('summary') ? 'department-next' : '2025-05' });

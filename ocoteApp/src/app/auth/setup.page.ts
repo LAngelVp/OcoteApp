@@ -15,14 +15,15 @@ import { NO_SESSION, Session } from '../core/session';
 import { Feedback } from '../shared/feedback';
 import { FormNoteComponent } from '../shared/form-note';
 import { FieldHelpComponent } from '../shared/field-help';
+import { LogoImage } from '../shared/logo-image';
 import { localPasswordValid, setupAddress, setupCA, setupDataPath, setupEmail, setupHost, setupLength, setupPort, setupTrim } from './setup.validation';
 export { localPasswordValid } from './setup.validation';
 
 @Component({
   providers: [{ provide: MAT_FORM_FIELD_DEFAULT_OPTIONS, useValue: { subscriptSizing: 'dynamic' } }],
   imports: [ReactiveFormsModule, MatButtonModule, MatCheckboxModule, MatFormFieldModule,
-    MatIconModule, MatInputModule, MatSelectModule, MatStepperModule, Feedback, FormNoteComponent, FieldHelpComponent],
-  template: `<main class="setup-page"><header><img src="/logos/ocote-complete.webp" width="240" height="132" alt="OCOTE"><h1>Instalacion inicial</h1></header>
+    MatIconModule, MatInputModule, MatSelectModule, MatStepperModule, Feedback, FormNoteComponent, FieldHelpComponent, LogoImage],
+  template: `<main class="setup-page"><header><img ocoteLogo src="/logos/ocote-complete.webp" width="240" height="132" alt="OCOTE"><h1>Instalacion inicial</h1></header>
     <ocote-feedback [issue]="issue()" />
     @if (blocked()) { <section role="status"><h2>Instalacion no disponible</h2></section> }
     @else { <mat-stepper orientation="vertical" [selectedIndex]="step()" linear>

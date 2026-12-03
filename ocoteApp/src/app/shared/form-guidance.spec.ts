@@ -1,9 +1,11 @@
 import { Component } from '@angular/core';
+import { FocusMonitor } from '@angular/cdk/a11y';
 import { fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { FieldHelpComponent } from './field-help';
 import { FormNoteComponent } from './form-note';
 import { fieldGuidance, formGuidance } from './form-guidance';
+import { removeLogoMatte } from './logo-image';
 
 @Component({
   imports: [FormNoteComponent, FieldHelpComponent],
@@ -29,6 +31,18 @@ function contrast(foreground: string, background: string): number {
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
 
+describe('Official logo transparency', () => {
+  it('removes the embedded light matte while retaining solid brand colors', () => {
+    const pixels = new ImageData(new Uint8ClampedArray([
+      246, 244, 240, 255, 234, 232, 228, 255,
+      184, 90, 30, 255, 46, 90, 68, 255,
+    ]), 4, 1);
+    const result = removeLogoMatte(pixels).data;
+    expect(result[3]).toBe(0); expect(result[7]).toBe(0);
+    expect(Array.from(result.slice(8))).toEqual([184, 90, 30, 255, 46, 90, 68, 255]);
+  });
+});
+
 describe('Shared form guidance', () => {
   const setup = () => {
     TestBed.configureTestingModule({ imports: [GuidanceHost], providers: [provideNoopAnimations()] });
@@ -45,6 +59,8 @@ describe('Shared form guidance', () => {
     const style = getComputedStyle(note);
     expect(contrast(style.color, style.backgroundColor)).toBeGreaterThanOrEqual(4.5);
     expect(style.borderTopStyle).toBe('solid');
+    expect(style.borderRadius).toBe('12px');
+    expect(style.boxShadow).not.toBe('none');
   });
 
   it('keeps the existing label and offers a named button that never submits', () => {
@@ -58,13 +74,16 @@ describe('Shared form guidance', () => {
     expect(fixture.componentInstance.submitted).toBeFalse();
     const style = getComputedStyle(button);
     expect(contrast(style.color, style.backgroundColor)).toBeGreaterThanOrEqual(4.5);
+    expect(style.borderRadius).toBe('8px');
+    expect(style.width).toBe('32px');
+    expect(style.height).toBe('32px');
   });
 
   it('is keyboard-focusable with a visible outline and Spanish tooltip', fakeAsync(() => {
     const fixture = setup();
     const button = fixture.nativeElement.querySelector('ocote-field-help button') as HTMLButtonElement;
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
-    button.focus();
+    TestBed.inject(FocusMonitor).focusVia(button, 'keyboard');
+    button.dispatchEvent(new FocusEvent('focus'));
     tick(200);
     fixture.detectChanges();
     expect(document.activeElement).toBe(button);
@@ -76,6 +95,7 @@ describe('Shared form guidance', () => {
     expect(surface.textContent).toContain('Escribe el nombre que reconoce tu equipo');
     const style = getComputedStyle(surface);
     expect(contrast(style.color, style.backgroundColor)).toBeGreaterThanOrEqual(4.5);
+    expect(style.borderRadius).toBe('8px');
     button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     button.blur();
     tick(300);

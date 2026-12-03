@@ -122,7 +122,7 @@ function sections(record: Row): DetailSection[] {
   } @empty { <p class="muted-value">Sin informaci&oacute;n registrada.</p> }`,
     styles: [`
     :host { display:block; min-width:0; max-width:100%; }
-    .record-summary { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:16px; background:var(--ocote-surface-secondary); border-left:3px solid var(--ocote-secondary); }
+    .record-summary { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:16px; background:var(--ocote-surface-secondary); border-left:3px solid var(--ocote-secondary); border-radius:var(--ocote-radius-md); box-shadow:var(--ocote-shadow-xs); }
     .record-summary > mat-icon { flex:0 0 24px; color:var(--ocote-secondary); }
     .record-summary > div { flex:1 1 160px; min-width:0; }
     .record-summary h3 { margin:0; font-size:18px; }
@@ -136,7 +136,7 @@ function sections(record: Row): DetailSection[] {
     dt { font-size:13px; }
     dd { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; margin:6px 0 0; font-size:15px; white-space:pre-wrap; overflow-wrap:anywhere; }
     dd > * { min-width:0; max-width:100%; overflow-wrap:anywhere; }
-    .badge { display:inline-flex; align-items:center; padding:2px 8px; border:1px solid var(--ocote-border); border-radius:4px; background:var(--ocote-surface-secondary); color:var(--ocote-text-secondary); font-size:13px; font-weight:600; }
+    .badge { display:inline-flex; align-items:center; padding:2px 8px; border:1px solid var(--ocote-border); border-radius:var(--ocote-radius-pill); background:var(--ocote-surface); color:var(--ocote-text-secondary); font-size:13px; font-weight:600; }
     .good { color:var(--ocote-success); }
     .bad { color:var(--ocote-danger); }
     .muted-value { color:var(--ocote-text-secondary); }

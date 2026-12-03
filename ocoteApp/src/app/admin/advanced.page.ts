@@ -22,12 +22,12 @@ export function retentionPayload(values: Row, record?: Row): Row {
 
 @Component({
   imports: [DatePipe, MatButtonModule, MatDialogModule, MatIconModule, MatTabsModule, MatTooltipModule, Feedback, Pager],
-  styles: [BULK_STYLES + '.health-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:16px;padding:20px 0}.health-grid div{border-bottom:1px solid var(--ocote-border);padding:12px 0;min-width:0}.health-grid dt{font-size:.875rem;color:var(--ocote-text-secondary)}.health-grid dd{margin:8px 0;font-weight:600;overflow-wrap:anywhere}.entry{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--ocote-border);padding:16px 0}.entry>div{min-width:0;overflow-wrap:anywhere}'],
+  styles: [BULK_STYLES + '.health-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));padding:20px 0}.health-grid dd{font-size:20px;overflow-wrap:anywhere}.entry{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--ocote-border);padding:16px 0}.entry>div{min-width:0;overflow-wrap:anywhere}'],
   template: `<header class="page-heading"><div><p class="eyebrow">ADMINISTRACION</p><h1>Operaciones avanzadas</h1></div><button mat-icon-button aria-label="Recargar operaciones" matTooltip="Recargar" (click)="load()" [disabled]="busy()"><mat-icon>refresh</mat-icon></button></header>
     <ocote-feedback [issue]="issue()" />@if (notice()) { <p role="status">{{ notice() }}</p> }
     @if (!available()) { <p role="status">Operaciones avanzadas no disponibles.</p> } @else {
       <mat-tab-group animationDuration="0ms" (selectedIndexChange)="choose($event)">
-        <mat-tab label="Salud">@if (health(); as status) { <dl class="health-grid">
+        <mat-tab label="Salud">@if (health(); as status) { <dl class="health-grid kpi-grid">
           <div><dt>Base de datos</dt><dd>{{ nested(status, 'database')['status'] === 'ready' ? 'Disponible' : 'No disponible' }}</dd><span class="meta">{{ nested(status, 'database')['revision'] }}</span></div>
           <div><dt>Boveda</dt><dd>{{ status['vault_available'] ? 'Disponible' : 'No disponible' }}</dd></div>
           <div><dt>Almacenamiento y antivirus</dt><dd>{{ status['evidence_configuration_verified'] ? 'Verificados' : 'Sin verificar' }}</dd></div>

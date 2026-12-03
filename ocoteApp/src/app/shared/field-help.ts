@@ -9,7 +9,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
     #help="matTooltip" [matTooltipShowDelay]="150" (click)="help.toggle(); $event.stopPropagation()">
     <mat-icon aria-hidden="true">help_outline</mat-icon>
   </button>`,
-  styles: [`:host{display:inline-flex;flex:0 0 auto;align-self:start;vertical-align:middle;margin-inline-start:4px}button{display:inline-grid;place-items:center;box-sizing:border-box;width:32px;height:32px;min-width:32px;min-height:32px;padding:6px;border:0;border-radius:4px;background:var(--ocote-surface);color:var(--ocote-text-secondary);cursor:pointer}button:hover{background:var(--ocote-surface-secondary)}button:focus-visible{outline:3px solid var(--ocote-focus);outline-offset:2px}mat-icon{width:18px;height:18px;font-size:18px;line-height:18px}`],
+  styles: [`:host{display:inline-flex;flex:0 0 auto;align-self:start;vertical-align:middle;margin-inline-start:4px}button{display:inline-grid;place-items:center;box-sizing:border-box;width:32px;height:32px;min-width:32px;min-height:32px;padding:6px;border:0;border-radius:var(--ocote-radius-sm);background:var(--ocote-surface);color:var(--ocote-text-secondary);cursor:pointer}button:hover{background:var(--ocote-surface-secondary)}button:focus-visible,button.cdk-keyboard-focused{outline:3px solid var(--ocote-focus);outline-offset:2px}mat-icon{width:18px;height:18px;font-size:18px;line-height:18px}`],
 })
 export class FieldHelpComponent {
   readonly label = input.required<string>();
