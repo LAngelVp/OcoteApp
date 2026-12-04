@@ -1,11 +1,23 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
-import { codeLabel, fieldLabel, reference } from './presentation';
+import { auditActor, auditPresentation, codeLabel, fieldLabel, reference } from './presentation';
 import { commandMessage, problem } from '../core/problem';
 import { RecordDetails } from './record-details';
 import { IntegrationsPage } from '../admin/integrations.page';
 
 describe('Spanish presentation without changing technical references', () => {
+  it('translates the 35 official audit events and distinguishes actors without inventing names', () => {
+    const events = ['bootstrap_admin','login_success','login_failed','session_refreshed','refresh_reuse','logout','password_changed','administration_changed','security_denied','export_requested','export_prepared','export_failed','export_denied','service_authenticated','federation_started','federation_verified','federation_failed','federation_consumed','external_identity_provisioned','external_identity_revoked','external_identity_bound','external_identity_authenticated','f12_job_created','f12_job_updated','import_created','import_previewed','import_committed','import_expired','executive_report_created','executive_report_downloaded','executive_report_failed','operation_requested','operation_completed','retention_policy_changed','operations_agent_changed'];
+    expect(events.length).toBe(35);
+    for (const event of events) expect(auditPresentation('event_type',event)).not.toMatch(/Sin clasificar|no reconocido/);
+    expect(auditActor({actor_id:'person',actor_name:'Ana Lopez',actor_kind:'human'})).toBe('Ana Lopez');
+    expect(auditActor({actor_id:null,actor_service_id:'service',actor_service_name:'Repeticion',actor_kind:'service'})).toBe('Repeticion');
+    expect(auditActor({actor_id:null,actor_kind:'anonymous'})).toBe('Sin identificar');
+    expect(auditActor({actor_id:'person'})).toBe('Persona no disponible');
+    expect(auditPresentation('event_type','unknown_event')).toBe('Evento no reconocido');
+    expect(auditPresentation('command','unknown_command')).toBe('Operacion no reconocida');
+    expect(auditPresentation('changed_keys','risk_accepted')).toBe('Riesgo aceptado');
+  });
   it('covers provider, module, permission, event, entity and delivery dictionaries', () => {
     for (const code of ['local_storage','azure_blob','sso','tasks:read','dependency_changed','critical','task','dead_letter','VERIFIED']) {
       expect(codeLabel(code)).not.toBe(code);
@@ -26,17 +38,20 @@ describe('Spanish presentation without changing technical references', () => {
     expect(reference({ predecessor_task_id:identity,predecessor_task_title:'Revisar propuesta' },'predecessor_task_id')).toBe('Revisar propuesta');
   });
 
-  it('keeps identifiers in secondary details, with the supplied actor name in general information', () => {
+  it('keeps record identifiers in support and replaces actor references with supplied names', () => {
     TestBed.configureTestingModule({ imports:[RecordDetails] });
     const fixture = TestBed.createComponent(RecordDetails);
-    fixture.componentRef.setInput('record',{ actor_id:'018f9300-6251-7000-8000-000000000001',actor_name:'Ana Lopez',event_type:'stage_changed' });
+    const row = Object.freeze({id:'support-record',request_id:'support-request',actor_id:'018f9300-6251-7000-8000-000000000001',actor_name:'Ana Lopez',event_type:'stage_changed'});
+    fixture.componentRef.setInput('record',row);
     fixture.detectChanges();
     const support = fixture.nativeElement.querySelector('.support-section') as HTMLElement;
-    expect(support.textContent).toContain('018f9300');
+    expect(support.textContent).toContain('support-record');expect(support.textContent).toContain('support-request');
+    expect(support.textContent).not.toContain(row.actor_id);
     const general = fixture.nativeElement.querySelector('.record-section:not(.support-section)') as HTMLElement;
     expect(general.textContent).toContain('Ana Lopez');
     expect(general.textContent).toContain('Cambio de etapa');
     expect(general.textContent).not.toContain('018f9300');
+    expect(row.actor_id).toBe('018f9300-6251-7000-8000-000000000001');
   });
 
   it('shows a connector name as the delivery title, not a delivery or subscription UUID', () => {

@@ -332,7 +332,7 @@ decision_command("cancel", "cancelled")
 def history(
     identity: UUID, user: CurrentUser, db: Database, limit: Limit = 5, cursor: UUID | None = None
 ):
-    service.visible(db, Task, identity, user)
+    task = service.visible(db, Task, identity, user)
     query = select(TaskHistory).where(TaskHistory.task_id == identity)
     if cursor:
         previous = db.scalar(query.where(TaskHistory.id == cursor))
@@ -342,10 +342,9 @@ def history(
             tuple_(TaskHistory.created_at, TaskHistory.id) > (previous.created_at, previous.id)
         )
     rows = list(db.scalars(query.order_by(TaskHistory.created_at, TaskHistory.id).limit(limit + 1)))
-    from app.services.read_labels import task_actors
+    from app.services.read_labels import history_labels
 
-    task = service.visible(db, Task, identity, user)
     return {
-        "items": task_actors(db, task, [service.state(row) for row in rows[:limit]], "actor_id"),
+        "items": history_labels(db, user, task, [service.state(row) for row in rows[:limit]]),
         "next_cursor": rows[limit - 1].id if len(rows) > limit else None,
     }

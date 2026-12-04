@@ -12,7 +12,7 @@ import { Editor, Field, options, reason } from '../shared/editor';
 import { Feedback } from '../shared/feedback';
 import { FormNoteComponent } from '../shared/form-note';
 import { FieldHelpComponent } from '../shared/field-help';
-import { codeLabel, fieldLabel } from '../shared/presentation';
+import { codeLabel, fieldLabel, modulePresentation } from '../shared/presentation';
 import { LogoImage } from '../shared/logo-image';
 
 const numberField = (key: string, label: string, min: number, max: number): Field => ({ key,label,type:'number',required:true,min,max });
@@ -28,6 +28,7 @@ const selectField = (key: string, label: string, values: string[]): Field => ({ 
     .sample { padding:16px; margin:16px 0; width:fit-content; max-width:100%; overflow-wrap:anywhere; border-radius:var(--ocote-radius-sm); }
     .ratios { display:flex; flex-wrap:wrap; gap:12px; } td,dd { overflow-wrap:anywhere; } .data-table { min-width:0; }
     .calendar-year { max-width:220px; } .calendar-year input { width:100%; min-width:0; }
+    .module-description { display:block; margin-top:4px; color:var(--ocote-text-secondary); }
   `],
   template: `<header class="page-heading"><div><p class="eyebrow">ADMINISTRACION</p><h1>Configuracion institucional</h1></div><button mat-icon-button aria-label="Recargar configuracion" matTooltip="Recargar" (click)="load()" [disabled]="loading()"><mat-icon>refresh</mat-icon></button></header>
     <ocote-feedback [issue]="issue()" />@if (notice()) { <p role="status">{{ notice() }}</p> }
@@ -35,7 +36,7 @@ const selectField = (key: string, label: string, values: string[]): Field => ({ 
       <mat-tab label="Seguridad"><section><div class="toolbar"><h2>Politicas de acceso y limites</h2><button mat-stroked-button (click)="security()"><mat-icon>edit</mat-icon>Configurar</button></div>
         @if (data['security_policy']; as policy) { <dl class="facts">@for (field of policyFields; track field.key) { <div><dt>{{ field.label }}</dt><dd>{{ fieldValue(policy, field.key) }}</dd></div> }</dl> } @else { <p>Politica pendiente. Operacion cerrada.</p> }
       </section></mat-tab>
-      <mat-tab label="Modulos"><section><h2>Disponibilidad</h2><table class="data-table"><thead><tr><th>Modulo</th><th>Estado</th><th></th></tr></thead><tbody>@for (module of modules(); track module['code']) { <tr><td>{{ codeLabel(module['code']) }}</td><td>{{ !module['installed'] ? 'No instalado' : module['enabled'] === null ? 'Sin configurar' : module['enabled'] ? 'Activo' : 'Inactivo' }}</td><td><button mat-icon-button aria-label="Configurar modulo" matTooltip="Configurar" [disabled]="!module['installed']" (click)="flag(module)"><mat-icon>tune</mat-icon></button></td></tr> }</tbody></table></section></mat-tab>
+      <mat-tab label="Modulos"><section><h2>Disponibilidad</h2><div class="table-wrap" role="region" aria-label="Modulos" tabindex="0"><table class="data-table"><thead><tr><th scope="col">Modulo</th><th scope="col">Categoria</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead><tbody>@for (module of modules(); track module['code']) { <tr><td>{{ modulePresentation(module['code']).name }}<small class="module-description">{{ modulePresentation(module['code']).description }}</small></td><td>{{ modulePresentation(module['code']).category }}</td><td>{{ !module['installed'] ? 'No instalado' : module['enabled'] === null ? 'Sin configurar' : module['enabled'] ? 'Activo' : 'Inactivo' }}</td><td><button mat-icon-button [attr.aria-label]="'Configurar ' + modulePresentation(module['code']).name" matTooltip="Configurar" [disabled]="!module['installed']" (click)="flag(module)"><mat-icon>tune</mat-icon></button></td></tr> }</tbody></table></div></section></mat-tab>
       <mat-tab label="Branding"><section><div class="toolbar"><h2>Identidad institucional</h2><div class="actions"><button mat-stroked-button (click)="branding()" [disabled]="!validAA()"><mat-icon>save</mat-icon>Guardar identidad</button><button mat-stroked-button (click)="reset()"><mat-icon>restart_alt</mat-icon>Restablecer OCOTE</button></div></div>
         <ocote-form-note text="Prepara los colores y el logotipo de tu organizacion. La vista previa no publica los cambios; Guardar identidad permite revisar los textos y confirmar la identidad completa, con contraste suficiente." />
         <img ocoteLogo class="preview" [src]="previewLogo() || runtime.logo() || '/logos/ocote-complete.webp'" (error)="imageError($event)" width="1200" height="660" alt="Vista previa institucional"><h3>{{ organizationName() || 'OCOTE' }}</h3>
@@ -54,6 +55,7 @@ const selectField = (key: string, label: string, values: string[]): Field => ({ 
 })
 export class EnterprisePage implements OnInit {
   readonly codeLabel = codeLabel;
+  readonly modulePresentation = modulePresentation;
   readonly fieldLabel = fieldLabel;
   private readonly api=inject(Api); private readonly dialog=inject(MatDialog);
   readonly runtime=inject(Configuration); readonly data=signal<Row|null>(null); readonly loading=signal(false);
@@ -87,7 +89,7 @@ export class EnterprisePage implements OnInit {
   security(): void { const record=this.data()?.['security_policy'] as Row|null;
     this.open('Politicas de seguridad',this.policyFields.map(field => ({...field,value:field.key==='page_sizes'?(record?.[field.key] as number[]|undefined)?.map(String):record?.[field.key]})),values => this.api.command('/admin/security-policy',{current_password:values['current_password'],reason:values['reason'],expected_version:record?version(record):0,values:Object.fromEntries(this.policyFields.map(field => [field.key,field.key==='page_sizes'?(values[field.key] as string[]).map(Number):values[field.key]]))},'PUT'),values => (values['page_sizes'] as string[]).includes('5')?null:'El tamano minimo 5 es obligatorio.');
   }
-  flag(record: Row): void { this.open('Disponibilidad de '+codeLabel(record['code']),[{key:'enabled',label:'Activo',type:'check',value:record['enabled']===true}],values => this.api.command('/admin/feature-flags',{...values,code:record['code'],expected_version:record['version']??0},'PUT')); }
+  flag(record: Row): void { this.open('Disponibilidad de '+modulePresentation(record['code']).name,[{key:'enabled',label:'Activo',type:'check',value:record['enabled']===true}],values => this.api.command('/admin/feature-flags',{...values,code:record['code'],expected_version:record['version']??0},'PUT')); }
   color(token: string,event: Event): void { this.palette.update(palette => ({...palette,[token]:(event.target as HTMLInputElement).value})); }
   branding(): void { const record=this.brand(); if(!this.validAA()) return;
     this.open('Identidad institucional',[{key:'organization_name',label:'Nombre institucional',required:true,max:160,value:record['organization_name']},{key:'welcome_text',label:'Bienvenida',type:'textarea',max:500,value:record['welcome_text']},{key:'footer_text',label:'Pie institucional',type:'textarea',max:500,value:record['footer_text']}],async values => {const result=await this.api.command('/admin/branding',{...values,welcome_text:values['welcome_text']||'',footer_text:values['footer_text']||'',token_overrides:this.palette(),logo_asset_id:this.pendingLogo??record['logo_asset_id']??null,organization_name_version:record['organization_name_version'],expected_version:record['version']},'PUT');this.pendingLogo=null;this.clearPreview();return result;},()=>this.validAA()?null:'Contraste insuficiente.');

@@ -1,5 +1,113 @@
 # OCOTE: estado actual y roadmap
 
+## 46. Detalle Legible De Auditoria (2026-12-03)
+
+Ampliacion solicitada por el titular: aplicar al modulo de Auditoria la presentacion legible
+del acta45, especialmente al consultar el detalle. Solo proyecciones GET, presentacion
+Angular, pruebas y esta acta; no reutilizar autorizaciones de operacion/publicacion.
+
+**Correcciones:** GET /audit-events conservaba snapshots crudos y omitia actor_service_id y
+actor_kind. Ahora entrega ambos y nombres aditivos para actores humanos/de servicio,
+recursos de tipos conocidos y referencias anidadas singulares/plurales. audit_labels exige
+admin y comparte exclusivamente la copia/resolucion recursiva con history_labels; conserva
+los scopes y consultas del historial de tareas. Las consultas administrativas seleccionan
+solo ID/nombre o columnas de lectura autorizadas, acotadas a referencias de la pagina.
+Tipos de entidad por lista explicita, nunca SQL/modelos seleccionados por el payload.
+No se interpreta owner_id polimorfico como usuario. Comentarios solo consultan su revision
+vigente no anulada. Sin escrituras, add/flush/commit, permisos ni endpoints nuevos.
+
+**Presentacion:** los 35 eventos del vocabulario vigente tienen traduccion, comprobada
+contra las revisiones por AST. Tabla agrega Actor y traduce evento/entidad/resultado.
+Detalle distingue Persona/Cuenta de servicio/Sin identificar, presenta estados anterior y
+posterior por campos, nombres y listas, y coloca todos los bloques de soporte al final.
+UUID/enums/codigos/campos modificados originales aparecen solo en soporte identificado;
+permanecen intactos en estado, rutas y comandos. Codigos futuros muestran ausencia explicita
+de traduccion, nunca Sin clasificar en auditoria. Se conservan cero/false, fechas, escape
+de contenido y exclusion de campos secretos. Consultar/cerrar detalle no escribe ni agrega
+GET /audit-events/{id}; la paginacion/cursor y el contrato de solo lectura se conservan.
+
+**Limites de nombres:** un nombre capturado en el snapshot no se sustituye. En ausencia de
+nombre historico se consulta el actualmente autorizado, sin afirmar que era el del evento.
+Tipos desconocidos, referencias malformadas, comentarios anulados o nombres no disponibles
+no se resuelven inventando identidades; la vista muestra ausencia y conserva soporte.
+
+**Evidencia local:** 18 pruebas de etiquetas/rutas/alcance/inmutabilidad aprobadas; PG0
+completo 981 aprobadas/109 omitidas/13 advertencias, OCOTE_RUN_PG_TESTS=0 y sin PGPASSWORD.
+Ruff backend desktop packaging y pip check aprobados. Angular focal 141/141 y completo
+283/283 ChromeHeadless; Architect production success=true/57 archivos/443.04 kB iniciales,
+typecheck y presupuestos intactos. Pruebas DOM cubren actores humanos/de servicio/anonimos,
+consulta y cierre reales, snapshots congelados, referencias y orden de soporte.
+47 funciones de rutas no afectadas comparadas por AST sin cambios; escritor de auditoria,
+migraciones, scripts, logos, locks, desktop y packaging intactos frente a HEAD.
+Revision visual sintetica del bundle final en 1280/360 CSS: nombres sin UUID/codigos en
+contenido principal, sin desbordamiento de pagina/solapamientos, cuatro columnas de datos
+en escritorio y una en movil; tabla con desplazamiento interno en movil y logos cargados.
+Vista previa loopback64855 bloqueaba API real; pagina/interceptores/servidor propios cerrados.
+
+Acta45 y anteriores preservadas. No SQL/PG1/init-dev/BD real, instalacion/piloto/EXE,
+build-desktop, keygen/custodia, commit o push. PG0/consultas compiladas y visual sintetico
+no acreditan PostgreSQL real, datos del cliente, despliegue o homologacion productiva.
+Siguiente paso: revision del titular; integrar/entregar requiere su decision explicita.
+
+## 45. Legibilidad De Historial, Modulos Y Transiciones (2026-12-03)
+
+Autorizacion del titular: auditar/refactorizar presentacion de estas tres superficies,
+conservar IDs/enums/payloads y snapshots persistidos, validar offline y presentar informe
+antes de cualquier commit. No reutilizar autorizaciones operativas ni cambiar migraciones,
+scripts, logos, locks, instaladores, claves, configuracion o perfil instalado.
+
+**Hallazgos y correcciones:** el historial solo resolvia al actor del evento; los snapshots
+mostraban referencias sin nombres y las listas/anidaciones no diferenciaban nombres de IDs.
+Faltaban traducciones de assignment_changed, subtask_due_date_changed,
+subtask_schedule_changed y evidence_added. Ahora los 17 eventos oficiales tienen encabezado
+espanol; Antes/Despues presentan campos etiquetados y referencias singulares/plurales,
+con informacion legible antes de bloques de soporte explicitamente rotulados. Se conservan
+fechas civiles, instantes, cero/false, escape de contenido y exclusion de secretos.
+
+history_labels en read_labels agrega nombres a copias recursivas de lectura, nunca a
+TaskHistory ni a sus before_data/after_data originales. Usuarios conservan readers_query;
+tareas/objetivos/planes conservan scope y colaboradores solo obtienen contexto de sus tareas.
+Subtareas/evidencias/comentarios/impedimentos/solicitudes quedan ligados a la misma tarea;
+comentarios solo usan su revision vigente no anulada. Campos/opciones/etiquetas/plantillas
+conservan alcance departamental/organizacional. Repeticiones y ejecuciones se ligan por
+ocurrencias de la tarea; cuentas de servicio por su historial. Consultas acotadas a los IDs
+de la pagina, sin escrituras/flush/commit ni endpoints/permisos nuevos.
+
+**Limite historico:** se respeta un nombre ya capturado en el snapshot. Si solo existe el ID,
+se consulta el nombre actualmente autorizado; esto no demuestra el nombre que tenia al
+ocurrir el evento. Ausencia, referencia malformada o nombre no autorizado muestran ausencia
+explicita, nunca una identidad inventada ni un UUID como nombre. Los IDs originales siguen
+disponibles para estado, enlaces y comandos; soporte identifica por separado evento,
+solicitud, tarea/subtarea, actor humano/servicio y codigo de evento.
+
+**Modulos:** catalogo de presentacion completo para los 29 codigos de MODULES, sin usar
+feeds como sustituto de calendar_feeds ni mostrar Sin clasificar. Nombres, categorias y
+descripciones funcionales en Ejecucion, Colaboracion, Analisis y evaluacion, Comunicaciones,
+Integraciones y Seguridad y administracion. Conserva No instalado/Sin configurar/Activo/
+Inactivo, botones deshabilitados, expected_version y code al configurar. Un codigo futuro
+desconocido muestra Modulo no reconocido; no se anuncia como instalado ni se activa.
+
+**Transiciones:** GET de lista/detalle agrega from_stage_name/to_stage_name desde las etapas
+referenciadas, incluidas inactivas. Tabla y detalle usan nombres; ausencia muestra Etapa no
+disponible o Nombre no disponible en este registro. UUID, roles, is_active, versiones,
+selecciones, validacion del grafo y comandos de creacion/edicion se conservan.
+
+**Evidencia local:** 11 pruebas backend de etiquetas/rutas/alcance/inmutabilidad aprobadas;
+PG0 completo 974 aprobadas/109 omitidas/13 advertencias, sin OCOTE_RUN_PG_TESTS=1 ni PGPASSWORD.
+Ruff backend desktop packaging aprobado. Angular completo 280/280 ChromeHeadless;
+Architect production success=true/57 archivos/443.04 kB iniciales, typecheck y presupuestos
+intactos. Pruebas DOM cubren 29 modulos, 17 eventos, nombres anidados, soporte y payloads.
+Revision visual sintetica del bundle production en 1280 y 360 CSS para modulos,
+transiciones/detalle e historial: sin desbordamiento de pagina ni UUID referenciados en
+contenido principal; historial dos columnas/escritorio y una/movil, tablas desplazables
+dentro de su contenedor. Vista previa loopback8456 sin backend/interceptores cerrada.
+
+Solo fuentes Angular, proyecciones/rutas GET backend, pruebas y esta acta cambian. Acta44
+y anteriores se preservan. No SQL/PG1/init-dev/BD, instalacion/piloto/EXE/build-desktop,
+keygen/custodia, commit o push. Gates sinteticos y consultas compiladas no acreditan
+semantica PostgreSQL real, datos del cliente, homologacion productiva ni despliegue.
+Siguiente paso: revision del informe por el titular; commit/entrega requieren su decision.
+
 ## 44. Build Desktop Fail-Closed Y Firma Del Instalador (2026-12-03)
 
 Autorizacion puntual del titular: diagnosticar/corregir el build de feature/desktop-app,

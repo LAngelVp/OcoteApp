@@ -1,14 +1,14 @@
 import { Component, computed, input } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { Row } from '../core/api';
-import { codeLabel, fieldLabel, instant, isTechnicalId } from './presentation';
+import { auditPresentation, codeLabel, fieldLabel, instant, isTechnicalId, reference } from './presentation';
 
 interface DetailValue { text: string; tone?: 'good' | 'muted' | 'bad'; code?: boolean; date?: string; }
 interface DetailField { key: string; label: string; values: DetailValue[]; }
 interface DetailSection { key: string; title: string; fields: DetailField[]; }
 
 const names: Record<string, string> = {
-  id: 'Identificador', code: 'C\u00f3digo', name: 'Nombre', title: 'T\u00edtulo', description: 'Descripci\u00f3n',
+  id: 'Identificador para soporte', code: 'C\u00f3digo', name: 'Nombre', title: 'T\u00edtulo', description: 'Descripci\u00f3n',
   display_name: 'Nombre', email: 'Correo electr\u00f3nico', role: 'Rol', department_id: 'Departamento',
   position: 'Posici\u00f3n', kind: 'Clase', is_active: 'Estado', is_initial: 'Etapa inicial',
   requires_reason: 'Requiere motivo', requires_evidence: 'Requiere evidencia', allowed_roles: 'Roles permitidos',
@@ -50,8 +50,15 @@ const fieldName = (key: string): string => names[key] ?? fieldLabel(key);
 const readable = (value: string): string => values[value] ?? names[value] ?? codeLabel(value);
 const isRecord = (value: unknown): value is Row => !!value && typeof value === 'object' && !Array.isArray(value);
 
-function detailValue(key: string, value: unknown): DetailValue {
+const personFields = new Set(['uploaded_by', 'requested_by', 'decided_by', 'updated_by', 'created_by', 'assigned_by']);
+const referenceField = (key: string): boolean => /_ids?$/.test(key) && key !== 'request_id' || ['stage', 'stage_code', 'priority', 'priority_code'].includes(key) || personFields.has(key);
+
+const auditCodes = new Set(['event_type', 'entity_type', 'actor_kind', 'command', 'outcome', 'changed_keys', 'module', 'validation_mode', 'code', 'key']);
+function detailValue(key: string, value: unknown, row: Row, audit: boolean): DetailValue {
+  if (audit && value == null && ['actor_id', 'actor_service_id'].includes(key)) return { text:'No corresponde a este evento',tone:'muted' };
   if (value == null || typeof value === 'string' && !value.trim()) return { text: 'Sin informaci\u00f3n', tone: 'muted' };
+  if (audit && auditCodes.has(key)) return {text:auditPresentation(key,value),tone:['error','denied'].includes(String(value)) ? 'bad' : 'muted'};
+  if (referenceField(key)) return { text: reference(row, key, 'Nombre no disponible en este registro', value), tone: 'muted' };
   if (typeof value === 'boolean') return {
     text: key === 'is_active' ? value ? 'Activo' : 'Inactivo' : key === 'is_initial' && value ? 'Inicial' : value ? 'S\u00ed' : 'No',
     tone: value ? 'good' : 'muted',
@@ -69,18 +76,26 @@ function detailValue(key: string, value: unknown): DetailValue {
   if (['role', 'allowed_roles', 'kind', 'status', 'state', 'outcome', 'provider', 'scope_kind', 'purpose', 'scopes', 'approved_scopes', 'event_types'].includes(key)) return {
     text: readable(text), tone: ['failed', 'error', 'denied', 'rejected'].includes(text) ? 'bad' : ['active', 'succeeded', 'success', 'approved', 'completed'].includes(text) ? 'good' : 'muted',
   };
+  if (isTechnicalId(text) && !['id', 'request_id'].includes(key)) return { text:'Referencia sin nombre disponible',tone:'muted' };
   return { text: ['key', 'event_type', 'entity_type', 'horizon_type', 'punctuality_status', 'baseline_punctuality_status'].includes(key) ? readable(text) : text,
     code: key === 'id' || /_ids?$/.test(key) || ['code', 'target_revision', 'source_revision', 'result_code'].includes(key) };
 }
 
-function sections(record: Row): DetailSection[] {
+function sections(record: Row, audit: boolean): DetailSection[] {
   const result: DetailSection[] = [];
   const visit = (row: Row, path = '', title = '') => {
     const groups = new Map<string, DetailSection>();
     const children: (() => void)[] = [];
     for (const [key, value] of Object.entries(row)) {
       if (hidden.test(key)) continue;
+      const prefix = key.replace(/_(names?|title|label)$/, '');
+      if (prefix !== key && (referenceField(prefix) && prefix in row || [prefix + '_id', prefix + '_ids', prefix + '_code'].some(field => field in row))) continue;
       const identity = path + key;
+      if (audit && value != null && (referenceField(key) || auditCodes.has(key))) {
+        const support = path + 'trace';
+        if (!groups.has(support)) groups.set(support, { key:support,title:title ? title + ' / Datos para soporte' : 'Datos para soporte',fields:[] });
+        groups.get(support)!.fields.push({ key:identity + '.support',label:fieldName(key) + ' / Referencia original',values:(Array.isArray(value) ? value : [value]).map(item => ({text:String(item),code:true})) });
+      }
       if (isRecord(value) && Object.keys(value).length) {
         children.push(() => visit(value, identity + '.', title ? title + ' / ' + fieldName(key) : fieldName(key)));
         continue;
@@ -89,18 +104,18 @@ function sections(record: Row): DetailSection[] {
         value.forEach((item, index) => children.push(() => visit(isRecord(item) ? item : { value: item }, identity + '.' + index + '.', fieldName(key) + ' ' + (index + 1))));
         continue;
       }
-      const technical = trace.has(key) || /_ids?$/.test(key) || isTechnicalId(value);
+      const technical = trace.has(key) && !referenceField(key) || isTechnicalId(value) && !referenceField(key);
       const group = technical ? path + 'trace' : title ? path : rules.has(key) ? 'rules' : 'general';
-      if (!groups.has(group)) groups.set(group, { key: path + group, title: title || (group === 'rules' ? 'Reglas y permisos' : group === 'trace' ? 'Fechas y trazabilidad' : 'Informaci\u00f3n general'), fields: [] });
+      if (!groups.has(group)) groups.set(group, { key: path + group, title: title ? title + (technical ? ' / Datos para soporte' : '') : group === 'rules' ? 'Reglas y permisos' : group === 'trace' ? audit ? 'Datos para soporte' : 'Fechas y trazabilidad' : 'Informaci\u00f3n general', fields: [] });
       groups.get(group)!.fields.push({ key: identity, label: fieldName(key), values: Array.isArray(value)
-        ? value.length ? value.map(item => detailValue(key, item)) : [{ text: 'Sin elementos', tone: 'muted' }]
-        : [detailValue(key, isRecord(value) ? null : value)] });
+        ? value.length ? value.map(item => detailValue(key, item, row, audit)) : [{ text: 'Sin elementos', tone: 'muted' }]
+        : [detailValue(key, isRecord(value) ? null : value, row, audit)] });
     }
-    result.push(...(title ? [...groups.values()] : ['general', 'rules', 'trace'].flatMap(group => groups.has(group) ? [groups.get(group)!] : [])));
+    result.push(...(title ? [...groups.values()].sort((first, second) => Number(first.key.endsWith('trace')) - Number(second.key.endsWith('trace'))) : ['general', 'rules', 'trace'].flatMap(group => groups.has(group) ? [groups.get(group)!] : [])));
     children.forEach(visitChild => visitChild());
   };
   visit(record);
-  return result;
+  return audit ? result.sort((first, second) => Number(first.key.endsWith('trace')) - Number(second.key.endsWith('trace'))) : result;
 }
 
 @Component({
@@ -146,11 +161,12 @@ function sections(record: Row): DetailSection[] {
 export class RecordDetails {
   readonly record = input.required<Row>();
   readonly summary = input(false);
-  readonly sections = computed(() => sections(this.record()));
+  readonly audit = input(false);
+  readonly sections = computed(() => sections(this.record(), this.audit()));
   readonly title = computed(() => {
     const row = this.record();
     for (const key of ['name', 'display_name', 'title', 'key', 'event_type', 'application_version']) {
-      if (typeof row[key] === 'string' && row[key]) return ['key', 'event_type'].includes(key) ? readable(row[key] as string) : row[key] as string;
+      if (typeof row[key] === 'string' && row[key]) return key === 'event_type' && this.audit() ? auditPresentation(key,row[key]) : ['key', 'event_type'].includes(key) ? readable(row[key] as string) : row[key] as string;
     }
     return 'Registro';
   });

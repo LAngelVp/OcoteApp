@@ -23,6 +23,7 @@ import { Evidence } from './operations/evidence';
 import { Transition } from './operations/transition';
 import { Pager, Pagination } from './shared/pager';
 import { By } from '@angular/platform-browser';
+import { codeLabel } from './shared/presentation';
 
 const permissions: Record<Role,string[]> = {
   admin:['administration:manage','planning:manage','tasks:manage','tasks:transition','dates:decide','date-requests:create','analytics:read','evaluations:read','evaluations:manage','exports:read'],
@@ -316,6 +317,37 @@ describe('F4 views, least privilege and command contracts (browser-only syntheti
       expect(api.writes).toEqual([]);
     });
   }
+  it('consults human, service and anonymous audit details in Spanish without writes or extra detail requests', async () => {
+    const person = '00000000-0000-4000-8000-000000000081', principal = '00000000-0000-4000-8000-000000000082';
+    const rows: Row[] = [
+      Object.freeze({id:'audit-human',created_at:'2026-12-03T12:00:00Z',event_type:'administration_changed',entity_type:'users',entity_id:person,entity_name:'Ana Lopez',actor_kind:'human',actor_id:person,actor_name:'Luis Vallejo',actor_service_id:null,outcome:'success',before_data:Object.freeze({department_id:'old-department',department_name:'Servicios'}),after_data:Object.freeze({department_id:'new-department',department_name:'Operaciones',is_active:true})}),
+      Object.freeze({id:'audit-service',created_at:'2026-12-03T12:01:00Z',event_type:'service_authenticated',entity_type:'api_keys',entity_id:principal,entity_name:'Avisos autorizados',actor_kind:'service',actor_id:null,actor_service_id:principal,actor_service_name:'Servicio del equipo',outcome:'success',before_data:{},after_data:{command:'evidence_download_requested',task_id:'task-ref',task_name:'Revisar informe'}}),
+      Object.freeze({id:'audit-anonymous',created_at:'2026-12-03T12:02:00Z',event_type:'login_failed',entity_type:'session',entity_id:null,actor_kind:'anonymous',actor_id:null,actor_service_id:null,outcome:'denied',before_data:{},after_data:{}}),
+    ];
+    const fixture = await setup(AdminPage,'admin',{section:'auditoria'});
+    api.response = () => ({items:rows,next_cursor:null});
+    await fixture.componentInstance.load(); fixture.detectChanges();
+    const table = fixture.nativeElement.querySelector('table') as HTMLElement;
+    for (const expected of ['Cambio administrativo','Luis Vallejo','Cuenta de servicio autenticada','Servicio del equipo','Inicio de sesion fallido','Sin identificar','Claves de servicio','Denegado']) expect(table.textContent).toContain(expected);
+    for (const raw of [person,principal,'administration_changed','api_keys','anonymous','denied']) expect(table.textContent).not.toContain(raw);
+    expect(fixture.nativeElement.querySelector('[aria-label="Editar registro"]')).toBeNull();
+    const reads = [...api.reads];
+    for (let index = 0; index < rows.length; index++) {
+      (table.querySelectorAll('[aria-label="Consultar detalle"]')[index] as HTMLButtonElement).click();
+      fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+      const detail = fixture.nativeElement.querySelector('.detail-section') as HTMLElement;
+      const general = Array.from(detail.querySelectorAll('.record-section:not(.support-section)')).map(section => section.textContent).join(' ');
+      expect(general).toContain(index === 0 ? 'Operaciones' : index === 1 ? 'Revisar informe' : 'Sin identificar');
+      expect(general).not.toContain(person);expect(general).not.toContain(principal);
+      expect(detail.querySelector('.support-section')?.textContent).toContain(rows[index]['event_type'] as string);
+      expect(detail.querySelector('pre')).toBeNull();expect(detail.textContent).not.toContain('[object Object]');
+      expect(fixture.componentInstance.selected()).toBe(rows[index]);
+      (detail.querySelector('[aria-label="Cerrar detalle"]') as HTMLButtonElement).click(); fixture.detectChanges();
+      expect(fixture.componentInstance.selected()).toBeNull();
+    }
+    expect(api.reads).toEqual(reads);expect(api.writes).toEqual([]);
+    expect(rows[0]['before_data']).toEqual({department_id:'old-department',department_name:'Servicios'});
+  });
   it('renders task history snapshots as structured readonly information with no JSON blocks', async () => {
     const fixture = await setup(TaskDetailPage,'admin',{ id:'synthetic-task' });
     const original = api.response;
@@ -327,6 +359,43 @@ describe('F4 views, least privilege and command contracts (browser-only syntheti
     expect(details.textContent).toContain('Previous title'); expect(details.textContent).toContain('Updated title');
     expect(details.textContent).toContain('29 de febrero de 2028'); expect(details.textContent).not.toContain('[object Object]');
     (details.querySelector('summary') as HTMLElement).click(); expect(details.open).toBeFalse(); expect(api.writes).toEqual([]);
+  });
+  it('translates every official history event and labels raw references only in support', async () => {
+    const events = ['task_created','task_updated','stage_changed','assignment_changed','due_date_changed','schedule_changed','subtask_created','subtask_updated','subtask_completed','subtask_due_date_changed','subtask_schedule_changed','evidence_added','dependency_changed','impediment_changed','metadata_changed','comment_changed','recurrence_generated'];
+    const fixture = await setup(TaskDetailPage,'admin',{id:'synthetic-task'});
+    fixture.componentInstance.historyLoaded.set(true);
+    fixture.componentInstance.history.set(events.map((event_type,index) => ({id:'event-'+index,event_type,request_id:'support-request-'+index,actor_id:'support-actor',actor_name:'Ana Lopez',before_data:{stage_id:'stage-before',stage_name:'Por iniciar'},after_data:{stage_id:'stage-after',stage_name:'Finalizada'}})));
+    fixture.detectChanges();
+    const articles = fixture.nativeElement.querySelectorAll('article') as NodeListOf<HTMLElement>;
+    expect(articles.length).toBe(17);
+    for (let index=0;index<events.length;index++) {
+      expect(articles[index].querySelector('h3')?.textContent).toBe(codeLabel(events[index]));
+      expect(articles[index].querySelector('h3')?.textContent).not.toContain('Sin clasificar');
+      const support = articles[index].querySelector('.history-support') as HTMLElement;
+      expect(support.textContent).toContain('Referencia de solicitud');expect(support.textContent).toContain('Identificador de persona');expect(support.textContent).toContain('Codigo del evento');
+      expect(support.textContent).toContain(events[index]);support.remove();
+      expect(articles[index].textContent).not.toContain(events[index]);expect(articles[index].textContent).not.toContain('support-actor');
+      expect(articles[index].textContent).toContain('Ana Lopez');expect(articles[index].textContent).toContain('Por iniciar');expect(articles[index].textContent).toContain('Finalizada');
+    }
+    expect(fixture.componentInstance.actorName({actor_service_id:'service',actor_service_name:'Repeticion autorizada'})).toBe('Repeticion autorizada');
+    expect(fixture.componentInstance.eventLabel('future_event')).toBe('Evento de historial no reconocido');
+    expect(api.writes).toEqual([]);
+  });
+  it('renders transition stage names in table and detail while preserving UUID edit payloads', async () => {
+    const fixture = await setup(AdminPage,'admin',{section:'transiciones'}), dialog = dialogData(fixture);
+    const row:Row = {id:'edge-id',from_stage_id:'origin-id',to_stage_id:'target-id',from_stage_name:'Por iniciar',to_stage_name:'Finalizada',allowed_roles:['lider'],is_active:true,version:9};
+    fixture.componentInstance.rows.set([row]);fixture.detectChanges();
+    const table = fixture.nativeElement.querySelector('tbody') as HTMLElement;
+    expect(table.textContent).toContain('Por iniciar');expect(table.textContent).toContain('Finalizada');expect(table.textContent).not.toContain('origin-id');expect(table.textContent).not.toContain('target-id');
+    api.response = path => path === '/workflow-transitions/edge-id' ? row : {items:[{id:'origin-id',name:'Por iniciar',kind:'open'},{id:'target-id',name:'Finalizada',kind:'completed'}]};
+    await fixture.componentInstance.inspect(row);fixture.detectChanges();
+    const detail = fixture.nativeElement.querySelector('[aria-labelledby="record-detail-title"]') as HTMLElement;
+    expect(detail.textContent).toContain('Por iniciar');expect(detail.textContent).toContain('Finalizada');expect(detail.textContent).not.toContain('origin-id');expect(detail.textContent).not.toContain('target-id');
+    await fixture.componentInstance.edit(row);
+    await dialog.data().submit({allowed_roles:['admin'],is_active:true,reason:'Cambio sintetico'});
+    expect(api.writes).toEqual([{path:'/workflow-transitions/edge-id',method:'PATCH',body:{allowed_roles:['admin'],is_active:true,reason:'Cambio sintetico',expected_version:9}}]);
+    expect(row['from_stage_id']).toBe('origin-id');expect(row['to_stage_id']).toBe('target-id');
+    expect(fixture.componentInstance.display({from_stage_id:'missing-stage'},'from_stage_id')).toBe('Etapa no disponible');
   });
   for (const [section,row,body] of [
     ['departamentos',{ id:'department',name:'Department',is_active:true,version:2 },{ name:'Department' }],

@@ -57,8 +57,13 @@ def crud(path, model, create_schema, update_schema):
         if cursor:
             query = query.where(model.id > cursor)
         records = list(db.scalars(query))
+        items = [service.project(record) for record in records[:limit]]
+        if model is WorkflowTransition:
+            from app.services.read_labels import workflow_labels
+
+            items = workflow_labels(db, items)
         return {
-            "items": [service.project(record) for record in records[:limit]],
+            "items": items,
             "next_cursor": records[limit - 1].id if len(records) > limit else None,
         }
 
@@ -66,6 +71,10 @@ def crud(path, model, create_schema, update_schema):
         record = db.get(model, identity)
         if record is None:
             raise CommandError(404, "RESOURCE_NOT_FOUND")
+        if model is WorkflowTransition:
+            from app.services.read_labels import workflow_labels
+
+            return workflow_labels(db, [service.project(record)])[0]
         return service.project(record)
 
     def create(body: create_schema, request: Request, actor: Administrator, db: Database):
@@ -299,25 +308,21 @@ def audit_events(
     if cursor:
         query = query.where(AuditEvent.id > cursor)
     records = list(db.scalars(query))
+    from app.services.read_labels import audit_labels
+
+    items = [
+        {
+            name: getattr(record, name)
+            for name in (
+                "id", "created_at", "actor_id", "actor_service_id", "actor_kind",
+                "event_type", "entity_type", "entity_id", "before_data", "after_data",
+                "request_id", "outcome",
+            )
+        }
+        for record in records[:limit]
+    ]
     return {
-        "items": [
-            {
-                name: getattr(record, name)
-                for name in (
-                    "id",
-                    "created_at",
-                    "actor_id",
-                    "event_type",
-                    "entity_type",
-                    "entity_id",
-                    "before_data",
-                    "after_data",
-                    "request_id",
-                    "outcome",
-                )
-            }
-            for record in records[:limit]
-        ],
+        "items": audit_labels(db, actor, items),
         "next_cursor": records[limit - 1].id if len(records) > limit else None,
     }
 

@@ -14,6 +14,7 @@ import { RecordDetails } from '../shared/record-details';
 import { Pager, Pagination } from '../shared/pager';
 import { Editor, Field, options, reason } from '../shared/editor';
 import { commandMessage, problem, Problem } from '../core/problem';
+import { auditActor, auditPresentation, reference } from '../shared/presentation';
 import { stageProblem, transitionProblem, WorkflowEditor } from './workflow.editor';
 
 interface Resource { title: string; api: string; columns: [string, string][]; readonly?: boolean; }
@@ -25,7 +26,7 @@ const resources: Record<string, Resource> = {
   prioridades: { title: 'Prioridades', api: '/priorities', columns: [['code','Codigo'],['name','Nombre'],['position','Orden'],['is_active','Activa']] },
   horizontes: { title: 'Horizontes', api: '/horizon-types', columns: [['code','Codigo'],['name','Nombre'],['position','Orden'],['is_active','Activo']] },
   parametros: { title: 'Parametros', api: '/settings', columns: [['key','Clave'],['value','Valor'],['version','Version']] },
-  auditoria: { title: 'Auditoria', api: '/audit-events', readonly: true, columns: [['created_at','Instante'],['event_type','Evento'],['entity_type','Entidad'],['outcome','Resultado']] },
+  auditoria: { title: 'Auditoria', api: '/audit-events', readonly: true, columns: [['created_at','Instante'],['event_type','Evento'],['actor_id','Actor'],['entity_type','Entidad'],['outcome','Resultado']] },
   releases: { title: 'Releases', api: '/releases', readonly: true, columns: [['application_version','Aplicacion'],['target_revision','Revision'],['status','Estado'],['result_code','Resultado']] },
 };
 const keys = ['organization_name', 'organization_timezone', 'evidence_max_bytes', 'export_max_rows'];
@@ -64,7 +65,7 @@ const position = (): Field => ({ key: 'position', label: 'Posicion', type: 'numb
           </div></td></tr> }</tbody></table></div>
       }
       <ocote-pager [state]="pagination" [busy]="loading()" (navigate)="load($event)" (sizeChange)="resize($event)" />
-      @if (selected(); as row) { <section class="detail-section" aria-labelledby="record-detail-title"><div class="page-heading"><h2 id="record-detail-title">Detalle del registro</h2><button mat-icon-button aria-label="Cerrar detalle" matTooltip="Cerrar detalle" (click)="selected.set(null)"><mat-icon>close</mat-icon></button></div><ocote-record-details [record]="row" [summary]="true" /></section> }
+      @if (selected(); as row) { <section class="detail-section" aria-labelledby="record-detail-title"><div class="page-heading"><h2 id="record-detail-title">Detalle del registro</h2><button mat-icon-button aria-label="Cerrar detalle" matTooltip="Cerrar detalle" (click)="selected.set(null)"><mat-icon>close</mat-icon></button></div><ocote-record-details [record]="row" [summary]="true" [audit]="section() === 'auditoria'" /></section> }
     } }
     @if (section() === 'configuracion' && loading()) { <p role="status">Cargando configuracion...</p> }`
 })
@@ -139,6 +140,11 @@ export class AdminPage implements OnInit {
   }
   display(row: Row, key: string): string {
     const value = row[key];
+    if (this.section() === 'auditoria') {
+      if (key === 'actor_id') return auditActor(row);
+      if (['event_type','entity_type','outcome'].includes(key)) return auditPresentation(key,value);
+    }
+    if (key === 'from_stage_id' || key === 'to_stage_id') return reference(row, key, 'Etapa no disponible');
     if (typeof value === 'boolean') return value ? 'Si' : 'No';
     if (Array.isArray(value)) return value.join(', ');
     if (key === 'created_at' && typeof value === 'string') return new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Mexico_City' }).format(new Date(value));

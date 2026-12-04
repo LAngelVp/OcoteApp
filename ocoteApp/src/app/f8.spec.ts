@@ -8,6 +8,7 @@ import { Api, Row } from './core/api';
 import { brandingContrast, Configuration, contrast, passesAA } from './core/configuration';
 import { Session } from './core/session';
 import { Pager, Pagination } from './shared/pager';
+import { codeLabel, modulePresentation } from './shared/presentation';
 
 describe('F8 institutional contrast', () => {
   it('uses linear sRGB and requires unrounded AA in every state', () => {
@@ -23,6 +24,40 @@ describe('F8 institutional contrast', () => {
 });
 
 describe('F8 configuration contracts', () => {
+  const moduleCodes = ['subtasks','due_date_requests','kanban','timeline','analytics','evaluations','exports','integrations','calendar','comments','dependencies','impediments','tags','custom_fields','templates','recurrence','search','saved_views','notifications','email_notifications','corporate_messaging','calendar_feeds','sso','devops','api_keys','outgoing_webhooks','imports','executive_reports','advanced_operations'];
+  it('names and categorizes every official module without aliases or unclassified labels', () => {
+    expect(moduleCodes.length).toBe(29);
+    for (const code of moduleCodes) {
+      const entry = modulePresentation(code);
+      expect(entry.name).toBe(codeLabel(code)); expect(entry.name).not.toBe(code);
+      expect(entry.name).not.toBe('Sin clasificar'); expect(entry.category).not.toBe('Otros modulos');
+      expect(entry.description.length).toBeGreaterThan(15);
+    }
+    expect(modulePresentation('future-module').name).toBe('Modulo no reconocido');
+  });
+  it('renders the module catalog and retains codes, versions and disabled controls', async () => {
+    let submit: (values: Row) => Promise<unknown> = async () => undefined;
+    const writes: Row[] = [];
+    const modules = moduleCodes.map((code,index) => ({code,installed:index !== 28,enabled:index === 0 ? true : index === 1 ? null : false,version:7}));
+    await TestBed.configureTestingModule({imports:[EnterprisePage],providers:[
+      {provide:Configuration,useValue:{reload:async () => {},logo:() => null}},
+      {provide:Api,useValue:{get:async () => ({modules}),command:async (_path: string,values:Row) => {writes.push(values);return {};}}},
+      {provide:MatDialog,useValue:{open:(_component:unknown,config:{data:{title:string;submit:typeof submit}}) => {expect(config.data.title).toContain('Solicitudes de cambio de fecha');submit=config.data.submit;return {afterClosed:() => of(false)};}}},
+    ]}).compileComponents();
+    const fixture = TestBed.createComponent(EnterprisePage);
+    fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    const tabs = Array.from(fixture.nativeElement.querySelectorAll('[role="tab"]')) as HTMLElement[];
+    tabs.find(tab => tab.textContent?.includes('Modulos'))!.click(); fixture.detectChanges();await fixture.whenStable();fixture.detectChanges();
+    const rows = fixture.nativeElement.querySelectorAll('tbody tr') as NodeListOf<HTMLElement>;
+    expect(rows.length).toBe(29);expect(fixture.nativeElement.textContent).not.toContain('Sin clasificar');
+    expect(rows[0].textContent).toContain('Activo');expect(rows[1].textContent).toContain('Sin configurar');expect(rows[2].textContent).toContain('Inactivo');expect(rows[28].textContent).toContain('No instalado');
+    expect(rows[28].querySelector('button')?.disabled).toBeTrue();
+    for (let index=0;index<29;index++) {expect(rows[index].textContent).toContain(modulePresentation(moduleCodes[index]).category);expect(rows[index].querySelector('.module-description')?.textContent).toBe(modulePresentation(moduleCodes[index]).description);}
+    rows[1].querySelector('button')!.click();
+    await submit({enabled:true,current_password:'synthetic-only',reason:'Activacion sintetica'});
+    expect(writes[0]['code']).toBe('due_date_requests');expect(writes[0]['expected_version']).toBe(7);
+    expect(modules[1].enabled).toBeNull();
+  });
   it('filters page choices from policy and resets a revoked choice to five', () => {
     const value = signal<Row | null>({ page_sizes: [5, 20] });
     const fixture = TestBed.configureTestingModule({ imports: [Pager], providers: [
