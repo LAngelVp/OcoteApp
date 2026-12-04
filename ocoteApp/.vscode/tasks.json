@@ -3,11 +3,103 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "OCOTE Desktop: verificar rc23",
+      "type": "process",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-B",
+        "-c",
+        "import importlib.util,json,hashlib;from pathlib import Path;path=Path('packaging/ocote_release_tools.py');spec=importlib.util.spec_from_file_location('release_verifier',path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);root=Path.home()/'OCOTE-Releases/v1.2.0-rc23/desktop';proof=json.loads((root/'build-proof.json').read_text());result=module.verify_installer(root/'OCOTE-Setup.exe',root/'OCOTE-Setup.exe.sig',root/'ocote-release-public.pem','v1.2.0-rc23',proof['commit']);assert all(hashlib.file_digest((Path('desktop')/name).open('rb'),'sha256').hexdigest()==digest for name,digest in proof['desktop_sources'].items());print(json.dumps({'verified':True,'version':result['version'],'bytes':result['bytes'],'sha256':result['sha256'],'desktop_sources_match':True,'source_state':proof['source_state']}))"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "PYTHONPATH": "${workspaceFolder}/backend" }
+      },
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OCOTE Desktop: diagnostico de ensayos",
+      "type": "process",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-B",
+        "-c",
+        "import sys,json,tempfile;from pathlib import Path;from collections import deque;sys.path.insert(0,'desktop');import installer_maintenance as maintenance;results=[]\nfor work in Path(tempfile.gettempdir()).glob('ocote-cycle-*'):\n profile=work/'profile';base=profile/'OCOTE';home=base/'desktop-installation';logs=list(work.glob('*-installer/OCOTE-Setup.log'));latest=max(logs,key=lambda file:file.stat().st_mtime) if logs else None;tail=[]\n if latest is not None:\n  with latest.open(encoding='utf-8',errors='replace') as stream:tail=[line.strip() for line in deque(stream,maxlen=6)]\n results.append({'work':work.name,'executables':{file.parent.name:file.stat().st_size for file in work.glob('*-installer/OCOTE-Setup.exe')},'install_logs':len(logs),'latest_log_tail':tail,'sealed':(home/'state/sealed.json').exists(),'reopened':len(list(home.glob('upgrade-*/reopen.json'))),'failures':len(list(home.glob('upgrade-*/failure.json'))),'processes':maintenance.managed_processes(base,profile/'Programs/OCOTE Desktop')})\nprint(json.dumps(results))"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OCOTE Desktop: Ruff completo",
+      "type": "process",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": ["-m", "ruff", "check", "backend", "desktop", "packaging"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OCOTE Desktop: ciclo Inno aislado",
+      "type": "process",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-m",
+        "pytest",
+        "-q",
+        "--tb=short",
+        "backend/tests/test_desktop_launcher.py",
+        "-k",
+        "real_inno_install_successive_updates_and_uninstall"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PYTHONPATH": "${workspaceFolder}/backend",
+          "PGPASSWORD": "",
+          "DATABASE_URL": "",
+          "MIGRATION_DATABASE_URL": "",
+          "OCOTE_RUN_PG_TESTS": "0",
+          "OCOTE_RUN_DESKTOP_INSTALLER_TESTS": "1",
+          "OCOTE_DESKTOP_TEST_PAYLOAD": "${env:TEMP}/ocote-cycle-f8f655df8375/1.2.0-rc13-payload"
+        }
+      },
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OCOTE Desktop: build rc23 piloto sin commit",
+      "type": "process",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-I",
+        "-B",
+        "packaging/ocote_release_tools.py",
+        "build-desktop",
+        "v1.2.0-rc23",
+        "--working-tree-pilot"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "PGPASSWORD": "", "OCOTE_RUN_PG_TESTS": "0" }
+      },
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
       "label": "OCOTE F7 final: build Architect",
       "type": "process",
       "command": "node",
       "args": ["backend/tools/delivery_build.cjs"],
-      "options": { "cwd": "${workspaceFolder}", "env": { "NG_CLI_ANALYTICS": "false", "NG_BUILD_PARALLEL_TS": "0", "NG_BUILD_MAX_WORKERS": "1" } },
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "NG_CLI_ANALYTICS": "false",
+          "NG_BUILD_PARALLEL_TS": "0",
+          "NG_BUILD_MAX_WORKERS": "1"
+        }
+      },
       "presentation": { "reveal": "always", "panel": "dedicated" },
       "problemMatcher": []
     },
@@ -15,18 +107,57 @@
       "label": "OCOTE F7 final: credencial administrativa (solo Corte2)",
       "type": "process",
       "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
-      "args": ["-m", "tools.delivery_cut2", "authorize", "--approval", "${input:ocoteDeliveryApproval}", "--execute"],
-      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONPATH": "${workspaceFolder}/backend", "PGPASSWORD": "", "OCOTE_RUN_PG_TESTS": "0" } },
-      "presentation": { "reveal": "always", "panel": "dedicated", "focus": true, "echo": false },
+      "args": [
+        "-m",
+        "tools.delivery_cut2",
+        "authorize",
+        "--approval",
+        "${input:ocoteDeliveryApproval}",
+        "--execute"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PYTHONPATH": "${workspaceFolder}/backend",
+          "PGPASSWORD": "",
+          "OCOTE_RUN_PG_TESTS": "0"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "focus": true,
+        "echo": false
+      },
       "problemMatcher": []
     },
     {
       "label": "OCOTE F7 final: final-gates (solo Corte2)",
       "type": "process",
       "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
-      "args": ["-m", "tools.delivery_cut2", "final-gates", "--approval", "${input:ocoteDeliveryApproval}", "--artifacts", "${input:ocoteDeliveryEvidence}", "--execute"],
-      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONPATH": "${workspaceFolder}/backend", "PGPASSWORD": "", "OCOTE_RUN_PG_TESTS": "0" } },
-      "presentation": { "reveal": "always", "panel": "dedicated", "echo": false },
+      "args": [
+        "-m",
+        "tools.delivery_cut2",
+        "final-gates",
+        "--approval",
+        "${input:ocoteDeliveryApproval}",
+        "--artifacts",
+        "${input:ocoteDeliveryEvidence}",
+        "--execute"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PYTHONPATH": "${workspaceFolder}/backend",
+          "PGPASSWORD": "",
+          "OCOTE_RUN_PG_TESTS": "0"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "echo": false
+      },
       "problemMatcher": []
     },
     {
@@ -34,16 +165,37 @@
       "type": "process",
       "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
       "args": ["-m", "tools.delivery_cut2", "prepare"],
-      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONPATH": "${workspaceFolder}/backend", "PGPASSWORD": "", "OCOTE_RUN_PG_TESTS": "0" } },
-      "presentation": { "reveal": "always", "panel": "dedicated", "echo": false },
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "PYTHONPATH": "${workspaceFolder}/backend",
+          "PGPASSWORD": "",
+          "OCOTE_RUN_PG_TESTS": "0"
+        }
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "echo": false
+      },
       "problemMatcher": []
     },
     {
       "label": "OCOTE F12: build Architect",
       "type": "process",
       "command": "node",
-      "args": ["-e", "const dependency=require('node:module').createRequire(require.resolve('@angular/cli/package.json'));const {Architect}=dependency('@angular-devkit/architect'); const {WorkspaceNodeModulesArchitectHost}=dependency('@angular-devkit/architect/node'); const {workspaces,logging,schema}=dependency('@angular-devkit/core'); const {NodeJsSyncHost}=dependency('@angular-devkit/core/node'); (async()=>{const {workspace}=await workspaces.readWorkspace('angular.json',workspaces.createWorkspaceHost(new NodeJsSyncHost()));const registry=new schema.CoreSchemaRegistry();registry.addPostTransform(schema.transforms.addUndefinedDefaults);const architect=new Architect(new WorkspaceNodeModulesArchitectHost(workspace,process.cwd()),registry);const logger=new logging.Logger('F12');logger.subscribe(entry=>console.log(entry.message));const run=await architect.scheduleTarget({project:'ocoteApp',target:'build',configuration:'production'},{watch:false,progress:false},{logger});const result=await run.result;console.log('F12_ARCHITECT_RESULT='+JSON.stringify({success:result.success,target:result.target}));if(typeof result.success!=='boolean')throw Error('Missing builder result');run.stop();process.exit(result.success?0:1);})().catch(error=>{console.error(error);process.exit(1);});"],
-      "options": { "cwd": "${workspaceFolder}", "env": { "NG_CLI_ANALYTICS": "false", "NG_BUILD_PARALLEL_TS": "0", "NG_BUILD_MAX_WORKERS": "1" } },
+      "args": [
+        "-e",
+        "const dependency=require('node:module').createRequire(require.resolve('@angular/cli/package.json'));const {Architect}=dependency('@angular-devkit/architect'); const {WorkspaceNodeModulesArchitectHost}=dependency('@angular-devkit/architect/node'); const {workspaces,logging,schema}=dependency('@angular-devkit/core'); const {NodeJsSyncHost}=dependency('@angular-devkit/core/node'); (async()=>{const {workspace}=await workspaces.readWorkspace('angular.json',workspaces.createWorkspaceHost(new NodeJsSyncHost()));const registry=new schema.CoreSchemaRegistry();registry.addPostTransform(schema.transforms.addUndefinedDefaults);const architect=new Architect(new WorkspaceNodeModulesArchitectHost(workspace,process.cwd()),registry);const logger=new logging.Logger('F12');logger.subscribe(entry=>console.log(entry.message));const run=await architect.scheduleTarget({project:'ocoteApp',target:'build',configuration:'production'},{watch:false,progress:false},{logger});const result=await run.result;console.log('F12_ARCHITECT_RESULT='+JSON.stringify({success:result.success,target:result.target}));if(typeof result.success!=='boolean')throw Error('Missing builder result');run.stop();process.exit(result.success?0:1);})().catch(error=>{console.error(error);process.exit(1);});"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": {
+          "NG_CLI_ANALYTICS": "false",
+          "NG_BUILD_PARALLEL_TS": "0",
+          "NG_BUILD_MAX_WORKERS": "1"
+        }
+      },
       "presentation": { "reveal": "always", "panel": "dedicated" },
       "problemMatcher": []
     },
@@ -54,7 +206,11 @@
       "args": ["-m", "tools.f12_local", "check-cut1"],
       "options": {
         "cwd": "${workspaceFolder}",
-        "env": { "PYTHONPATH": "${workspaceFolder}/backend", "PGPASSWORD": "", "OCOTE_RUN_PG_TESTS": "0" }
+        "env": {
+          "PYTHONPATH": "${workspaceFolder}/backend",
+          "PGPASSWORD": "",
+          "OCOTE_RUN_PG_TESTS": "0"
+        }
       },
       "presentation": { "reveal": "always", "panel": "dedicated" },
       "problemMatcher": []
@@ -66,7 +222,11 @@
       "args": ["-m", "pytest", "-q", "--tb=short", "backend/tests"],
       "options": {
         "cwd": "${workspaceFolder}",
-        "env": { "PYTHONPATH": "${workspaceFolder}/backend", "PGPASSWORD": "", "OCOTE_RUN_PG_TESTS": "0" }
+        "env": {
+          "PYTHONPATH": "${workspaceFolder}/backend",
+          "PGPASSWORD": "",
+          "OCOTE_RUN_PG_TESTS": "0"
+        }
       },
       "presentation": { "reveal": "always", "panel": "dedicated" },
       "problemMatcher": []
@@ -93,10 +253,20 @@
       "label": "OCOTE F12: Angular",
       "type": "process",
       "command": "node",
-      "args": ["node_modules/@angular/cli/bin/ng.js", "test", "--watch=false", "--browsers=ChromeHeadless", "--progress=false", "--reporters=dots"],
+      "args": [
+        "node_modules/@angular/cli/bin/ng.js",
+        "test",
+        "--watch=false",
+        "--browsers=ChromeHeadless",
+        "--progress=false",
+        "--reporters=dots"
+      ],
       "options": {
         "cwd": "${workspaceFolder}",
-        "env": { "CHROME_BIN": "C:/Program Files/Google/Chrome/Application/chrome.exe", "NG_CLI_ANALYTICS": "false" }
+        "env": {
+          "CHROME_BIN": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+          "NG_CLI_ANALYTICS": "false"
+        }
       },
       "presentation": { "reveal": "always", "panel": "dedicated" },
       "problemMatcher": []
@@ -108,7 +278,11 @@
       "args": ["backend/tools/f12_visual.cjs"],
       "options": {
         "cwd": "${workspaceFolder}",
-        "env": { "CHROME_BIN": "C:/Program Files/Google/Chrome/Application/chrome.exe", "PGPASSWORD": "", "OCOTE_RUN_PG_TESTS": "0" }
+        "env": {
+          "CHROME_BIN": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+          "PGPASSWORD": "",
+          "OCOTE_RUN_PG_TESTS": "0"
+        }
       },
       "presentation": { "reveal": "always", "panel": "dedicated" },
       "problemMatcher": []
@@ -286,7 +460,15 @@
     }
   ],
   "inputs": [
-    { "id": "ocoteDeliveryApproval", "type": "promptString", "description": "Ruta del manifiesto Corte1 aprobado (no contiene secretos)" },
-    { "id": "ocoteDeliveryEvidence", "type": "promptString", "description": "Directorio privado nuevo de evidencia Corte2" }
+    {
+      "id": "ocoteDeliveryApproval",
+      "type": "promptString",
+      "description": "Ruta del manifiesto Corte1 aprobado (no contiene secretos)"
+    },
+    {
+      "id": "ocoteDeliveryEvidence",
+      "type": "promptString",
+      "description": "Directorio privado nuevo de evidencia Corte2"
+    }
   ]
 }

@@ -6,7 +6,7 @@ import struct
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import Field
 
@@ -36,6 +36,106 @@ def private_root(root):
         windows_private_acl(root)
     elif root.stat().st_mode & 0o077:
         raise failure()
+
+
+def default_storage_root(identity):
+    from app.core.file_validation import known_folder
+
+    local = known_folder("f1b32785-6fba-4fcf-9d55-7b8e7f157091")
+    return local / "OCOTE" / "instances" / str(UUID(str(identity))) / "evidence"
+
+
+def storage_location(root):
+    root = Path(root)
+    if not root.is_absolute() or ".." in root.parts:
+        raise failure()
+    for path in (root, *root.parents):
+        if path.is_symlink() or path.is_junction() or (path / ".git").exists():
+            raise failure()
+    if root.resolve().is_relative_to(BACKEND_DIR.parent.resolve()):
+        raise failure()
+    return root
+
+
+def windows_create_private_directory(path):
+    import ctypes
+    from ctypes import wintypes
+
+    pointer = ctypes.c_void_p
+    security = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = pointer
+    kernel.CloseHandle.argtypes = [pointer]
+    kernel.LocalFree.argtypes = [pointer]
+    security.OpenProcessToken.argtypes = [pointer, wintypes.DWORD, ctypes.POINTER(pointer)]
+    security.OpenProcessToken.restype = wintypes.BOOL
+    security.GetTokenInformation.argtypes = [pointer, ctypes.c_int, pointer, wintypes.DWORD,
+                                           ctypes.POINTER(wintypes.DWORD)]
+    security.GetTokenInformation.restype = wintypes.BOOL
+    security.ConvertSidToStringSidW.argtypes = [pointer, ctypes.POINTER(wintypes.LPWSTR)]
+    security.ConvertSidToStringSidW.restype = wintypes.BOOL
+    security.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(pointer), pointer]
+    security.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+
+    class Attributes(ctypes.Structure):
+        _fields_ = [("length", wintypes.DWORD), ("descriptor", pointer),
+                    ("inherit", wintypes.BOOL)]
+
+    kernel.CreateDirectoryW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(Attributes)]
+    kernel.CreateDirectoryW.restype = wintypes.BOOL
+    token, descriptor, sid = pointer(), pointer(), wintypes.LPWSTR()
+    if not security.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+        raise failure()
+    try:
+        size = wintypes.DWORD()
+        security.GetTokenInformation(token, 1, None, 0, ctypes.byref(size))
+        if not ctypes.sizeof(pointer) <= size.value <= 65536:
+            raise failure()
+        buffer = ctypes.create_string_buffer(size.value)
+        if not security.GetTokenInformation(token, 1, buffer, size.value, ctypes.byref(size)):
+            raise failure()
+        owner = pointer.from_buffer(buffer)
+        if not security.ConvertSidToStringSidW(owner, ctypes.byref(sid)):
+            raise failure()
+        sddl = "D:P(A;OICI;FA;;;" + sid.value + ")"
+        if not security.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl, 1, ctypes.byref(descriptor), None
+        ):
+            raise failure()
+        attributes = Attributes(ctypes.sizeof(Attributes), descriptor, False)
+        if not kernel.CreateDirectoryW(str(path), ctypes.byref(attributes)):
+            if ctypes.get_last_error() != 183:
+                raise failure()
+    finally:
+        if sid:
+            kernel.LocalFree(ctypes.cast(sid, pointer))
+        if descriptor:
+            kernel.LocalFree(descriptor)
+        kernel.CloseHandle(token)
+
+
+def prepare_storage_root(root):
+    root = storage_location(root)
+    for directory in (root, root / "quarantine", root / "objects"):
+        storage_location(directory)
+        missing = []
+        ancestor = directory
+        while not ancestor.exists():
+            missing.append(ancestor)
+            ancestor = ancestor.parent
+        for path in reversed(missing):
+            storage_location(path)
+            try:
+                if os.name == "nt":
+                    windows_create_private_directory(path)
+                else:
+                    path.mkdir(mode=0o700, exist_ok=True)
+                private_root(path)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                raise failure() from None
+        private_root(directory)
+    return root
 
 
 def windows_private_acl(root):
@@ -71,12 +171,21 @@ def windows_private_acl(root):
     security.ConvertSidToStringSidW.restype = wintypes.BOOL
     kernel.LocalFree.argtypes = [pointer]
     kernel.LocalFree.restype = pointer
-    acl, descriptor = pointer(), pointer()
+    owner, acl, descriptor = pointer(), pointer(), pointer()
     if security.GetNamedSecurityInfoW(
-        str(root), 1, 4, None, None, ctypes.byref(acl), None, ctypes.byref(descriptor)
+        str(root), 1, 5, ctypes.byref(owner), None, ctypes.byref(acl), None,
+        ctypes.byref(descriptor),
     ):
         raise failure()
     try:
+        owner_sid = wintypes.LPWSTR()
+        if not owner.value or not security.ConvertSidToStringSidW(owner, ctypes.byref(owner_sid)):
+            raise failure()
+        try:
+            if owner_sid.value == current_sid:
+                allowed.add("S-1-3-4")
+        finally:
+            kernel.LocalFree(ctypes.cast(owner_sid, pointer))
         if not acl.value:
             raise failure()
         ace_count = ctypes.c_ushort.from_address(acl.value + 4).value

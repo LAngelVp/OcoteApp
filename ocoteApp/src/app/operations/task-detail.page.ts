@@ -12,7 +12,7 @@ import { Session } from '../core/session';
 import { problem, Problem } from '../core/problem';
 import { Editor, Field, options, reason } from '../shared/editor';
 import { Feedback } from '../shared/feedback';
-import { instant, label, nested, progress } from '../shared/presentation';
+import { codeLabel, instant, label, nested, progress, reference } from '../shared/presentation';
 import { RecordDetails } from '../shared/record-details';
 import { Pager, Pagination } from '../shared/pager';
 import { dateField, descriptionField, titleField } from './tasks.page';
@@ -64,14 +64,17 @@ import { ExternalLinks } from './external-links';
       <section class="detail-section"><header class="page-heading"><h2>Historial</h2><button mat-stroked-button [disabled]="historyBusy()" (click)="loadHistory()"><mat-icon>history</mat-icon>Consultar historial</button></header>
         @if (historyBusy()) { <p role="status">Cargando historial...</p> }
         @if (historyLoaded() && !history().length) { <p class="muted">Sin eventos disponibles.</p> }
-        @for (event of history(); track event['id']) { <article class="detail-section"><h3>{{ event['event_type'] }}</h3><p>{{ instant(event['created_at']) }} · Actor {{ event['actor_id'] }}</p><p>{{ event['reason'] }}</p><small>Referencia: {{ event['request_id'] }}</small>
-          <details><summary>Antes y despues</summary><div class="history-snapshots"><section><h4>Antes</h4><ocote-record-details [record]="nested(event, 'before_data')" /></section><section><h4>Despues</h4><ocote-record-details [record]="nested(event, 'after_data')" /></section></div></details></article> }
+        @for (event of history(); track event['id']) { <article class="detail-section"><h3>{{ eventLabel(event['event_type']) }}</h3><p>{{ instant(event['created_at']) }} · {{ actorName(event) }}</p><p>{{ event['reason'] }}</p>
+          <details><summary>Antes y despues</summary><div class="history-snapshots"><section><h4>Antes</h4><ocote-record-details [record]="nested(event, 'before_data')" /></section><section><h4>Despues</h4><ocote-record-details [record]="nested(event, 'after_data')" /></section></div></details><details class="history-support"><summary>Datos para soporte</summary><dl class="facts">@for (field of supportFields; track field[0]) { @if (event[field[0]]; as value) { <div><dt>{{ field[1] }}</dt><dd>{{ value }}</dd></div> } }</dl></details></article> }
         @if (historyNext()) { <button mat-stroked-button [disabled]="historyBusy()" (click)="loadHistory(historyNext()!)">Mas eventos</button> }
       </section>
     }`,
     styles: [`.history-snapshots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; padding-top:20px; } .history-snapshots > section { min-width:0; } .history-snapshots h4 { margin:0; color:var(--ocote-secondary); } @media (max-width:760px) { .history-snapshots { grid-template-columns:minmax(0,1fr); } }`]
 })
 export class TaskDetailPage implements OnInit {
+  readonly eventLabel = (value: unknown): string => codeLabel(value) === 'Sin clasificar' ? 'Evento de historial no reconocido' : codeLabel(value);
+  readonly actorName = (row: Row) => row['actor_service_id'] ? reference(row, 'actor_service_id', 'Cuenta de servicio no disponible') : reference(row, 'actor_id', 'Persona no disponible');
+  readonly supportFields = [['id', 'Identificador del evento'], ['task_id', 'Identificador de tarea'], ['subtask_id', 'Identificador de subtarea'], ['request_id', 'Referencia de solicitud'], ['actor_id', 'Identificador de persona'], ['actor_service_id', 'Identificador de cuenta de servicio'], ['event_type', 'Codigo del evento']];
   private readonly api = inject(Api);
   private readonly route = inject(ActivatedRoute);
   private readonly destroy = inject(DestroyRef);

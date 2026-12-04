@@ -8,6 +8,9 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { Api, Row, text } from '../core/api';
 import { Feedback } from '../shared/feedback';
+import { FormNoteComponent } from '../shared/form-note';
+import { FieldHelpComponent } from '../shared/field-help';
+import { fieldGuidance } from '../shared/form-guidance';
 import { integerValidator, integerValue, reason, textValidator } from '../shared/editor';
 import { problem, Problem } from '../core/problem';
 
@@ -51,27 +54,28 @@ export function workflowProblem(stages: Row[], transitions: Row[]): string | nul
 }
 
 @Component({
-    imports: [ReactiveFormsModule, MatDialogModule, MatButtonModule, MatIconModule, MatInputModule, MatSelectModule, MatCheckboxModule, Feedback],
+    imports: [ReactiveFormsModule, MatDialogModule, MatButtonModule, MatIconModule, MatInputModule, MatSelectModule, MatCheckboxModule, Feedback, FormNoteComponent, FieldHelpComponent],
     template: `<h2 mat-dialog-title>Grafo de trabajo</h2><form [formGroup]="form" (ngSubmit)="save()"><mat-dialog-content><ocote-feedback [issue]="issue()" />
+    <ocote-form-note text="Organiza las etapas del trabajo y los movimientos permitidos entre ellas. Guardar grafo aplica estas reglas en conjunto si son validas; no mueve tareas automaticamente ni elimina su historial." />
     <h3>Etapas</h3>@for (group of stages.controls; track group; let index = $index) {
       <section class="workflow-row" [formGroup]="group" [attr.aria-label]="'Etapa ' + (index + 1)"><div class="field-grid">
-        <mat-form-field><mat-label>Codigo</mat-label><input matInput formControlName="code" required><mat-error>Codigo requerido: minusculas y guion bajo.</mat-error></mat-form-field>
-        <mat-form-field><mat-label>Nombre</mat-label><input matInput formControlName="name" required><mat-error>Nombre requerido.</mat-error></mat-form-field>
-        <mat-form-field><mat-label>Clase</mat-label><mat-select formControlName="kind" required><mat-option value="open">Abierta</mat-option><mat-option value="blocked">Bloqueada</mat-option><mat-option value="completed">Completada</mat-option></mat-select><mat-error>Selecciona una clase.</mat-error></mat-form-field>
-        <mat-form-field><mat-label>Posicion</mat-label><input matInput formControlName="position" type="number" min="0" max="2147483647" step="1" required><mat-error>Entero entre 0 y 2147483647.</mat-error></mat-form-field>
-        <mat-checkbox formControlName="is_active">Activa</mat-checkbox><mat-checkbox formControlName="is_initial">Inicial</mat-checkbox>
-        <mat-checkbox formControlName="requires_reason">Requiere motivo</mat-checkbox><mat-checkbox formControlName="requires_evidence">Requiere evidencia</mat-checkbox>
+        <div class="field-with-help"><mat-form-field><mat-label>Codigo</mat-label><input matInput formControlName="code" required><mat-error>Codigo requerido: minusculas y guion bajo.</mat-error></mat-form-field><ocote-field-help label="Codigo" [text]="help('code')" /></div>
+        <div class="field-with-help"><mat-form-field><mat-label>Nombre</mat-label><input matInput formControlName="name" required><mat-error>Nombre requerido.</mat-error></mat-form-field><ocote-field-help label="Nombre" [text]="help('name')" /></div>
+        <div class="field-with-help"><mat-form-field><mat-label>Clase</mat-label><mat-select formControlName="kind" required><mat-option value="open">Abierta</mat-option><mat-option value="blocked">Bloqueada</mat-option><mat-option value="completed">Completada</mat-option></mat-select><mat-error>Selecciona una clase.</mat-error></mat-form-field><ocote-field-help label="Clase" [text]="help('kind')" /></div>
+        <div class="field-with-help"><mat-form-field><mat-label>Posicion</mat-label><input matInput formControlName="position" type="number" min="0" max="2147483647" step="1" required><mat-error>Entero entre 0 y 2147483647.</mat-error></mat-form-field><ocote-field-help label="Posicion" [text]="help('position')" /></div>
+        <div class="field-with-help"><mat-checkbox formControlName="is_active">Activa</mat-checkbox><ocote-field-help label="Activa" [text]="help('is_active')" /></div><div class="field-with-help"><mat-checkbox formControlName="is_initial">Inicial</mat-checkbox><ocote-field-help label="Inicial" [text]="help('is_initial')" /></div>
+        <div class="field-with-help"><mat-checkbox formControlName="requires_reason">Requiere motivo</mat-checkbox><ocote-field-help label="Requiere motivo" [text]="help('requires_reason')" /></div><div class="field-with-help"><mat-checkbox formControlName="requires_evidence">Requiere evidencia</mat-checkbox><ocote-field-help label="Requiere evidencia" [text]="help('requires_evidence')" /></div>
       </div>@if (!group.get('expected_version')?.value) { <button mat-button type="button" (click)="stages.removeAt(index)"><mat-icon>close</mat-icon>Quitar fila</button> }</section>
     }<button mat-stroked-button type="button" (click)="addStage()"><mat-icon>add</mat-icon>Etapa</button>
     <h3 class="detail-section">Transiciones</h3>@for (group of transitions.controls; track group; let index = $index) {
       <section class="workflow-row" [formGroup]="group" [attr.aria-label]="'Transicion ' + (index + 1)"><div class="field-grid">
-        <mat-form-field><mat-label>Origen</mat-label><mat-select formControlName="from_code" required>@for (code of codes(); track code) { <mat-option [value]="code">{{ code }}</mat-option> }</mat-select><mat-error>Selecciona origen.</mat-error></mat-form-field>
-        <mat-form-field><mat-label>Destino</mat-label><mat-select formControlName="to_code" required>@for (code of codes(); track code) { <mat-option [value]="code">{{ code }}</mat-option> }</mat-select><mat-error>Selecciona destino.</mat-error></mat-form-field>
-        <mat-form-field><mat-label>Roles</mat-label><mat-select formControlName="allowed_roles" multiple required>@for (role of roles; track role) { <mat-option [value]="role">{{ role }}</mat-option> }</mat-select><mat-error>Selecciona roles.</mat-error></mat-form-field>
-        <mat-checkbox formControlName="is_active">Activa</mat-checkbox>
+        <div class="field-with-help"><mat-form-field><mat-label>Origen</mat-label><mat-select formControlName="from_code" required>@for (code of codes(); track code) { <mat-option [value]="code">{{ code }}</mat-option> }</mat-select><mat-error>Selecciona origen.</mat-error></mat-form-field><ocote-field-help label="Origen" [text]="help('from_code')" /></div>
+        <div class="field-with-help"><mat-form-field><mat-label>Destino</mat-label><mat-select formControlName="to_code" required>@for (code of codes(); track code) { <mat-option [value]="code">{{ code }}</mat-option> }</mat-select><mat-error>Selecciona destino.</mat-error></mat-form-field><ocote-field-help label="Destino" [text]="help('to_code')" /></div>
+        <div class="field-with-help"><mat-form-field><mat-label>Roles</mat-label><mat-select formControlName="allowed_roles" multiple required>@for (role of roles; track role) { <mat-option [value]="role">{{ role }}</mat-option> }</mat-select><mat-error>Selecciona roles.</mat-error></mat-form-field><ocote-field-help label="Roles" [text]="help('allowed_roles')" /></div>
+        <div class="field-with-help"><mat-checkbox formControlName="is_active">Activa</mat-checkbox><ocote-field-help label="Activa" [text]="help('is_active')" /></div>
       </div>@if (!group.get('expected_version')?.value) { <button mat-button type="button" (click)="transitions.removeAt(index)"><mat-icon>close</mat-icon>Quitar fila</button> }</section>
     }<button mat-stroked-button type="button" (click)="addTransition()"><mat-icon>add</mat-icon>Transicion</button>
-    <mat-form-field class="detail-section"><mat-label>Motivo del cambio</mat-label><textarea matInput formControlName="reason" minlength="10" maxlength="2000" required></textarea><mat-error>Entre 10 y 2000 caracteres.</mat-error></mat-form-field>
+    <div class="field-with-help detail-section"><mat-form-field><mat-label>Motivo del cambio</mat-label><textarea matInput formControlName="reason" minlength="10" maxlength="2000" required></textarea><mat-error>Entre 10 y 2000 caracteres.</mat-error></mat-form-field><ocote-field-help label="Motivo del cambio" [text]="help('reason')" /></div>
     @if (form.getError('workflow'); as message) { <p class="problem" role="alert">{{ message }}</p> }
     </mat-dialog-content><mat-dialog-actions align="end"><button mat-button type="button" [mat-dialog-close]="false" [disabled]="busy()">Cancelar</button>
       @if (issue()?.conflict) { <button mat-stroked-button type="button" [mat-dialog-close]="'reload'">Descartar cambios y recargar</button> }
@@ -79,6 +83,7 @@ export function workflowProblem(stages: Row[], transitions: Row[]): string | nul
     </mat-dialog-actions></form>`
 })
 export class WorkflowEditor {
+  readonly help = (key: string) => fieldGuidance({ key, label: '' });
   private readonly data = inject<{ stages: Row[]; transitions: Row[] }>(MAT_DIALOG_DATA);
   private readonly ref = inject(MatDialogRef<WorkflowEditor>);
   private readonly api = inject(Api);

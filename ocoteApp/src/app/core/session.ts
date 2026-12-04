@@ -31,9 +31,21 @@ export class Session implements OnDestroy {
   private csrf: string | null = null;
   private restoration?: Promise<void>;
   private rotation?: Promise<void>;
+  private modeRequest?: Promise<'setup' | 'runtime'>;
   private readonly channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('ocote-session');
   readonly user = signal<User | null>(null);
   readonly ready = signal(false);
+  readonly backendMode = signal<'unknown' | 'setup' | 'runtime'>('unknown');
+
+  checkBackendMode(force = false): Promise<'setup' | 'runtime'> {
+    const current = this.backendMode();
+    if (!force && current !== 'unknown') return Promise.resolve(current);
+    return this.modeRequest ??= firstValueFrom(this.http.get<{ mode: string }>('/api/v1/setup-mode', this.options()))
+      .then(result => {
+        if (result.mode !== 'setup' && result.mode !== 'runtime') throw new HttpErrorResponse({ status: 503, error: { code: 'SETUP_MODE_UNAVAILABLE' } });
+        this.backendMode.set(result.mode); return result.mode;
+      }).finally(() => { this.modeRequest = undefined; });
+  }
 
   constructor() {
     if (this.channel) this.channel.onmessage = event => {
@@ -136,13 +148,15 @@ export class Session implements OnDestroy {
   private clear(): void { this.access = null; this.csrf = null; this.user.set(null); }
   expire(): void {
     this.clear();
-    if (this.ready()) void this.router.navigateByUrl('/login');
+    if (this.ready()) void this.router.navigateByUrl(this.backendMode() === 'runtime' ? '/login' : '/instalacion');
   }
 }
 
 export const sessionInterceptor: HttpInterceptorFn = (request, next) => {
-  if (!request.url.startsWith('/api/v1/') || request.context.get(NO_SESSION)) return next(request);
+  if (!request.url.startsWith('/api/v1/') || request.url === '/api/v1/setup-mode' || request.url.startsWith('/api/v1/setup/')) return next(request);
   const session = inject(Session);
+  const runtimeRequest = () => {
+    if (request.context.get(NO_SESSION)) return next(request);
   const sentToken = session.token();
   const authorized = () => request.clone({ setHeaders: session.headers(), withCredentials: true });
   return next(authorized()).pipe(catchError(error => {
@@ -153,10 +167,23 @@ export const sessionInterceptor: HttpInterceptorFn = (request, next) => {
       return throwError(() => retryError);
     }))));
   }));
+  };
+  const blocked = () => throwError(() => new HttpErrorResponse({ status: 503, error: { code: 'SETUP_ACTIVE' } }));
+  if (session.backendMode() === 'runtime') return runtimeRequest();
+  if (session.backendMode() === 'setup') return blocked();
+  return from(session.checkBackendMode()).pipe(switchMap(mode => mode === 'runtime' ? runtimeRequest() : blocked()));
+};
+
+export const runtimeOnly: CanActivateFn = async () => {
+  const session = inject(Session), router = inject(Router);
+  try { return await session.checkBackendMode() === 'runtime' || router.parseUrl('/instalacion'); }
+  catch { return router.parseUrl('/instalacion'); }
 };
 
 export const signedIn: CanActivateFn = async () => {
   const session = inject(Session), router = inject(Router);
+  try { if (await session.checkBackendMode() !== 'runtime') return router.parseUrl('/instalacion'); }
+  catch { return router.parseUrl('/instalacion'); }
   await session.restore();
   return !!session.user() || router.parseUrl('/login');
 };

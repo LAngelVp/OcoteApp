@@ -10,6 +10,25 @@ from app.schemas.installation import Connection, secret_values
 from app.services.installation import Setup
 
 
+def test_setup_prepares_instance_scoped_evidence_tree_idempotently(tmp_path, monkeypatch):
+    from uuid import uuid4
+
+    from app.core.evidence import private_root
+
+    monkeypatch.setattr("app.core.file_validation.known_folder", lambda identifier: tmp_path)
+    setup = Setup.__new__(Setup)
+    setup.identity = uuid4()
+    expected = tmp_path / "OCOTE" / "instances" / str(setup.identity) / "evidence"
+
+    assert setup.prepare_evidence() == expected
+    marker = expected / "objects" / "preserved.txt"
+    marker.write_text("existing evidence")
+    assert setup.prepare_evidence() == expected
+    assert marker.read_text() == "existing evidence"
+    for folder in (expected, expected / "quarantine", expected / "objects"):
+        assert private_root(folder) is None
+
+
 def connection(**changes):
     return Connection(
         **(
@@ -371,6 +390,99 @@ def test_pairing_code_is_consumed_once_without_renewal(setup):
         setup.authorize(old, setup.origin)
     with pytest.raises(CommandError):
         setup.pair()
+
+
+def test_expired_pairing_renewal_invalidates_code_and_session(setup):
+    original = setup.code
+    session_code = setup.pair()["session_code"]
+    setup.expires = 0
+    setup.tested = ("synthetic-old-test",)
+    result = setup.renew_pairing()
+    assert result["code"] not in {original, session_code}
+    setup.authorize(result["code"], setup.origin)
+    for previous in (original, session_code):
+        with pytest.raises(CommandError):
+            setup.authorize(previous, setup.origin)
+    assert not setup.paired and setup.tested is None
+    assert not (setup.directory / "paired.json").exists()
+    assert result["code"] not in (setup.directory / "prepared.json").read_text()
+    assert setup.pair()["session_code"] != result["code"]
+
+
+@pytest.mark.parametrize("checkpoint", [
+    "installing.json", "sealed.json", "local-failure.json", "maintenance.json",
+])
+def test_pairing_renewal_rejects_installation_or_recovery_checkpoint(setup, checkpoint):
+    code, expires = setup.code, setup.expires
+    prepared = (setup.directory / "prepared.json").read_bytes()
+    (setup.directory / checkpoint).write_text("{}")
+    with pytest.raises(CommandError):
+        setup.renew_pairing()
+    assert (setup.code, setup.expires) == (code, expires)
+    assert (setup.directory / "prepared.json").read_bytes() == prepared
+
+
+def test_pairing_renewal_is_busy_without_mutation(setup):
+    code = setup.code
+    setup.lock = MagicMock()
+    setup.lock.acquire.return_value = False
+    with pytest.raises(CommandError) as error:
+        setup.renew_pairing()
+    assert error.value.code == "SETUP_BUSY" and setup.code == code
+    setup.lock.release.assert_not_called()
+
+
+def test_pairing_persistence_failure_invalidates_capabilities(setup, monkeypatch):
+    from app.services import installation
+
+    previous = setup.code
+    monkeypatch.setattr(
+        installation.os, "replace", MagicMock(side_effect=PermissionError("synthetic"))
+    )
+    with pytest.raises(CommandError):
+        setup.renew_pairing()
+    with pytest.raises(CommandError):
+        setup.authorize(previous, setup.origin)
+    assert setup.closed and not list(setup.directory.glob("prepared-*.tmp"))
+
+
+def test_setup_mode_is_minimal_and_never_exposes_pairing_code(setup):
+    app = create_setup_app(setup)
+    with TestClient(app, client=("127.0.0.1", 12345)) as client:
+        result = client.get("/api/v1/setup-mode")
+        assert result.json() == {"mode": "setup"}
+        assert setup.code not in result.text
+        setup.closed = True
+        assert client.get("/api/v1/setup-mode").json() == {"mode": "setup"}
+
+
+def test_setup_422_identifies_fields_without_echoing_secrets(setup):
+    body = {
+        "local": {"port": 1.5, "postgres_password": "short-secret",
+                  "runtime_password": "runtime-sensitive",
+                  "migrator_password": "migration-sensitive"},
+        "admin": {"email": "not-an-email", "display_name": "Synthetic operator",
+                  "password": "short-admin", "role": "admin", "reason": "too short"},
+        "organization_timezone": "America/Mexico_City",
+    }
+    with TestClient(create_setup_app(setup), client=("127.0.0.1", 12345)) as client:
+        response = client.post("/api/v1/setup/local-install", json=body)
+    assert response.status_code == 422
+    paths = [entry["path"] for entry in response.json()["field_errors"]]
+    assert ["local", "port"] in paths and ["admin", "email"] in paths
+    for secret in ("short-secret", "runtime-sensitive", "migration-sensitive", "short-admin"):
+        assert secret not in response.text
+    assert all(set(entry) == {"path", "rule"} for entry in response.json()["field_errors"])
+    assert not (setup.directory / "installing.json").exists()
+
+
+def test_setup_pair_reports_authoritative_timezones(setup):
+    with TestClient(create_setup_app(setup), client=("127.0.0.1", 12345)) as client:
+        result = client.post("/api/v1/setup/pair", headers={
+            "Origin": setup.origin, "X-Setup-Code": setup.code,
+        }, json={})
+    assert result.status_code == 200
+    assert "America/Mexico_City" in result.json()["timezones"]
 
 
 def test_existing_type_without_tables_is_not_a_virgin_database():

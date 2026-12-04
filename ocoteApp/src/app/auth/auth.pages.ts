@@ -15,6 +15,7 @@ import { Problem, problem } from '../core/problem';
 import { Feedback } from '../shared/feedback';
 import { Editor, reason } from '../shared/editor';
 import { Pager, Pagination } from '../shared/pager';
+import { LogoImage } from '../shared/logo-image';
 
 export function ssoDestination(value: string): string {
   const destination = new URL(value);
@@ -26,8 +27,8 @@ export const SSO_NAVIGATION = new InjectionToken<(url: string) => void>('SSO nav
 });
 
 @Component({
-    imports: [ReactiveFormsModule, MatButtonModule, MatFormFieldModule, MatInputModule, MatIconModule, Feedback],
-    template: `<main class="login-page"><div class="login-brand"><img src="/logos/ocote-complete.webp" width="1200" height="660" alt="OCOTE: Sistema de Gestion y Evaluacion" fetchpriority="high">
+    imports: [ReactiveFormsModule, MatButtonModule, MatFormFieldModule, MatInputModule, MatIconModule, Feedback, LogoImage],
+    template: `<main class="login-page"><div class="login-brand"><img ocoteLogo src="/logos/ocote-complete.webp" width="1200" height="660" alt="OCOTE: Sistema de Gestion y Evaluacion" fetchpriority="high">
     <h1 class="sr-only">OCOTE</h1></div>
     <section class="login-form" aria-labelledby="login-title"><h2 id="login-title">Iniciar sesion</h2>
     <ocote-feedback [issue]="issue()" />

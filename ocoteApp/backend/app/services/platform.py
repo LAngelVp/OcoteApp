@@ -8,7 +8,13 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, select, text
 
 from app.core.errors import CommandError
-from app.core.evidence import ClamAV, failure, private_root
+from app.core.evidence import (
+    ClamAV,
+    default_storage_root,
+    failure,
+    prepare_storage_root,
+    private_root,
+)
 from app.core.file_validation import LABELS, SCANNERS, build_scanner
 from app.core.vault import ALGORITHM, EncryptedValue, OSSealedFile, Vault, WrappedKey
 from app.models.platform import (
@@ -135,16 +141,18 @@ def save_integration(db, kind, body, request, actor):
     if body.expected_version != (record.version if record else 0):
         raise CommandError(409, "VERSION_CONFLICT")
     values = body.config.model_dump()
+    if kind == "local_storage":
+        if record is not None and record.config != values:
+            from app.models.operations import EvidenceFile
+
+            if db.scalar(select(func.count()).select_from(EvidenceFile)):
+                raise CommandError(409, "EVIDENCE_STORAGE_MIGRATION_REQUIRED")
+        prepare_storage_root(Path(values["root"]))
     if record is None:
         record = IntegrationConfig(id=uuid4(), kind=kind, config=values)
         db.add(record)
     else:
         if record.config != values:
-            if kind == "local_storage":
-                from app.models.operations import EvidenceFile
-
-                if db.scalar(select(func.count()).select_from(EvidenceFile)):
-                    raise CommandError(409, "EVIDENCE_STORAGE_MIGRATION_REQUIRED")
             record.config_revision += 1
         record.config = values
         record.is_active = False
@@ -426,6 +434,12 @@ def rotate(db, body, request, actor):
 
 def health(db, request):
     record = db.scalar(select(DeploymentInstance))
+    suggested_root = None
+    if record is not None:
+        try:
+            suggested_root = str(default_storage_root(record.id))
+        except (CommandError, OSError):
+            pass
     available = False
     try:
         crypt = vault(db, request)
@@ -467,6 +481,7 @@ def health(db, request):
             mode = None
     return {
         "vault_available": available,
+        "default_local_storage_root": suggested_root,
         "custody": custody_view(record) if record else None,
         "integrations": views,
         "file_validation_mode": mode,

@@ -1,5 +1,172 @@
 # OCOTE
 
+## Descargas E Instalacion
+
+Guia vigente al2026-12-04. Las entregas se publican como **prereleases** en
+[GitHub Releases de LAngelVp/OcoteApp](https://github.com/LAngelVp/OcoteApp/releases).
+Publicacion completada:5 assets Desktop y6 Web subidos y verificados por SHA256 en
+GitHub, sin claves privadas ni datos locales. Se uso la sesion de Git Credential Manager
+mediante la API; gh no estaba instalado. Antes de verificar los paquetes, Git estaba
+limpio en4cb7b84. Web rc24 ya existia y se valido sin regenerarlo; Desktop rc23 conserva
+su proof firmado de build piloto sobre el commit basef3def17. Este README se actualiza
+despues de esos builds; no modifica sus artefactos ni crea un commit automaticamente.
+Escritorio y Servidor son canales distintos: rc23 Desktop y rc24 Web no son el mismo
+artefacto ni deben renombrarse para aparentar otra version. Los antecedentes inferiores
+conservan sus fechas; sus pendientes historicos no sustituyen esta guia.
+
+### Que Descargar
+
+| Canal | Release | Assets de la entrega |
+| --- | --- | --- |
+| Escritorio Windows x64 | [v1.2.0-rc23](https://github.com/LAngelVp/OcoteApp/releases/tag/v1.2.0-rc23) | `OCOTE-Setup.exe`, `OCOTE-Setup.exe.sig`, `OCOTE-Setup.exe.sha256`, `ocote-release-public.pem`, `build-proof.json` |
+| Servidor / Web auto-hospedado | [v1.2.0-rc24](https://github.com/LAngelVp/OcoteApp/releases/tag/v1.2.0-rc24) | `ocote-v1.2.0-rc24.zip`, `ocote-v1.2.0-rc24.zip.sig`, `ocote-release-public.pem`, `ocote-web-instalar.cmd`, `ocote-cliente.cmd`, `SHA256SUMS.txt` |
+
+Descargar todos los assets del canal elegido y conservarlos juntos en una carpeta por
+version. El EXE contiene Python/Tk, dependencias, PostgreSQL portable y Angular construido:
+el usuario Desktop no instala Python ni npm. El ZIP Web contiene la aplicacion construida,
+migraciones, binarios portable e inventarios; el CMD prepara el entorno del servidor.
+`ocote-cliente.cmd` es solo un wrapper de compatibilidad, no otro producto.
+
+**No usar Source code (zip/tar.gz)** como instalador: GitHub genera esos archivos desde
+el tag de Git; no son los assets firmados, no incluyen el EXE ni el runtime offline y
+no sustituyen el Angular construido o el protocolo de actualizacion. En un build piloto
+sin commit, el proof registra la huella del arbol de trabajo ademas del commit base;
+el archivo Source code tampoco reproduce necesariamente ese payload.
+
+### Verificar Antes De Ejecutar
+
+Obtener la huella de la clave Ed25519 por un canal confiable independiente. Una publica
+o un archivo de hashes descargados junto al paquete no establecen confianza por si solos.
+Huella de la publica de estas entregas: `f680de34ebfd21957759ee7da5f8ef1b6ca996bebfb903d221e9d14963554a6a`.
+SHA256 detecta cambios; Ed25519 autentica el payload firmado. La firma desprendida
+del EXE no es Authenticode ni elimina las aprobaciones de TI/SmartScreen.
+
+Desde Git Bash, en la carpeta descargada, comprobar primero los hashes:
+
+```bash
+# Escritorio
+sha256sum -c OCOTE-Setup.exe.sha256
+# Servidor / Web
+sha256sum -c SHA256SUMS.txt
+```
+
+Para verificar Ed25519 en un equipo de TI con Python3.13.12 x64 y cryptography confiables,
+ejecutar en la carpeta del canal. Sustituir la huella solo por la aprobada independientemente:
+
+```bash
+py -3.13 -I -B - <<'PY'
+import base64, hashlib, json
+from pathlib import Path
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+approved = "f680de34ebfd21957759ee7da5f8ef1b6ca996bebfb903d221e9d14963554a6a"
+key = serialization.load_pem_public_key(Path("ocote-release-public.pem").read_bytes())
+assert isinstance(key, Ed25519PublicKey)
+raw = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+assert hashlib.sha256(raw).hexdigest() == approved, "Clave no autorizada"
+desktop = Path("OCOTE-Setup.exe").is_file()
+files = [Path("OCOTE-Setup.exe")] if desktop else list(Path(".").glob("ocote-*.zip"))
+assert len(files) == 1, "Usar una sola entrega por carpeta"
+artifact = files[0]
+envelope = json.loads(artifact.with_name(artifact.name + ".sig").read_text())
+payload = envelope["payload"]
+encoded = json.dumps(payload, sort_keys=True, ensure_ascii=True).encode("ascii")
+key.verify(base64.b64decode(envelope["signature"], validate=True), encoded)
+assert payload["key_id"] == approved
+field = "sha256" if desktop else "zip_sha256"
+assert hashlib.sha256(artifact.read_bytes()).hexdigest() == payload[field]
+if desktop:
+	assert hashlib.sha256(Path("build-proof.json").read_bytes()).hexdigest() == payload["build_proof_sha256"]
+print("Firma Ed25519 e integridad verificadas")
+PY
+```
+
+No ejecutar si falla una comprobacion. No descargar el verificador o sus dependencias
+desde el mismo ZIP todavia sin autenticar. En el clon confiable, las herramientas de
+[packaging](packaging/README.md) tambien verifican manifiesto, inventarios y firmas.
+
+### Escritorio: Nuevo Y Conservando Datos
+
+Instalacion nueva: ejecutar el EXE verificado como el usuario Windows que usara OCOTE,
+abrir el acceso OCOTE y completar el Wizard: Local/Servidor, emparejamiento, credenciales,
+primer Administrador y zona. Confianza CA solo con consentimiento CurrentUser. No crear
+otro Administrador ni inicializar un cluster encima de datos existentes.
+
+Actualizar/reinstalar: ejecutar el EXE nuevo encima de la instalacion actual y elegir
+**Actualizar conservando mis datos y configuracion actual**. El instalador cierra procesos
+propios verificados; no termina procesos ajenos ni una actualizacion SQL activa. Abrir
+OCOTE y completar el preflight privado de operador/runtime/migrador/administrador SQL.
+Antes del origen exige backup cifrado, restore UUID aislado, preservacion/no-op y reapertura
+TLS verificada; solo entonces revincula configuracion. Desinstalar conserva datos y llaves.
+
+Se permiten versiones sucesivas, incluido rc13->rc14->rc15, con cada entrega firmada y
+gate completo. Mismo artefacto permite reparar; downgrade, otra clave o mismo numero
+con otro hash bloquean. No renombrar paquetes, mover config ni borrar mantenimiento para
+sortear errores. Detalles y limites en [desktop/README.md](desktop/README.md).
+
+### Servidor / Web: Nuevo Y Conservando Datos
+
+El kit actual se valida para Windows x64, Python3.13.12 y PostgreSQL18; no promete soporte
+Linux por contener un ZIP. TI prepara Python/cryptography confiables, HTTPS, red, roles
+separados y la custodia de llaves. `OCOTE_WEB_HOME` selecciona el perfil privado; mantener
+esa ruta, origen, CA y usuario Windows en actualizaciones. DPAPI no es portable por copiar
+archivos a otra cuenta/equipo. Para offline, aportar wheelhouse aprobado.
+
+En **cmd**, dentro de la carpeta verificada, solo para un destino nuevo:
+
+```bat
+ocote-web-instalar.cmd instalar
+```
+
+Completar el Wizard HTTPS que muestra el comando. Sobre una instalacion sellada nunca
+repetir instalar. TI detiene API/workers con su supervisor, conserva datos/llaves y aplica
+[el protocolo de actualizacion](docs/05-paquetizacion-instalacion-y-actualizaciones.md#7-actualizacion-controlada):
+preflight, destino UUID de restore preparado/autorizado, backup cifrado autenticado,
+ensayo/no-op, migracion/preservacion y reapertura. El kit no instala servicios ni homologa
+automaticamente el agente de restore; validar esa preparacion antes de una operacion real.
+
+```bat
+ocote-web-instalar.cmd plantillas
+ocote-web-instalar.cmd actualizar
+ocote-web-instalar.cmd reabrir
+```
+
+Son etapas distintas, **no un bloque para ejecutar consecutivamente**: plantillas solo
+genera configuracion de supervisor; actualizar exige escritores detenidos y restore
+aislado; antes de reabrir se inicia el runtime nuevo en mantenimiento con las rutas
+indicadas por la herramienta. Reapertura verifica recibo/instancia/HTTPS antes de quitar
+mantenimiento. Fallo conserva estado/evidencia; no sobrescribir el cluster ni restaurar
+el origen manualmente. Cada -rc* sucesiva necesita su gate y una version nueva.
+
+**Limite del CMD Web actual:** `actualizar` genera un nombre UUID pero no aprovisiona
+esa base de restore ni su administrador. No usarlo como actualizador autonomo contra
+una instancia con datos. TI debe validar primero la preparacion/restauracion aislada y
+sus permisos mediante el protocolo de la guia05; el CLI `tools.delivery upgrade` admite
+un destino de restore explicito preparado, pero eso no acredita su seguridad por si solo.
+Esta publicacion verifica el kit y sus firmas, no ejecuta ni homologa una actualizacion
+SQL de servidor. Desktop usa su propio orquestador de restore administrativo aislado.
+
+### Construir Y Publicar
+
+Desde un checkout limpio con insumos/custodia aprobados, usar una version no existente:
+
+```bash
+bash packaging/build-web.sh v1.2.0-rc25
+bash packaging/build-desktop.sh v1.2.0-rc25
+```
+
+Los comandos son operaciones separadas, sin commit/keygen/publicacion automatica. Solo
+un piloto Desktop autorizado admite --working-tree-pilot, con huella estable y proof.
+Subir exclusivamente los assets listados por canal. Nunca claves privadas, estado,
+datos, logs, backups, wheelhouse o carpetas .build-work. Publicar un -rc* como prerelease
+no homologa produccion ni renueva las excepciones de seguridad del proyecto.
+
+## Antecedentes Tecnicos
+
+**Runtime vigente Python3.13.12 x64 (2026-12-01).** [Acta33](docs/03-estado-actual-y-roadmap.md#33-migracion-controlada-a-python31312-2026-12-01) gobierna la migracion autorizada: .venv313,60 pins conservados/lock con hashes cp313, PG0863/109 omitidas/13 advertencias, Ruff/pip aprobados. Scripts e insumos externos313 separados de312; sin SQL/PG1/servicios/instaladores/EXE ni commits. Un ZIP nuevo firmado313 sigue pendiente; rc2 y evidencias312 son historicos, no reutilizables como313.
+
+**Escritorio Windows aditivo implementado y validado con dobles (2026-11-30).** [Uso y plantilla Inno](desktop/README.md)/[acta29](docs/03-estado-actual-y-roadmap.md#29-escritorio-windows-aditivo-2026-11-30). desktop/ abre el mismo paquete firmado en Edge/Chrome modo App, con perfil aislado, splash/configuracion Tk, instancia unica y procesos propios ocultos. Remote solo abre HTTPS; Local reutiliza runtime ya sellado o inicia tools.delivery en host propio y solicita cierre cooperativo/API/PG solo si los inicio, sin borrar PID ni matar PostgreSQL. No frontend/backend duplicados, Electron, dependencias nuevas, PWA ni cambios a src/backend/app/migraciones/locks/tools.delivery. PG0 791/109 omitidas/13 advertencias,25 pruebas desktop, Angular239/Architect434.15kB/Ruff/pip aprobados. No GUI/PG real ni instalador EXE compilado: Inno no disponible; no homologacion por mocks. Configuracion local requiere paquete/estado/TLS preparados previamente.
+
 **Validacion de archivos v1.2.0/0012 implementada y validada offline (2026-11-30), no aplicada.** [Contrato13](docs/05-paquetizacion-instalacion-y-actualizaciones.md#13-validacion-de-archivos-y-revision0012-2026-11-30)/[acta28](docs/03-estado-actual-y-roadmap.md#28-validacion-de-archivos-y-revision0012-2026-11-30). Administracion > Salud y custodia > Proveedores permite Windows Defender recomendado en Windows, ClamAV o Solo validacion estructural sin antivirus. Guardar/probar/activar; estructural requiere password actual, motivo y riesgo aceptado/auditado. No fallback ante fallo del antivirus elegido; metadata distingue antivirus de formato. Nueva0012 conserva0001-0011 y datos previos, artefacto soporta0011->0012/0012->0012 con respaldo cifrado/restore aislado/no-op y mantenimiento. PG0 766/109 omitidas, Angular239/Architect434.15kB/Ruff/pip aprobados; no PG1/SQL/origen ni motores reales homologados. Wrappers externos sin cambios automaticos; no publicar v1.2.0 como homologada por gates sinteticos.
 
 **PostgreSQL portable Local integrado, validado con simulaciones (2026-11-27).** [Contrato y parametros](docs/05-paquetizacion-instalacion-y-actualizaciones.md#12-postgresql-portable-integrado-2026-11-27)/[acta27](docs/03-estado-actual-y-roadmap.md#27-postgresql-portable-local-integrado-2026-11-27). package --postgres-dir incorpora bin/lib/share sin cluster vivo, con SHA256/Ed25519 y cada archivo nativo en SBOM. El Wizard Local prepara cluster nuevo privado/roles/base fija ocoteAppDatabase/admin/sellado; Nube conserva su conexion externa verify-full/CA. Runtime inicia solo su cluster sellado antes de API/workers; nunca initdb al arrancar. PG0 744 aprobadas/108 omitidas, Angular233/233, Architect434.15kB, Ruff/pip aprobados. Sin PG1/SQL real/capturas/servicios ni lectura de database/data; ensayo real portable/host limpio y procedencia/licencias pendientes. Retiradas1583 rutas previas de PostgreSQL solo del indice por autorizacion expresa, archivos locales conservados y exclusion reactivada; sin commit.

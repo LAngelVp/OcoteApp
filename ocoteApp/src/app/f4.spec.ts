@@ -23,6 +23,7 @@ import { Evidence } from './operations/evidence';
 import { Transition } from './operations/transition';
 import { Pager, Pagination } from './shared/pager';
 import { By } from '@angular/platform-browser';
+import { codeLabel } from './shared/presentation';
 
 const permissions: Record<Role,string[]> = {
   admin:['administration:manage','planning:manage','tasks:manage','tasks:transition','dates:decide','date-requests:create','analytics:read','evaluations:read','evaluations:manage','exports:read'],
@@ -73,6 +74,74 @@ describe('F4 views, least privilege and command contracts (browser-only syntheti
     const open = spyOn(fixture.debugElement.injector.get(MatDialog),'open').and.returnValue({ afterClosed:() => of(false) } as MatDialogRef<unknown>);
     return { data:() => open.calls.mostRecent().args[1]!.data as EditData };
   };
+  it('uses rounded navigation and a dark corporate surface without changing permissions', async () => {
+    const fixture = await setup(Shell);
+    const navigation = fixture.nativeElement.querySelector('.main-nav') as HTMLElement;
+    const link = navigation.querySelector('a')!;
+    link.classList.add('active');
+    expect(getComputedStyle(navigation).backgroundColor).toBe('rgb(31, 26, 22)');
+    expect(getComputedStyle(link).borderRadius).toBe('8px');
+    expect(getComputedStyle(link).backgroundColor).toBe('rgb(184, 90, 30)');
+    expect(getComputedStyle(link).color).toBe('rgb(255, 255, 255)');
+    expect(api.writes).toEqual([]);
+  });
+  for (const role of ['admin','colaborador'] as Role[]) it('collapses to named icons and restores the same permitted links for ' + role, async () => {
+    const fixture = await setup(Shell, role);
+    const navigation = fixture.nativeElement.querySelector('.main-nav') as HTMLElement;
+    const links = Array.from(navigation.querySelectorAll('a')).map(link => link.getAttribute('href'));
+    const toggle = fixture.nativeElement.querySelector('.nav-toggle') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    toggle.click(); fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.getAttribute('aria-label')).toBe('Expandir navegacion');
+    for (const link of navigation.querySelectorAll('a')) {
+      expect(link.getAttribute('aria-label')).toBeTruthy();
+      expect(getComputedStyle(link.querySelector('.nav-text')!).display).toBe('none');
+      expect(getComputedStyle(link.querySelector('mat-icon')!).display).not.toBe('none');
+    }
+    toggle.click(); fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(getComputedStyle(navigation.querySelector('.nav-text')!).display).not.toBe('none');
+    expect(Array.from(navigation.querySelectorAll('a')).map(link => link.getAttribute('href'))).toEqual(links);
+    expect(api.writes).toEqual([]);
+  });
+  it('keeps visible blue focus and rounded select overlays in Material controls', async () => {
+    const fixture = await setup(TasksPage);
+    const select = fixture.nativeElement.querySelector('mat-select') as HTMLElement;
+    select.focus();
+    const wrapper = select.closest('.mat-mdc-text-field-wrapper')!;
+    expect(getComputedStyle(wrapper).outlineStyle).toBe('solid');
+    expect(getComputedStyle(wrapper).outlineWidth).toBe('3px');
+    expect(getComputedStyle(wrapper).outlineColor).toBe('rgb(43, 91, 132)');
+    select.click(); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    const panel = document.querySelector('.mat-mdc-select-panel')!;
+    expect(getComputedStyle(panel).borderRadius).toBe('12px');
+    expect(getComputedStyle(panel.querySelector('mat-option')!).borderRadius).toBe('8px');
+    expect(api.writes).toEqual([]);
+  });
+  it('contains the fixed Timeline height within its padded rounded host', async () => {
+    const fixture = await setup(ExecutionPage, 'admin', {}, { view:'timeline' });
+    const host = fixture.nativeElement.querySelector('.timeline-host') as HTMLElement;
+    const timeline = host.querySelector('.vis-timeline') as HTMLElement;
+    const container = host.getBoundingClientRect();
+    const content = timeline.getBoundingClientRect();
+    expect(getComputedStyle(host).borderRadius).toBe('16px');
+    expect(content.height).toBeGreaterThan(0);
+    expect(content.bottom).toBeLessThan(container.bottom);
+    expect(content.right).toBeLessThan(container.right);
+    expect(api.writes).toEqual([]);
+  });
+  it('keeps Kanban cards, lanes and status badges on the shared radius scale', async () => {
+    const fixture = await setup(ExecutionPage, 'admin', {}, { view:'kanban' });
+    fixture.componentInstance.lanes.set([{ stage:{ id:'synthetic-open',name:'Abierta' },count:1,items:[syntheticTask] }]);
+    fixture.detectChanges();
+    const card = fixture.nativeElement.querySelector('.task-card') as HTMLElement;
+    expect(getComputedStyle(card).borderRadius).toBe('12px');
+    expect(getComputedStyle(card).boxShadow).not.toBe('none');
+    expect(getComputedStyle(fixture.nativeElement.querySelector('.kanban-lane')).borderRadius).toBe('16px');
+    expect(getComputedStyle(card.querySelector('.status')!).borderRadius).toBe('9999px');
+    expect(api.writes).toEqual([]);
+  });
   for (const role of ['admin','gerente','lider','colaborador'] as Role[]) {
     it('renders only the permitted navigation for ' + role, async () => {
       const fixture = await setup(Shell,role); const element = fixture.nativeElement as HTMLElement;
@@ -248,6 +317,37 @@ describe('F4 views, least privilege and command contracts (browser-only syntheti
       expect(api.writes).toEqual([]);
     });
   }
+  it('consults human, service and anonymous audit details in Spanish without writes or extra detail requests', async () => {
+    const person = '00000000-0000-4000-8000-000000000081', principal = '00000000-0000-4000-8000-000000000082';
+    const rows: Row[] = [
+      Object.freeze({id:'audit-human',created_at:'2026-12-03T12:00:00Z',event_type:'administration_changed',entity_type:'users',entity_id:person,entity_name:'Ana Lopez',actor_kind:'human',actor_id:person,actor_name:'Luis Vallejo',actor_service_id:null,outcome:'success',before_data:Object.freeze({department_id:'old-department',department_name:'Servicios'}),after_data:Object.freeze({department_id:'new-department',department_name:'Operaciones',is_active:true})}),
+      Object.freeze({id:'audit-service',created_at:'2026-12-03T12:01:00Z',event_type:'service_authenticated',entity_type:'api_keys',entity_id:principal,entity_name:'Avisos autorizados',actor_kind:'service',actor_id:null,actor_service_id:principal,actor_service_name:'Servicio del equipo',outcome:'success',before_data:{},after_data:{command:'evidence_download_requested',task_id:'task-ref',task_name:'Revisar informe'}}),
+      Object.freeze({id:'audit-anonymous',created_at:'2026-12-03T12:02:00Z',event_type:'login_failed',entity_type:'session',entity_id:null,actor_kind:'anonymous',actor_id:null,actor_service_id:null,outcome:'denied',before_data:{},after_data:{}}),
+    ];
+    const fixture = await setup(AdminPage,'admin',{section:'auditoria'});
+    api.response = () => ({items:rows,next_cursor:null});
+    await fixture.componentInstance.load(); fixture.detectChanges();
+    const table = fixture.nativeElement.querySelector('table') as HTMLElement;
+    for (const expected of ['Cambio administrativo','Luis Vallejo','Cuenta de servicio autenticada','Servicio del equipo','Inicio de sesion fallido','Sin identificar','Claves de servicio','Denegado']) expect(table.textContent).toContain(expected);
+    for (const raw of [person,principal,'administration_changed','api_keys','anonymous','denied']) expect(table.textContent).not.toContain(raw);
+    expect(fixture.nativeElement.querySelector('[aria-label="Editar registro"]')).toBeNull();
+    const reads = [...api.reads];
+    for (let index = 0; index < rows.length; index++) {
+      (table.querySelectorAll('[aria-label="Consultar detalle"]')[index] as HTMLButtonElement).click();
+      fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+      const detail = fixture.nativeElement.querySelector('.detail-section') as HTMLElement;
+      const general = Array.from(detail.querySelectorAll('.record-section:not(.support-section)')).map(section => section.textContent).join(' ');
+      expect(general).toContain(index === 0 ? 'Operaciones' : index === 1 ? 'Revisar informe' : 'Sin identificar');
+      expect(general).not.toContain(person);expect(general).not.toContain(principal);
+      expect(detail.querySelector('.support-section')?.textContent).toContain(rows[index]['event_type'] as string);
+      expect(detail.querySelector('pre')).toBeNull();expect(detail.textContent).not.toContain('[object Object]');
+      expect(fixture.componentInstance.selected()).toBe(rows[index]);
+      (detail.querySelector('[aria-label="Cerrar detalle"]') as HTMLButtonElement).click(); fixture.detectChanges();
+      expect(fixture.componentInstance.selected()).toBeNull();
+    }
+    expect(api.reads).toEqual(reads);expect(api.writes).toEqual([]);
+    expect(rows[0]['before_data']).toEqual({department_id:'old-department',department_name:'Servicios'});
+  });
   it('renders task history snapshots as structured readonly information with no JSON blocks', async () => {
     const fixture = await setup(TaskDetailPage,'admin',{ id:'synthetic-task' });
     const original = api.response;
@@ -259,6 +359,43 @@ describe('F4 views, least privilege and command contracts (browser-only syntheti
     expect(details.textContent).toContain('Previous title'); expect(details.textContent).toContain('Updated title');
     expect(details.textContent).toContain('29 de febrero de 2028'); expect(details.textContent).not.toContain('[object Object]');
     (details.querySelector('summary') as HTMLElement).click(); expect(details.open).toBeFalse(); expect(api.writes).toEqual([]);
+  });
+  it('translates every official history event and labels raw references only in support', async () => {
+    const events = ['task_created','task_updated','stage_changed','assignment_changed','due_date_changed','schedule_changed','subtask_created','subtask_updated','subtask_completed','subtask_due_date_changed','subtask_schedule_changed','evidence_added','dependency_changed','impediment_changed','metadata_changed','comment_changed','recurrence_generated'];
+    const fixture = await setup(TaskDetailPage,'admin',{id:'synthetic-task'});
+    fixture.componentInstance.historyLoaded.set(true);
+    fixture.componentInstance.history.set(events.map((event_type,index) => ({id:'event-'+index,event_type,request_id:'support-request-'+index,actor_id:'support-actor',actor_name:'Ana Lopez',before_data:{stage_id:'stage-before',stage_name:'Por iniciar'},after_data:{stage_id:'stage-after',stage_name:'Finalizada'}})));
+    fixture.detectChanges();
+    const articles = fixture.nativeElement.querySelectorAll('article') as NodeListOf<HTMLElement>;
+    expect(articles.length).toBe(17);
+    for (let index=0;index<events.length;index++) {
+      expect(articles[index].querySelector('h3')?.textContent).toBe(codeLabel(events[index]));
+      expect(articles[index].querySelector('h3')?.textContent).not.toContain('Sin clasificar');
+      const support = articles[index].querySelector('.history-support') as HTMLElement;
+      expect(support.textContent).toContain('Referencia de solicitud');expect(support.textContent).toContain('Identificador de persona');expect(support.textContent).toContain('Codigo del evento');
+      expect(support.textContent).toContain(events[index]);support.remove();
+      expect(articles[index].textContent).not.toContain(events[index]);expect(articles[index].textContent).not.toContain('support-actor');
+      expect(articles[index].textContent).toContain('Ana Lopez');expect(articles[index].textContent).toContain('Por iniciar');expect(articles[index].textContent).toContain('Finalizada');
+    }
+    expect(fixture.componentInstance.actorName({actor_service_id:'service',actor_service_name:'Repeticion autorizada'})).toBe('Repeticion autorizada');
+    expect(fixture.componentInstance.eventLabel('future_event')).toBe('Evento de historial no reconocido');
+    expect(api.writes).toEqual([]);
+  });
+  it('renders transition stage names in table and detail while preserving UUID edit payloads', async () => {
+    const fixture = await setup(AdminPage,'admin',{section:'transiciones'}), dialog = dialogData(fixture);
+    const row:Row = {id:'edge-id',from_stage_id:'origin-id',to_stage_id:'target-id',from_stage_name:'Por iniciar',to_stage_name:'Finalizada',allowed_roles:['lider'],is_active:true,version:9};
+    fixture.componentInstance.rows.set([row]);fixture.detectChanges();
+    const table = fixture.nativeElement.querySelector('tbody') as HTMLElement;
+    expect(table.textContent).toContain('Por iniciar');expect(table.textContent).toContain('Finalizada');expect(table.textContent).not.toContain('origin-id');expect(table.textContent).not.toContain('target-id');
+    api.response = path => path === '/workflow-transitions/edge-id' ? row : {items:[{id:'origin-id',name:'Por iniciar',kind:'open'},{id:'target-id',name:'Finalizada',kind:'completed'}]};
+    await fixture.componentInstance.inspect(row);fixture.detectChanges();
+    const detail = fixture.nativeElement.querySelector('[aria-labelledby="record-detail-title"]') as HTMLElement;
+    expect(detail.textContent).toContain('Por iniciar');expect(detail.textContent).toContain('Finalizada');expect(detail.textContent).not.toContain('origin-id');expect(detail.textContent).not.toContain('target-id');
+    await fixture.componentInstance.edit(row);
+    await dialog.data().submit({allowed_roles:['admin'],is_active:true,reason:'Cambio sintetico'});
+    expect(api.writes).toEqual([{path:'/workflow-transitions/edge-id',method:'PATCH',body:{allowed_roles:['admin'],is_active:true,reason:'Cambio sintetico',expected_version:9}}]);
+    expect(row['from_stage_id']).toBe('origin-id');expect(row['to_stage_id']).toBe('target-id');
+    expect(fixture.componentInstance.display({from_stage_id:'missing-stage'},'from_stage_id')).toBe('Etapa no disponible');
   });
   for (const [section,row,body] of [
     ['departamentos',{ id:'department',name:'Department',is_active:true,version:2 },{ name:'Department' }],
@@ -772,13 +909,13 @@ describe('F5 binary transport', () => {
 describe('F4 direct route guards', () => {
   for (const role of ['gerente','lider','colaborador'] as Role[]) {
     it('denies administration by direct URL to ' + role, async () => {
-      TestBed.configureTestingModule({ providers:[provideRouter(routes),provideNoopAnimations(),{ provide:Session,useValue:{ restore:async () => {},user:signal({ role,display_name:'Synthetic',permissions:permissions[role] }),has:(permission:string) => permissions[role].includes(permission) } }] });
+      TestBed.configureTestingModule({ providers:[provideRouter(routes),provideNoopAnimations(),{ provide:Session,useValue:{ checkBackendMode:async () => 'runtime',restore:async () => {},user:signal({ role,display_name:'Synthetic',permissions:permissions[role] }),has:(permission:string) => permissions[role].includes(permission) } }] });
       const harness = await RouterTestingHarness.create(); await harness.navigateByUrl('/administracion/usuarios');
       expect(harness.routeNativeElement?.textContent).toContain('Acceso no disponible');
     });
   }
   it('denies planning and date requests by direct URL to a collaborator', async () => {
-    TestBed.configureTestingModule({ providers:[provideRouter(routes),provideNoopAnimations(),{ provide:Session,useValue:{ restore:async () => {},user:signal({ role:'colaborador',display_name:'Synthetic',permissions:permissions.colaborador }),has:(permission:string) => permissions.colaborador.includes(permission) } }] });
+    TestBed.configureTestingModule({ providers:[provideRouter(routes),provideNoopAnimations(),{ provide:Session,useValue:{ checkBackendMode:async () => 'runtime',restore:async () => {},user:signal({ role:'colaborador',display_name:'Synthetic',permissions:permissions.colaborador }),has:(permission:string) => permissions.colaborador.includes(permission) } }] });
     const harness = await RouterTestingHarness.create();
     for (const path of ['/planes','/objetivos/foreign','/solicitudes-fecha']) { await harness.navigateByUrl(path); expect(harness.routeNativeElement?.textContent).toContain('Acceso no disponible'); }
   });

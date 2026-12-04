@@ -8,10 +8,13 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSelectModule } from '@angular/material/select';
 import { Api, Page, Row, text, version } from '../core/api';
 import { Feedback } from '../shared/feedback';
+import { FormNoteComponent } from '../shared/form-note';
+import { FieldHelpComponent } from '../shared/field-help';
 import { RecordDetails } from '../shared/record-details';
 import { Pager, Pagination } from '../shared/pager';
 import { Editor, Field, options, reason } from '../shared/editor';
 import { commandMessage, problem, Problem } from '../core/problem';
+import { auditActor, auditPresentation, reference } from '../shared/presentation';
 import { stageProblem, transitionProblem, WorkflowEditor } from './workflow.editor';
 
 interface Resource { title: string; api: string; columns: [string, string][]; readonly?: boolean; }
@@ -23,7 +26,7 @@ const resources: Record<string, Resource> = {
   prioridades: { title: 'Prioridades', api: '/priorities', columns: [['code','Codigo'],['name','Nombre'],['position','Orden'],['is_active','Activa']] },
   horizontes: { title: 'Horizontes', api: '/horizon-types', columns: [['code','Codigo'],['name','Nombre'],['position','Orden'],['is_active','Activo']] },
   parametros: { title: 'Parametros', api: '/settings', columns: [['key','Clave'],['value','Valor'],['version','Version']] },
-  auditoria: { title: 'Auditoria', api: '/audit-events', readonly: true, columns: [['created_at','Instante'],['event_type','Evento'],['entity_type','Entidad'],['outcome','Resultado']] },
+  auditoria: { title: 'Auditoria', api: '/audit-events', readonly: true, columns: [['created_at','Instante'],['event_type','Evento'],['actor_id','Actor'],['entity_type','Entidad'],['outcome','Resultado']] },
   releases: { title: 'Releases', api: '/releases', readonly: true, columns: [['application_version','Aplicacion'],['target_revision','Revision'],['status','Estado'],['result_code','Resultado']] },
 };
 const keys = ['organization_name', 'organization_timezone', 'evidence_max_bytes', 'export_max_rows'];
@@ -34,7 +37,7 @@ const active = (): Field => ({ key: 'is_active', label: 'Activo', type: 'check' 
 const position = (): Field => ({ key: 'position', label: 'Posicion', type: 'number', required: true, min: 0, max: 2147483647 });
 
 @Component({
-    imports: [RouterLink, MatButtonModule, MatIconModule, MatTooltipModule, MatSelectModule, MatDialogModule, Feedback, RecordDetails, Pager],
+    imports: [RouterLink, MatButtonModule, MatIconModule, MatTooltipModule, MatSelectModule, MatDialogModule, Feedback, RecordDetails, Pager, FormNoteComponent, FieldHelpComponent],
     template: `<header class="page-heading"><div><p class="eyebrow">ADMINISTRACION</p><h1>{{ config()?.title ?? 'Configuracion' }}</h1></div>
     <div class="actions"><button mat-icon-button aria-label="Recargar" matTooltip="Recargar" [disabled]="loading()" (click)="load()"><mat-icon>refresh</mat-icon></button>
       @if (section() === 'configuracion') { <button mat-stroked-button (click)="workflow()"><mat-icon>account_tree</mat-icon>Editar grafo</button> }
@@ -50,7 +53,7 @@ const position = (): Field => ({ key: 'position', label: 'Posicion', type: 'numb
         @if (!status['workflow_valid']) { <p class="problem" role="status">{{ commandMessage(status['workflow_error']) || 'Completa la etapa inicial abierta, la terminal activa y los caminos de todas las etapas activas hacia la terminal.' }}</p><div class="actions"><a mat-stroked-button routerLink="/administracion/etapas"><mat-icon>account_tree</mat-icon>Etapas</a><a mat-stroked-button routerLink="/administracion/transiciones"><mat-icon>sync_alt</mat-icon>Transiciones</a></div> }
       </section> }
     } @else { @if (config(); as config) {
-      @if (section() === 'parametros') { <div class="toolbar"><mat-form-field><mat-label>Parametro a crear</mat-label><mat-select [(value)]="settingKey">@for (key of availableKeys(); track key) { <mat-option [value]="key">{{ key }}</mat-option> }</mat-select></mat-form-field></div> }
+      @if (section() === 'parametros') { <ocote-form-note text="Los parametros definen datos generales y limites de la organizacion. Seleccionar uno no lo guarda; Crear abre el formulario para indicar y confirmar su valor." /><div class="toolbar"><div class="field-with-help"><mat-form-field><mat-label>Parametro a crear</mat-label><mat-select [(value)]="settingKey">@for (key of availableKeys(); track key) { <mat-option [value]="key">{{ key }}</mat-option> }</mat-select></mat-form-field><ocote-field-help label="Parametro a crear" text="Selecciona el dato general que falta registrar, como el nombre de la organizacion, su zona horaria o un limite. Solo se ofrecen parametros que aun no existen." /></div></div> }
       @if (loading()) { <p role="status">Cargando registros...</p> }
       @else if (!rows().length) { <section class="empty-state"><mat-icon>inbox</mat-icon><h2>Sin registros</h2><p>No hay elementos disponibles.</p></section> }
       @else { <div class="table-wrap" role="region" [attr.aria-label]="config.title" tabindex="0"><table class="data-table"><thead><tr>@for (column of config.columns; track column[0]) { <th scope="col">{{ column[1] }}</th> }<th scope="col">Acciones</th></tr></thead>
@@ -62,7 +65,7 @@ const position = (): Field => ({ key: 'position', label: 'Posicion', type: 'numb
           </div></td></tr> }</tbody></table></div>
       }
       <ocote-pager [state]="pagination" [busy]="loading()" (navigate)="load($event)" (sizeChange)="resize($event)" />
-      @if (selected(); as row) { <section class="detail-section" aria-labelledby="record-detail-title"><div class="page-heading"><h2 id="record-detail-title">Detalle del registro</h2><button mat-icon-button aria-label="Cerrar detalle" matTooltip="Cerrar detalle" (click)="selected.set(null)"><mat-icon>close</mat-icon></button></div><ocote-record-details [record]="row" [summary]="true" /></section> }
+      @if (selected(); as row) { <section class="detail-section" aria-labelledby="record-detail-title"><div class="page-heading"><h2 id="record-detail-title">Detalle del registro</h2><button mat-icon-button aria-label="Cerrar detalle" matTooltip="Cerrar detalle" (click)="selected.set(null)"><mat-icon>close</mat-icon></button></div><ocote-record-details [record]="row" [summary]="true" [audit]="section() === 'auditoria'" /></section> }
     } }
     @if (section() === 'configuracion' && loading()) { <p role="status">Cargando configuracion...</p> }`
 })
@@ -137,6 +140,11 @@ export class AdminPage implements OnInit {
   }
   display(row: Row, key: string): string {
     const value = row[key];
+    if (this.section() === 'auditoria') {
+      if (key === 'actor_id') return auditActor(row);
+      if (['event_type','entity_type','outcome'].includes(key)) return auditPresentation(key,value);
+    }
+    if (key === 'from_stage_id' || key === 'to_stage_id') return reference(row, key, 'Etapa no disponible');
     if (typeof value === 'boolean') return value ? 'Si' : 'No';
     if (Array.isArray(value)) return value.join(', ');
     if (key === 'created_at' && typeof value === 'string') return new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Mexico_City' }).format(new Date(value));

@@ -18,6 +18,7 @@ from alembic.script import ScriptDirectory
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from psycopg import sql
 from sqlalchemy import create_engine
 
 from alembic import command
@@ -72,7 +73,7 @@ def migrate(options):
     engine = create_engine("postgresql+psycopg://", hide_parameters=True,
                            creator=lambda: psycopg.connect(**options))
     try:
-        with engine.begin() as connection:
+        with engine.connect() as connection:
             config.attributes.update(connection=connection, expected_database=options["dbname"])
             command.upgrade(config, HEAD)
     finally:
@@ -203,11 +204,75 @@ def pg_run(executable, options, database, extra):
         timeout=600,
     )
     if result.returncode:
-        raise CommandError(503, "DELIVERY_BACKUP_OR_RESTORE_FAILED")
+        operation = "RESTORE" if Path(executable).name.lower() == "pg_restore.exe" else "BACKUP"
+        diagnostic = result.stderr.decode("utf-8", errors="replace").lower()
+        if "password authentication failed" in diagnostic:
+            code = "DELIVERY_" + operation + "_AUTH_REJECTED"
+        elif "must be owner of extension" in diagnostic:
+            code = "DELIVERY_RESTORE_EXTENSION_OWNER_REJECTED"
+        else:
+            code = "DELIVERY_" + operation + "_FAILED"
+        raise CommandError(503, code)
+
+
+def compare_release_snapshot(comparator, before, recovered, source, destination, head):
+    if head != "20261130_0012":
+        return comparator.compare_restored(before, recovered, source, destination)
+    validators = {
+        "uq_active_file_validator": ("clamav", "windows_defender", "structural_only"),
+        "uq_file_validator_kind": ("windows_defender", "structural_only"),
+    }
+    normalized = []
+    candidates = ("local_storage", "clamav", "object_storage", "sso", "devops",
+                  "outgoing_webhook", "windows_defender", "structural_only", "unknown")
+    for snapshot, connection in ((before, source), (recovered, destination)):
+        indexes = dict(snapshot["indexes"])
+        for name, kinds in validators.items():
+            if name not in indexes:
+                raise CommandError(409, "DELIVERY_RESTORE_INDEX_MISSING")
+            indexes[name] = comparator.canonical_kind_predicate(indexes[name], kinds,
+                                                                element_casts=True)
+            shape = connection.execute(
+                "SELECT i.indisunique,i.indisprimary,i.indisvalid,i.indisready,"
+                "i.indnullsnotdistinct,i.indkey::text,i.indclass::text,i.indcollation::text,"
+                "i.indoption::text,i.indnatts,i.indnkeyatts,am.amname,t.relname,"
+                "pg_get_expr(i.indexprs,i.indrelid),pg_get_expr(i.indpred,i.indrelid) "
+                "FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid "
+                "JOIN pg_class t ON t.oid=i.indrelid JOIN pg_am am ON am.oid=c.relam "
+                "JOIN pg_namespace n ON n.oid=c.relnamespace "
+                "WHERE n.nspname='public' AND c.relname=%s", (name,),
+            ).fetchone()
+            expected_expression = "true" if name == "uq_active_file_validator" else None
+            if (shape is None or shape[:5] != (True, False, True, True, False)
+                    or shape[9:14] != (1, 1, "btree", "integration_configs", expected_expression)):
+                raise CommandError(409, "DELIVERY_RESTORE_INDEX_SHAPE_REJECTED")
+            predicate = shape[-1]
+            with connection.transaction(force_rollback=True):
+                connection.execute("SET TRANSACTION READ ONLY")
+                truth = tuple(connection.execute(sql.SQL(
+                    "SELECT {} FROM (SELECT %s::varchar(20) kind,%s::boolean is_active) candidate"
+                ).format(sql.SQL(predicate)), (kind, active)).fetchone()[0]
+                              for kind in candidates for active in (False, True))
+            expected = tuple(kind in kinds and (active or name == "uq_file_validator_kind")
+                             for kind in candidates for active in (False, True))
+            if truth != expected:
+                raise CommandError(409, "DELIVERY_RESTORE_INDEX_PREDICATE_REJECTED")
+            properties = (shape[:-1], comparator.index_properties(connection, name))
+            if snapshot is before:
+                normalized.append((name, properties))
+            elif properties != dict(normalized).get(name):
+                raise CommandError(409, "DELIVERY_RESTORE_INDEX_CATALOG_DIFFERS")
+        snapshot_copy = {**snapshot, "indexes": sorted(indexes.items())}
+        if snapshot is before:
+            original = snapshot_copy
+        else:
+            restored = snapshot_copy
+    return comparator.compare_restored(original, restored, source, destination)
 
 
 def upgrade(
-    body, *, artifact, trusted_sha256, restore_database, pg_bin, evidence, maintenance, operator
+    body, *, artifact, trusted_sha256, restore_database, pg_bin, evidence, maintenance, operator,
+    restore_options=None,
 ):
     if (
         not re.fullmatch(r"[a-f0-9]{64}", trusted_sha256)
@@ -242,6 +307,11 @@ def upgrade(
 
     with connection_options(body) as options:
         migration = role_options(options, body, "ocote_migrador")
+        restoration = dict(restore_options) if restore_options is not None else migration
+        if any(restoration.get(name) != migration.get(name) for name in (
+            "host", "hostaddr", "port", "sslmode", "sslrootcert",
+        )):
+            raise CommandError(409, "DELIVERY_ISOLATED_RESTORE_REQUIRED")
         with psycopg.connect(**migration, autocommit=True) as source:
             for key in (LOCK_KEY, CONFIG_LOCK):
                 if not source.execute("SELECT pg_try_advisory_lock(%s)", (key,)).fetchone()[0]:
@@ -303,16 +373,42 @@ def upgrade(
                 with restore_payload(encrypted, root, instance) as restored_dump:
                     pg_run(
                         pg_bin / "pg_restore.exe",
-                        migration,
+                        restoration,
                         restore_database,
                         ["--exit-on-error", str(restored_dump)],
                     )
                 with psycopg.connect(
                     **(migration | {"dbname": restore_database}), autocommit=True
                 ) as destination:
-                    comparator.compare_restored(
-                        baseline, snapshotter.snapshot(destination), source, destination
-                    )
+                    recovered = snapshotter.snapshot(destination)
+                    try:
+                        comparison_head = supported_source(source.execute(
+                            "SELECT version_num FROM alembic_version",
+                        ).fetchall())
+                        compare_release_snapshot(comparator, baseline, recovered, source,
+                                                 destination, comparison_head)
+                    except Exception as error:
+                        sections = sorted(
+                            key for key in baseline if recovered.get(key) != baseline[key]
+                        )
+                        order_only = [key for key in sections if isinstance(baseline[key], list)
+                                      and isinstance(recovered.get(key), list)
+                                      and sorted(baseline[key], key=canonical)
+                                      == sorted(recovered[key], key=canonical)]
+                        write_private(evidence / "restore-comparison-failure.json", canonical({
+                            "sections": sections, "order_only_sections": order_only,
+                            "indexes": sorted({entry[0] for entry in baseline["indexes"]
+                                               if entry not in recovered["indexes"]}),
+                            "trigger_tables": sorted({entry[0] for entry in baseline["triggers"]
+                                                      if entry not in recovered["triggers"]}),
+                            "comparison_code": getattr(error, "code", None),
+                            "source_timezone": source.execute("SHOW TimeZone").fetchone()[0],
+                            "restored_timezone": destination.execute("SHOW TimeZone").fetchone()[0],
+                            "source_sha256": sha(canonical(baseline)),
+                            "restored_sha256": sha(canonical(recovered)),
+                            "exception_type": type(error).__name__,
+                        }))
+                        raise CommandError(409, "DELIVERY_RESTORED_SNAPSHOT_DIFFERS") from None
                     verify_vault(destination, root, instance)
                     if comparator.security_catalog(destination) != security:
                         raise CommandError(409, "DELIVERY_RESTORED_SECURITY_DIFFERS")
@@ -378,8 +474,8 @@ def upgrade(
             comparator.preserved(original, first, ledger=True)
             with psycopg.connect(**(migration | {"dbname": restore_database}),
                                  autocommit=True) as destination:
-                comparator.compare_restored(expected_target | {"rows": first["rows"]}, first,
-                                            destination, source)
+                compare_release_snapshot(comparator, expected_target | {"rows": first["rows"]},
+                                         first, destination, source, HEAD)
             if comparator.security_catalog(source) != expected_security:
                 raise CommandError(409, "DELIVERY_TARGET_SECURITY_DIFFERS")
             migrate(migration)

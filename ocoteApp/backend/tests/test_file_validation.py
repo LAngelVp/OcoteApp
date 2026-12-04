@@ -377,7 +377,12 @@ def test_upgrade_rehearses_target_before_source_and_preserves_receipt(
     def compare(expected, actual, *_connections):
         assert expected == actual
 
+    def compare_release(selected, expected, actual, source, destination, head):
+        assert head in {source_head, target_head}
+        return selected.compare_restored(expected, actual, source, destination)
+
     comparator.compare_restored = compare
+    monkeypatch.setattr(upgrade, "compare_release_snapshot", compare_release)
     monkeypatch.setattr(delivery_support, "load_support", lambda: comparator)
     monkeypatch.setattr(upgrade, "verify", lambda _artifact: {"head": target_head})
     monkeypatch.setattr(

@@ -188,8 +188,11 @@ def evidence_list(
         configured = True
     except CommandError:
         pass
+    from app.services.read_labels import task_actors
+
+    task = service.visible(db, Task, identity, user)
     return {
-        "items": [evidence.view(row) for row in rows],
+        "items": task_actors(db, task, [evidence.view(row) for row in rows], "uploaded_by"),
         "next_cursor": following,
         "upload_limit_bytes": service.configuration(db)["evidence_max_bytes"],
         "uploads_configured": configured,

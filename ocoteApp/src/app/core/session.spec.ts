@@ -1,9 +1,9 @@
-import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpClient, HttpContext, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
-import { Session, SESSION_LOCK, SessionLock, sessionInterceptor } from './session';
+import { NO_SESSION, runtimeOnly, Session, SESSION_LOCK, SessionLock, sessionInterceptor, signedIn } from './session';
 
 const user = { id:'synthetic-user',email:'synthetic@example.test',display_name:'Synthetic',role:'lider',department_id:'synthetic-department',permissions:['tasks:manage'] };
 const tokens = { access_token:'synthetic-access',csrf_token:'synthetic-csrf',expires_in:600 };
@@ -16,6 +16,7 @@ describe('F4 memory session and same-origin HTTP', () => {
     run = jasmine.createSpy('origin lock').and.callFake((action: () => Promise<unknown>) => action());
     TestBed.configureTestingModule({ providers: [provideRouter([]),provideHttpClient(withInterceptors([sessionInterceptor])),provideHttpClientTesting(),{ provide:SESSION_LOCK,useValue:{ run } as SessionLock }] });
     session = TestBed.inject(Session); http = TestBed.inject(HttpTestingController); client = TestBed.inject(HttpClient);
+    session.backendMode.set('runtime');
     spyOn(TestBed.inject(Router),'navigateByUrl').and.resolveTo(true);
   });
   afterEach(() => http.verify());
@@ -24,6 +25,31 @@ describe('F4 memory session and same-origin HTTP', () => {
     http.expectOne('/api/v1/auth/login').flush(tokens); await settle();
     http.expectOne('/api/v1/auth/me').flush(user); await pending;
   }
+  it('blocks public runtime and SSO requests after detecting Setup', async () => {
+    session.backendMode.set('unknown');
+    const pending = firstValueFrom(client.get('/api/v1/auth/sso/providers', { context: new HttpContext().set(NO_SESSION, true) }));
+    const rejected = expectAsync(pending).toBeRejected();
+    http.expectOne('/api/v1/setup-mode').flush({ mode: 'setup' });
+    await rejected;
+    http.expectNone('/api/v1/auth/sso/providers'); http.expectNone('/api/v1/auth/csrf');
+    expect(session.backendMode()).toBe('setup');
+  });
+  it('keeps both login and authenticated route guards in installation during Setup', async () => {
+    session.backendMode.set('unknown');
+    const pending = TestBed.runInInjectionContext(() => runtimeOnly({} as never, {} as never));
+    http.expectOne('/api/v1/setup-mode').flush({ mode: 'setup' });
+    expect(String(await pending)).toBe('/instalacion');
+    const authenticated = TestBed.runInInjectionContext(() => signedIn({} as never, {} as never));
+    expect(String(await authenticated)).toBe('/instalacion');
+    http.expectNone('/api/v1/auth/csrf');
+  });
+  it('fails closed when backend mode cannot be verified', async () => {
+    session.backendMode.set('unknown');
+    const pending = TestBed.runInInjectionContext(() => runtimeOnly({} as never, {} as never));
+    http.expectOne('/api/v1/setup-mode').flush({}, { status: 503, statusText: 'Unavailable' });
+    expect(String(await pending)).toBe('/instalacion');
+    http.expectNone('/api/v1/auth/sso/providers');
+  });
   async function rotate(): Promise<void> {
     http.expectOne('/api/v1/auth/csrf').flush({ csrf_token:'fresh-csrf' }); await settle();
     const request = http.expectOne('/api/v1/auth/refresh');

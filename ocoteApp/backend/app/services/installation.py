@@ -8,7 +8,7 @@ import socket
 import subprocess
 import tempfile
 from contextlib import ExitStack, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import RLock
 from time import monotonic
@@ -253,6 +253,7 @@ class Setup:
         self.code = secrets.token_urlsafe(32)
         self.paired = False
         self.expires = monotonic() + 900
+        self.expires_at = (datetime.now(UTC) + timedelta(minutes=15)).isoformat()
         self.tested = None
         self.lock = RLock()
         self.closed = False
@@ -265,6 +266,7 @@ class Setup:
                     "instance": str(self.identity),
                     "origin": self.origin,
                     "state": "prepared",
+                    "expires_at": self.expires_at,
                 }
             ),
         )
@@ -273,7 +275,9 @@ class Setup:
         private_root(self.directory)
         if self.closed or (self.directory / "sealed.json").exists():
             raise CommandError(403, "SETUP_SEALED")
-        if (self.directory / "installing.json").exists():
+        if any((self.directory / name).exists() for name in (
+            "installing.json", "local-failure.json", "maintenance.json",
+        )):
             raise CommandError(409, "SETUP_RECOVERY_REQUIRED")
         if (
             monotonic() >= self.expires
@@ -293,8 +297,68 @@ class Setup:
         write_private(self.directory / "paired.json", canonical({"state": "paired"}))
         return {"session_code": self.code}
 
+    def pairing_details(self):
+        return {
+            "code": self.code,
+            "expires_at": self.expires_at,
+        }
+
+    def renew_pairing(self):
+        if not self.lock.acquire(blocking=False):
+            raise CommandError(409, "SETUP_BUSY")
+        temporary = None
+        try:
+            private_root(self.directory)
+            if self.closed or any((self.directory / name).exists() for name in (
+                "installing.json", "sealed.json", "local-failure.json", "maintenance.json",
+            )):
+                raise CommandError(409, "SETUP_RECOVERY_REQUIRED")
+            prepared = self.directory / "prepared.json"
+            if any(path.is_symlink() or path.is_junction() for path in (
+                prepared, self.directory / "paired.json",
+            )):
+                raise CommandError(409, "SETUP_RECOVERY_REQUIRED")
+            if not prepared.is_file() and not (self.directory / "paired.json").is_file():
+                raise CommandError(409, "SETUP_RECOVERY_REQUIRED")
+            previous = (
+                json.loads(prepared.read_text(encoding="utf-8")) if prepared.is_file() else {}
+            )
+            if previous and (
+                previous.get("instance") != str(self.identity)
+                or previous.get("origin") != self.origin
+            ):
+                raise CommandError(409, "SETUP_RECOVERY_REQUIRED")
+            code = secrets.token_urlsafe(32)
+            expires = monotonic() + 900
+            expires_at = (datetime.now(UTC) + timedelta(minutes=15)).isoformat()
+            temporary = self.directory / ("prepared-" + uuid4().hex + ".tmp")
+            write_private(temporary, canonical({
+                **previous, "instance": str(self.identity), "origin": self.origin,
+                "state": "prepared", "pairing_generation": uuid4().hex,
+                "code_sha256": hashlib.sha256(code.encode()).hexdigest(),
+                "expires_at": expires_at,
+            }))
+            paired = self.directory / "paired.json"
+            if paired.exists():
+                paired.unlink()
+            os.replace(temporary, prepared)
+            self.code, self.expires, self.paired, self.tested = code, expires, False, None
+            self.expires_at = expires_at
+            return self.pairing_details()
+        except (OSError, ValueError):
+            self.closed, self.code, self.tested = True, "", None
+            raise CommandError(503, "SETUP_RECOVERY_REQUIRED") from None
+        finally:
+            if temporary is not None and temporary.exists():
+                temporary.unlink()
+            self.lock.release()
+
     def fingerprint(self, body):
         return hmac.digest(self.code.encode(), canonical(secret_values(body)), "sha256")
+
+    def prepare_evidence(self):
+        from app.core.evidence import default_storage_root, prepare_storage_root
+        return prepare_storage_root(default_storage_root(self.identity))
 
     def local_check(self, body):
         from app.services.portable_postgres import PortablePostgres
@@ -449,6 +513,7 @@ def install_new(setup, body, request):
                             for table in first["tables"]
                         ):
                             raise CommandError(409, "SETUP_RUNTIME_GRANTS_INVALID")
+                    setup.prepare_evidence()
                     root = secrets.token_bytes(32)
                     root_path = seal_path(setup.identity)
                     private_directory(root_path.parent)

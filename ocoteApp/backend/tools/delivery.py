@@ -124,6 +124,7 @@ def inventory(root, build, postgres_dir=None):
                 "delivery.py",
                 "delivery_runtime.py",
                 "delivery_upgrade.py",
+                "delivery_desktop.py",
                 "delivery_security.py",
                 "delivery_sbom.py",
                 "delivery_operations.py",
@@ -177,13 +178,18 @@ def inventory(root, build, postgres_dir=None):
     return values
 
 
-def package(root, build, destination, postgres_dir=None):
+def package(root, build, destination, postgres_dir=None, *, application_version=None):
+    if application_version is not None:
+        from packaging.version import Version
+
+        Version(application_version)
     values = inventory(root, build, postgres_dir)
     manifest = {
         "format": 1,
         "application": "OCOTE",
+        "application_version": application_version,
         "target": "windows-x64",
-        "python": "3.12",
+        "python": "3.13.12",
         "postgresql_major": 18,
         "head": HEAD,
         "compatible_source_revisions": list(COMPATIBLE_SOURCES),
@@ -281,7 +287,23 @@ def verify_directory(root):
             raise ValueError("Extracted distribution integrity failure")
 
 
-def start_server(arguments):
+def pairing_event(setup, *, renew=False):
+    details = setup.renew_pairing() if renew else setup.pairing_details()
+    return {"event": "setup_ready", **details}
+
+
+def dispose_application(app):
+    state = getattr(app, "state", None)
+    runtime = getattr(state, "runtime", None)
+    state = getattr(runtime, "state", None) if runtime is not None else state
+    factory = getattr(state, "session_factory", None)
+    options = getattr(factory, "kw", {})
+    engine = options.get("bind") if isinstance(options, dict) else None
+    if engine is not None:
+        engine.dispose()
+
+
+def start_server(arguments, *, verified_manifest=None):
     import uvicorn
     from fastapi import HTTPException
     from fastapi.responses import FileResponse
@@ -295,13 +317,19 @@ def start_server(arguments):
         if not arguments.tls_cert or not arguments.tls_key:
             raise ValueError("Explicit TLS or an approved HTTPS proxy is required")
         private_root(arguments.tls_key.resolve().parent)
-    verify_directory(ROOT)
-    from tools.delivery_security import verify_signature
+    manifest = json.loads((ROOT / "manifest.json").read_text(encoding="utf-8"))
+    if verified_manifest is None:
+        verify_directory(ROOT)
+        from tools.delivery_security import verify_signature
 
-    trusted = verify_signature(arguments.artifact, arguments.signature, arguments.public_key)
-    if trusted["manifest_sha256"] != sha(
-        canonical(json.loads((ROOT / "manifest.json").read_text()))
-    ):
+        trusted = verify_signature(arguments.artifact, arguments.signature, arguments.public_key)
+        verified_manifest = trusted["manifest_sha256"]
+    else:
+        if not callable(getattr(verified_manifest, "check", None)):
+            raise ValueError("A process-local verified distribution receipt is required")
+        verified_manifest = verified_manifest.check(ROOT)
+    if (verified_manifest != sha(canonical(manifest)) or manifest.get("head") != HEAD
+            or any(not allowed(name) for name in manifest["files"])):
         raise ValueError("Extracted release is not the signed artifact")
     if arguments.action == "setup":
         from app.routers.setup import create_setup_app
@@ -328,6 +356,8 @@ def start_server(arguments):
         app,
         host="127.0.0.1",
         port=arguments.port,
+        timeout_graceful_shutdown=2,
+        timeout_keep_alive=2,
         access_log=False,
         proxy_headers=False,
         ssl_certfile=str(arguments.tls_cert) if arguments.tls_cert else None,
@@ -380,6 +410,7 @@ def main():
     pack.add_argument("--build", type=Path, default=ROOT / "dist/ocote-app/browser")
     pack.add_argument("--output", type=Path, required=True)
     pack.add_argument("--postgres-dir", type=Path)
+    pack.add_argument("--application-version")
     check = commands.add_parser("verify")
     check.add_argument("artifact", type=Path)
     keys = commands.add_parser("keygen")
@@ -442,7 +473,10 @@ def main():
     reopening.add_argument("--execute", action="store_true", required=True)
     arguments = parser.parse_args()
     if arguments.action == "package":
-        result = package(ROOT, arguments.build, arguments.output, arguments.postgres_dir)
+        result = package(
+            ROOT, arguments.build, arguments.output, arguments.postgres_dir,
+            application_version=arguments.application_version,
+        )
         print(
             json.dumps(
                 {

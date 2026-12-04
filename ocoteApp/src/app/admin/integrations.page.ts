@@ -8,12 +8,13 @@ import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Api, Page, Row, text, version } from '../core/api';
 import { Configuration } from '../core/configuration';
-import { Problem, problem } from '../core/problem';
+import { commandMessage, Problem, problem } from '../core/problem';
 import { Session } from '../core/session';
 import { ssoDestination, SSO_NAVIGATION } from '../auth/auth.pages';
 import { Editor, Field, options, reason } from '../shared/editor';
 import { Feedback } from '../shared/feedback';
 import { Pager, Pagination } from '../shared/pager';
+import { codeLabel, reference } from '../shared/presentation';
 
 export const KEY_SCOPES = ['tasks:read', 'tasks:create', 'tasks:update_metadata'];
 export const PRINCIPAL_SCOPES = [...KEY_SCOPES, 'subtasks:create', 'notifications:dispatch'];
@@ -26,7 +27,7 @@ export function webhookFilters(values: Row): Record<string, string> {
     ...(values['subscription_id'] && values['subscription_id'] !== 'all' ? { subscription_id: String(values['subscription_id']) } : {}),
     ...(utcInput(values['since']) ? { since: utcInput(values['since'])! } : {}), ...(utcInput(values['until']) ? { until: utcInput(values['until'])! } : {}) };
 }
-const pick = (key: string, label: string, values: string[], value?: unknown): Field => ({ key, label, type: 'select', required: true, options: values.map(value => ({ value, label: value })), value });
+const pick = (key: string, label: string, values: string[], value?: unknown): Field => ({ key, label, type: 'select', required: true, options: values.map(value => ({ value, label: codeLabel(value) })), value });
 const lines = (value: unknown): string[] => String(value ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 const networkKey = (prefix: string, key: string): string => prefix ? prefix + '__' + key : key;
 export function endpointPayload(prefix: string, values: Row, https = true): Row {
@@ -125,7 +126,7 @@ export class IntegrationSecret {
           @if (tab.path === 'webhook-subscriptions') { <button mat-stroked-button (click)="subscription()" [disabled]="loading()"><mat-icon>add</mat-icon>Suscripcion</button> }
           @if (tab.path === 'webhook-deliveries') { <button mat-icon-button aria-label="Filtrar entregas" matTooltip="Filtrar entregas" (click)="filterDeliveries()" [disabled]="loading()"><mat-icon>filter_alt</mat-icon></button> }
         </header>@if (loading()) { <p role="status">Cargando integraciones...</p> }
-        @for (row of rows(); track row['id']) { <div class="line"><div><strong>{{ row['name'] || row['issuer'] || row['id'] }}</strong><p class="meta">{{ summary(row) }}</p>
+        @for (row of rows(); track row['id']) { <div class="line"><div><strong>{{ rowTitle(row) }}</strong><p class="meta">{{ summary(row) }}</p><small class="code">Referencia: {{ row['id'] }}</small>
           @if (row['expires_at']) { <p class="meta">Expira {{ asText(row, 'expires_at') | date:'medium' }}</p> }
         </div><div class="actions">
           @if (tab.path === 'configs') {
@@ -143,11 +144,20 @@ export class IntegrationSecret {
           @if (tab.path === 'webhook-deliveries') { <button mat-icon-button aria-label="Consultar intentos" matTooltip="Intentos" (click)="attempts(row)"><mat-icon>receipt_long</mat-icon></button>@if (terminal(row)) { <button mat-icon-button aria-label="Crear replay vinculado" matTooltip="Crear replay vinculado" (click)="replay(row)"><mat-icon>replay</mat-icon></button> } }
         </div></div> } @empty { @if (!loading()) { <p>Sin registros disponibles.</p> } }
         <ocote-pager [state]="pagination" [busy]="loading()" (navigate)="load($event)" (sizeChange)="resize($event)" /></section>
-        @if (detailPath()) { <section><h2>{{ detailTitle() }}</h2>@for (check of details(); track check['id']) { <div class="line">@if (check['event_type']) { <p>{{ check['event_type'] }} · {{ check['delivery_id'] }} · {{ asText(check, 'created_at') | date:'medium' }}</p> } @else { <p>{{ check['status'] || check['outcome'] }} · {{ check['result_code'] }}@if (check['attempt_no']) { · Intento {{ check['attempt_no'] }} · HTTP {{ check['status_code'] || 'sin respuesta' }} } · {{ check['latency_ms'] }} ms · {{ asText(check, 'created_at') | date:'medium' }}</p> }</div> } @empty { <p>Sin registros disponibles.</p> }<ocote-pager [state]="detailPagination" [busy]="loadingDetails()" (navigate)="loadDetails($event)" (sizeChange)="resizeDetails($event)" /></section> }
+        @if (detailPath()) { <section><h2>{{ detailTitle() }}</h2>@for (check of details(); track check['id']) { <div class="line">@if (check['event_type']) { <p>{{ codeLabel(check['event_type']) }} · {{ asText(check, 'created_at') | date:'medium' }}</p> } @else { <p>{{ codeLabel(check['status'] || check['outcome']) }} · {{ resultMessage(check) }}@if (check['attempt_no']) { · Intento {{ check['attempt_no'] }} · Respuesta {{ check['status_code'] || 'no recibida' }} } · {{ check['latency_ms'] }} ms · {{ asText(check, 'created_at') | date:'medium' }}</p> }<details><summary>Datos para soporte</summary>{{ check['result_code'] }} {{ check['delivery_id'] }} {{ check['id'] }}</details></div> } @empty { <p>Sin registros disponibles.</p> }<ocote-pager [state]="detailPagination" [busy]="loadingDetails()" (navigate)="loadDetails($event)" (sizeChange)="resizeDetails($event)" /></section> }
       }</mat-tab> }
     </mat-tab-group> } @else { <p>Administracion de integraciones no disponible.</p> }`,
 })
 export class IntegrationsPage implements OnDestroy {
+  readonly codeLabel = codeLabel;
+  resultMessage(row: Row): string { return commandMessage(row['result_code']) ?? (row['result_code'] === 'VERIFIED' ? 'Verificacion aprobada' : 'Consulta los datos de soporte para revisar el resultado'); }
+  rowTitle(row: Row): string {
+    if (row['name']) return String(row['name']);
+    if (this.current() === 'external-identities') return reference(row, 'user_id', 'Identidad institucional');
+    if (this.current() === 'webhook-deliveries') return 'Entrega de aviso · ' + reference(row, 'subscription_id', 'Suscripcion no disponible');
+    if (this.current() === 'webhook-subscriptions') return reference(row, 'integration_id', 'Suscripcion de avisos');
+    return 'Registro de integracion';
+  }
   private readonly api = inject(Api); private readonly dialog = inject(MatDialog);
   private readonly navigateSSO = inject(SSO_NAVIGATION);
   readonly session = inject(Session); readonly configuration = inject(Configuration);
@@ -167,12 +177,12 @@ export class IntegrationsPage implements OnDestroy {
   choose(index: number): void { const tab = this.tabs()[index]; if (tab && tab.path !== this.current()) { this.current.set(tab.path); this.pagination.reset(); void this.load(); } }
   resize(size: number): void { if (this.pagination.resize(size)) void this.load(); }
   summary(row: Row): string {
-    if (this.current() === 'configs') return text(row, 'provider') + ' · Revision ' + text(row, 'config_revision') + ' · ' + (row['is_active'] ? 'Activo' : 'Inactivo') + ' · ' + (row['secret_configured'] ? 'Secreto configurado' : 'Sin secreto');
-    if (this.current() === 'service-principals') return (row['is_active'] ? 'Activo' : 'Revocado') + ' · ' + (row['approved_scopes'] as string[] ?? []).join(', ');
-    if (this.current() === 'api-keys') return (row['revoked_at'] ? 'Revocada' : 'Emitida') + ' · ' + (row['scopes'] as string[] ?? []).join(', ');
-    if (this.current() === 'webhook-subscriptions') return (row['enabled'] ? 'Habilitada' : 'Pausada') + ' · ' + (row['event_types'] as string[] ?? []).join(', ');
-    if (this.current() === 'webhook-deliveries') return text(row, 'state') + ' · ' + text(row, 'attempt_count') + '/' + text(row, 'max_attempts') + ' intentos' + (row['retry_of_id'] ? ' · Replay de ' + text(row, 'retry_of_id') : '');
-    return text(row, 'subject') + ' · ' + (row['revoked_at'] ? 'Revocada' : 'Activa');
+    if (this.current() === 'configs') return codeLabel(row['provider']) + ' · Revision ' + text(row, 'config_revision') + ' · ' + (row['is_active'] ? 'Activo' : 'Inactivo') + ' · ' + (row['secret_configured'] ? 'Secreto configurado' : 'Sin secreto');
+    if (this.current() === 'service-principals') return (row['is_active'] ? 'Activo' : 'Revocado') + ' · ' + (row['approved_scopes'] as string[] ?? []).map(codeLabel).join(', ');
+    if (this.current() === 'api-keys') return (row['revoked_at'] ? 'Revocada' : 'Emitida') + ' · ' + (row['scopes'] as string[] ?? []).map(codeLabel).join(', ');
+    if (this.current() === 'webhook-subscriptions') return (row['enabled'] ? 'Habilitada' : 'Pausada') + ' · ' + (row['event_types'] as string[] ?? []).map(codeLabel).join(', ');
+    if (this.current() === 'webhook-deliveries') return codeLabel(row['state']) + ' · ' + text(row, 'attempt_count') + '/' + text(row, 'max_attempts') + ' intentos' + (row['retry_of_id'] ? ' · Reenvio vinculado' : '');
+    return row['revoked_at'] ? 'Revocada' : 'Activa';
   }
   async load(cursor = ''): Promise<void> {
     const epoch = ++this.epoch; this.rows.set([]); this.issue.set(null); this.loading.set(true); this.detailPath.set(''); this.details.set([]);
@@ -327,7 +337,7 @@ export class IntegrationsPage implements OnDestroy {
         { key: 'integration_id', label: 'Conector saliente', type: 'select', required: true, options: options(connectors.filter(connector => connector['kind'] === 'outgoing_webhook' && (!row || connector['id'] === row['integration_id']))), value: row?.['integration_id'] },
         { key: 'owner_user_id', label: 'Propietario humano', type: 'select', required: true, options: options(users.filter(user => row ? user['id'] === row['owner_user_id'] : user['is_active'] === true), 'display_name'), value: row?.['owner_user_id'] },
         { key: 'department_ids', label: 'Departamentos aprobados', type: 'multi', required: true, options: options(departments), value: row?.['department_ids'] },
-        { key: 'event_types', label: 'Eventos aprobados', type: 'multi', required: true, options: WEBHOOK_EVENTS.map(value => ({ value, label: value })), value: row?.['event_types'] },
+        { key: 'event_types', label: 'Eventos aprobados', type: 'multi', required: true, options: WEBHOOK_EVENTS.map(value => ({ value, label: codeLabel(value) })), value: row?.['event_types'] },
         { key: 'max_attempts', label: 'Intentos maximos', type: 'number', required: true, min: 1, max: 10, value: row?.['max_attempts'] },
         { key: 'retry_base_seconds', label: 'Espera inicial (s)', type: 'number', required: true, min: 5, max: 300, value: row?.['retry_base_seconds'] },
         { key: 'max_delay_seconds', label: 'Espera maxima (s)', type: 'number', required: true, min: 300, max: 86400, value: row?.['max_delay_seconds'] },
@@ -351,7 +361,7 @@ export class IntegrationsPage implements OnDestroy {
       const dialog = this.dialog.open(Editor, { width: '640px', maxWidth: '96vw', data: {
         title: 'Filtrar entregas', confirm: 'Aplicar', fields: [
           pick('state', 'Estado', ['all', 'pending', 'sending', 'delivered', 'dead_letter', 'cancelled'], current['state'] || 'all'),
-          { key: 'subscription_id', label: 'Suscripcion', type: 'select', required: true, options: [{ value: 'all', label: 'Todas' }, ...options(subscriptions, 'id')], value: current['subscription_id'] || 'all' },
+          { key: 'subscription_id', label: 'Suscripcion', type: 'select', required: true, options: [{ value: 'all', label: 'Todas' }, ...options(subscriptions.map(row => ({ ...row, label: reference(row, 'integration_id', 'Suscripcion de avisos') + ' · ' + (row['event_types'] as string[] ?? []).map(codeLabel).join(', ') })), 'label')], value: current['subscription_id'] || 'all' },
           { key: 'since', label: 'Desde UTC', type: 'datetime-local', value: current['since'] }, { key: 'until', label: 'Hasta UTC', type: 'datetime-local', value: current['until'] },
         ], validate: (values: Row) => values['since'] && !utcInput(values['since']) || values['until'] && !utcInput(values['until']) || values['since'] && values['until'] && String(values['since']) > String(values['until']) ? 'El intervalo UTC no es valido.' : null,
         submit: async (values: Row) => { this.deliveryFilters.set(values); },
@@ -368,7 +378,7 @@ export class IntegrationsPage implements OnDestroy {
       this.open(row ? 'Permisos y revocacion del actor tecnico' : 'Crear actor tecnico', [
         { key: 'name', label: 'Nombre', required: true, max: 120, value: row?.['name'] },
         { key: 'department_ids', label: 'Departamentos aprobados', type: 'multi', required: true, options: options(departments), value: row?.['department_ids'] },
-        { key: 'approved_scopes', label: 'Acciones aprobadas', type: 'multi', required: true, options: PRINCIPAL_SCOPES.map(value => ({ value, label: value })), value: row?.['approved_scopes'] },
+        { key: 'approved_scopes', label: 'Acciones aprobadas', type: 'multi', required: true, options: PRINCIPAL_SCOPES.map(value => ({ value, label: codeLabel(value) })), value: row?.['approved_scopes'] },
         { key: 'is_active', label: 'Activo', type: 'check', value: row?.['is_active'] },
       ], values => this.api.command('/integrations/service-principals' + (row ? '/' + text(row, 'id') : ''), { ...values, expected_version: row ? version(row) : 0 }, row ? 'PATCH' : 'POST'));
     } catch (error) { this.issue.set(problem(error)); }
@@ -383,7 +393,7 @@ export class IntegrationsPage implements OnDestroy {
         { key: 'name', label: 'Nombre', required: true, max: 120, value: row?.['name'] },
         { key: 'service_principal_id', label: 'Actor tecnico', type: 'select', required: true, options: options(principals.filter(principal => row ? principal['id'] === row['service_principal_id'] : principal['is_active'] === true)), value: row?.['service_principal_id'] },
         { key: 'owner_user_id', label: 'Propietario humano', type: 'select', required: true, options: options(users.filter(user => row ? user['id'] === row['owner_user_id'] : user['is_active'] === true), 'display_name'), value: row?.['owner_user_id'] },
-        { key: 'scopes', label: 'Scopes', type: 'multi', required: true, options: KEY_SCOPES.filter(value => !row || (row['scopes'] as string[]).includes(value)).map(value => ({ value, label: value })), value: row?.['scopes'] },
+        { key: 'scopes', label: 'Permisos', type: 'multi', required: true, options: KEY_SCOPES.filter(value => !row || (row['scopes'] as string[]).includes(value)).map(value => ({ value, label: codeLabel(value) })), value: row?.['scopes'] },
         { key: 'department_ids', label: 'Departamentos', type: 'multi', required: true, options: options(departments.filter(department => !row || (row['department_ids'] as string[]).includes(text(department, 'id')))), value: row?.['department_ids'] },
         { key: 'rate_per_minute', label: 'Solicitudes por minuto', type: 'number', required: true, min: 1, max: row ? Number(row['rate_per_minute']) : 1000, value: row?.['rate_per_minute'] },
         { key: 'expires_at', label: 'Expiracion UTC', type: 'datetime-local', required: true },

@@ -22,19 +22,19 @@ export function retentionPayload(values: Row, record?: Row): Row {
 
 @Component({
   imports: [DatePipe, MatButtonModule, MatDialogModule, MatIconModule, MatTabsModule, MatTooltipModule, Feedback, Pager],
-  styles: [BULK_STYLES + '.health-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:16px;padding:20px 0}.health-grid div{border-bottom:1px solid var(--ocote-border);padding:12px 0;min-width:0}.health-grid dt{font-size:.875rem;color:var(--ocote-text-secondary)}.health-grid dd{margin:8px 0;font-weight:600;overflow-wrap:anywhere}.entry{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--ocote-border);padding:16px 0}.entry>div{min-width:0;overflow-wrap:anywhere}'],
+  styles: [BULK_STYLES + '.health-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));padding:20px 0}.health-grid dd{font-size:20px;overflow-wrap:anywhere}.entry{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--ocote-border);padding:16px 0}.entry>div{min-width:0;overflow-wrap:anywhere}'],
   template: `<header class="page-heading"><div><p class="eyebrow">ADMINISTRACION</p><h1>Operaciones avanzadas</h1></div><button mat-icon-button aria-label="Recargar operaciones" matTooltip="Recargar" (click)="load()" [disabled]="busy()"><mat-icon>refresh</mat-icon></button></header>
     <ocote-feedback [issue]="issue()" />@if (notice()) { <p role="status">{{ notice() }}</p> }
     @if (!available()) { <p role="status">Operaciones avanzadas no disponibles.</p> } @else {
       <mat-tab-group animationDuration="0ms" (selectedIndexChange)="choose($event)">
-        <mat-tab label="Salud">@if (health(); as status) { <dl class="health-grid">
+        <mat-tab label="Salud">@if (health(); as status) { <dl class="health-grid kpi-grid">
           <div><dt>Base de datos</dt><dd>{{ nested(status, 'database')['status'] === 'ready' ? 'Disponible' : 'No disponible' }}</dd><span class="meta">{{ nested(status, 'database')['revision'] }}</span></div>
           <div><dt>Boveda</dt><dd>{{ status['vault_available'] ? 'Disponible' : 'No disponible' }}</dd></div>
           <div><dt>Almacenamiento y antivirus</dt><dd>{{ status['evidence_configuration_verified'] ? 'Verificados' : 'Sin verificar' }}</dd></div>
           <div><dt>Agente de operaciones</dt><dd>{{ nested(status, 'agent')['is_active'] ? 'Activo' : 'Inactivo' }}</dd></div>
         </dl>@if (status['last_verified_backup']; as last) { <section class="section"><h2>Ultimo respaldo verificado</h2><p>{{ backupDate(last) }}</p></section> } } @else if (busy()) { <p role="status">Consultando salud...</p> }</mat-tab>
         <mat-tab label="Respaldos"><section class="section"><header class="toolbar"><h2>Respaldos verificados</h2><button mat-flat-button (click)="backup()" [disabled]="busy() || !agent()['is_active']"><mat-icon>backup</mat-icon>Solicitar respaldo</button></header>
-          <div class="table-wrap" role="region" aria-label="Respaldos verificados" tabindex="0"><table class="data-table"><thead><tr><th scope="col">Fecha</th><th scope="col">Revision</th><th scope="col">Tamano</th><th scope="col">Restore</th><th scope="col">Verificar</th></tr></thead><tbody>@for (row of backups(); track row['id']) { <tr><th scope="row">{{ asText(row, 'created_at') | date:'medium' }}</th><td>{{ row['source_revision'] }}</td><td>{{ row['size_bytes'] }} bytes</td><td>{{ row['restore_verified'] ? 'Verificado' : 'Pendiente' }}</td><td><button mat-icon-button aria-label="Solicitar restore aislado" matTooltip="Verificar restore aislado" [disabled]="busy() || !agent()['is_active']" (click)="backup(row)"><mat-icon>verified_user</mat-icon></button></td></tr> } @empty { <tr><td colspan="5">Sin respaldos verificados.</td></tr> }</tbody></table></div>
+          <div class="table-wrap" role="region" aria-label="Respaldos verificados" tabindex="0"><table class="data-table"><thead><tr><th scope="col">Fecha</th><th scope="col">Revision</th><th scope="col">Tamano</th><th scope="col">Restauracion</th><th scope="col">Verificar</th></tr></thead><tbody>@for (row of backups(); track row['id']) { <tr><th scope="row">{{ asText(row, 'created_at') | date:'medium' }}</th><td>{{ row['source_revision'] }}</td><td>{{ row['size_bytes'] }} bytes</td><td>{{ row['restore_verified'] ? 'Verificado' : 'Pendiente' }}</td><td><button mat-icon-button aria-label="Solicitar restauracion aislada" matTooltip="Verificar restauracion aislada" [disabled]="busy() || !agent()['is_active']" (click)="backup(row)"><mat-icon>verified_user</mat-icon></button></td></tr> } @empty { <tr><td colspan="5">Sin respaldos verificados.</td></tr> }</tbody></table></div>
           <ocote-pager [state]="backupPagination" [busy]="busy()" (navigate)="loadBackups($event)" (sizeChange)="resize('backups', $event)" />
           <h2>Solicitudes</h2>@for (job of jobs(); track job['id']) { <div class="entry"><div><strong>{{ job['kind'] === 'backup' ? 'Respaldo' : 'Verificacion aislada' }}</strong><p class="meta">{{ job['id'] }}</p></div><div>{{ stateLabel(asText(job, 'state')) }}<p class="meta">{{ asText(job, 'updated_at') | date:'medium' }}</p></div></div> } @empty { <p>Sin solicitudes disponibles.</p> }
           <ocote-pager [state]="jobPagination" [busy]="busy()" (navigate)="loadJobs($event)" (sizeChange)="resize('jobs', $event)" />
@@ -67,7 +67,7 @@ export class AdvancedOperationsPage {
   backupDate(value: unknown): string { return text(value as Row, 'created_at'); }
   category(value: string): string { return categoryLabels[value] ?? value; }
   stateLabel(value: string): string { return ({ running: 'Pendiente', succeeded: 'Completada', failed: 'Fallida', paused: 'Pausada' } as Record<string, string>)[value] ?? value; }
-  capabilities(): string { return (this.agent()['capabilities'] as string[] ?? []).map(value => value === 'backup' ? 'Respaldo' : 'Restore aislado').join(' · '); }
+  capabilities(): string { return (this.agent()['capabilities'] as string[] ?? []).map(value => value === 'backup' ? 'Respaldo' : 'Restauracion aislada').join(' · '); }
   choose(index: number): void { this.selected = index; void this.load(); }
   resize(kind: 'backups' | 'jobs' | 'policies', size: number): void { const pager = kind === 'backups' ? this.backupPagination : kind === 'jobs' ? this.jobPagination : this.policyPagination; if (pager.resize(size)) void (kind === 'backups' ? this.loadBackups() : kind === 'jobs' ? this.loadJobs() : this.loadPolicies()); }
   async load(): Promise<void> {
@@ -95,7 +95,7 @@ export class AdvancedOperationsPage {
   backup(record?: Row): void {
     if (!this.available() || !this.agent()['is_active']) return;
     const key = crypto.randomUUID(); const agent = this.agent();
-    this.editor(record ? 'Solicitar restore aislado' : 'Solicitar respaldo', [], values => this.api.command('/admin/operations/backups' + (record ? '/' + encodeURIComponent(text(record, 'id')) + '/verify' : ''), { ...values, expected_version: version(record ?? agent), idempotency_key: key }));
+    this.editor(record ? 'Solicitar restauracion aislada' : 'Solicitar respaldo', [], values => this.api.command('/admin/operations/backups' + (record ? '/' + encodeURIComponent(text(record, 'id')) + '/verify' : ''), { ...values, expected_version: version(record ?? agent), idempotency_key: key }));
   }
   async retention(record?: Row): Promise<void> {
     if (!this.available() || this.busy()) return;

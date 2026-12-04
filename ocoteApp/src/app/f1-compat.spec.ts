@@ -1,5 +1,5 @@
 import { CdkDrag, CdkDragDrop, CdkDropList, DragDropModule, moveItemInArray } from '@angular/cdk/drag-drop';
-import { Component, ViewEncapsulation } from '@angular/core';
+import { Component, NgZone, ViewEncapsulation } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatButtonModule } from '@angular/material/button';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
@@ -95,16 +95,15 @@ describe('F1 library compatibility (synthetic browser fixture only)', () => {
     expect(chart.isDisposed()).toBeTrue();
   });
 
-  it('renders vis-timeline with CSS, selects a synthetic item and changes the window', async () => {
+  it('renders vis-timeline with CSS, selects a synthetic item and changes the window', () => {
     const container: HTMLElement = fixture.nativeElement.querySelector('.f1-timeline');
-    timeline = new Timeline(container, [{
+    timeline = TestBed.inject(NgZone).runOutsideAngular(() => new Timeline(container, [{
       id: 'synthetic', content: 'Fixture F1', start: '2026-01-02T12:00:00Z',
     }], {
       start: '2026-01-01T00:00:00Z', end: '2026-01-04T00:00:00Z',
       height: '180px', showCurrentTime: false, editable: false,
-    });
-    timeline.redraw();
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }));
+    TestBed.inject(NgZone).runOutsideAngular(() => timeline!.redraw());
     timeline.setSelection(['synthetic']);
     expect(timeline.getSelection()).toEqual(['synthetic']);
     const item = container.querySelector('.vis-item.vis-box.vis-selected') as HTMLElement;
