@@ -76,6 +76,48 @@ def test_desktop_update_does_not_reclassify_consumer_failure(monkeypatch):
     connection.close.assert_called_once()
 
 
+@pytest.mark.parametrize("diagnostic,code", [
+    (b"ERROR: must be owner of extension btree_gist", "DELIVERY_RESTORE_EXTENSION_OWNER_REJECTED"),
+    (b"password authentication failed: never-log-secret", "DELIVERY_RESTORE_AUTH_REJECTED"),
+    (b"unknown private diagnostic", "DELIVERY_RESTORE_FAILED"),
+])
+def test_native_restore_reports_safe_specific_cause(monkeypatch, diagnostic, code):
+    from app.core.errors import CommandError
+    from tools import delivery_upgrade
+
+    monkeypatch.setattr(delivery_upgrade.subprocess, "run", lambda *_a, **_k: MagicMock(
+        returncode=1, stderr=diagnostic,
+    ))
+    options = {"password": "never-log-secret", "host": "127.0.0.1", "hostaddr": "127.0.0.1",
+               "port": 5432, "user": "synthetic", "sslmode": "disable"}
+    with pytest.raises(CommandError) as error:
+        delivery_upgrade.pg_run(Path("pg_restore.exe"), options, "synthetic", [])
+    assert error.value.code == code
+    assert "never-log-secret" not in str(error.value)
+
+
+@pytest.mark.parametrize("failure", ["shape", "predicate"])
+def test_restore0012_equivalence_rejects_changed_shape_or_predicate(failure):
+    from app.core.errors import CommandError
+    from tools import delivery_support, delivery_upgrade
+
+    comparator = delivery_support.load_support()
+    snapshot = {"indexes": [("uq_active_file_validator", "CREATE UNIQUE INDEX synthetic"),
+                            ("uq_file_validator_kind", "CREATE UNIQUE INDEX synthetic")],
+                "triggers": []}
+    connection = MagicMock()
+    shape = (failure != "shape", False, True, True, False, "0", "10003", "0", "0",
+             1, 1, "btree", "integration_configs", "true", "false")
+    connection.execute.return_value.fetchone.side_effect = [shape] + [(False,)] * 18
+    with pytest.raises(CommandError) as error:
+        delivery_upgrade.compare_release_snapshot(
+            comparator, snapshot, dict(snapshot), connection, MagicMock(), "20261130_0012",
+        )
+    assert error.value.code == "DELIVERY_RESTORE_INDEX_" + (
+        "SHAPE_REJECTED" if failure == "shape" else "PREDICATE_REJECTED"
+    )
+
+
 def test_desktop_update_host_cause_excludes_exception_content(host):
     from app.core.errors import CommandError
 
@@ -543,6 +585,19 @@ def test_inventory_rejects_reparse_entries_without_following(bootstrap, tmp_path
     with pytest.raises(ValueError, match="PATH_REJECTED"):
         bootstrap.tree_files(root)
     entry.stat.assert_called_once_with(follow_symlinks=False)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native Windows ACL regression")
+def test_private_upgrade_directory_accepts_owner_rights_but_rejects_everyone(bootstrap, tmp_path):
+    import subprocess
+
+    root = tmp_path / "upgrade-owner-rights"
+    root.mkdir(mode=0o700)
+    assert bootstrap.private_directory(root) == root
+    subprocess.run(["icacls", str(root), "/grant", "*S-1-1-0:(OI)(CI)F"],
+                   check=True, capture_output=True)
+    with pytest.raises(ValueError, match="DESKTOP_PRIVATE_DIRECTORY_REJECTED"):
+        bootstrap.private_directory(root)
 
 
 def test_existing_private_acl_is_checked_without_rewriting(bootstrap, tmp_path, monkeypatch):
@@ -2464,6 +2519,59 @@ def installer_maintenance(desktop):
     return importlib.import_module("installer_maintenance")
 
 
+def test_uninstall_closes_without_comparing_replaced_artifact(
+    installer_maintenance, tmp_path, monkeypatch
+):
+    import runtime_host
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    base = tmp_path / "OCOTE"
+    base.mkdir()
+    (base / "desktop-config.json").write_text('{"mode":"local"}')
+    monkeypatch.setattr(installer_maintenance.sys, "argv", ["maintenance", "uninstall"])
+    monkeypatch.setattr(installer_maintenance.bootstrap, "normalize_profile", lambda _base: None)
+    verification = MagicMock(side_effect=ValueError("Extracted manifest differs"))
+    monkeypatch.setattr(runtime_host, "verify_release", verification)
+    stop = MagicMock()
+    monkeypatch.setattr(installer_maintenance, "stop_running", stop)
+    installer_maintenance.main()
+    stop.assert_called_once_with(base, tmp_path / "Programs/OCOTE Desktop", None)
+    verification.assert_not_called()
+
+
+def test_installer_rejects_pgdata_traversal_before_opening_any_process(
+    installer_maintenance, tmp_path, monkeypatch
+):
+    import json
+
+    base = tmp_path / "OCOTE"
+    state = base / "desktop-installation/state"
+    state.mkdir(parents=True)
+    foreign = base / "foreign"
+    foreign.mkdir()
+    pid = b"12345\nforeign\n111\n5432\n"
+    (foreign / "postmaster.pid").write_bytes(pid)
+    (state / "portable-postgres.json").write_text(json.dumps({
+        "data_directory": str(base / "desktop-installation/../foreign"),
+    }))
+    opener = MagicMock(side_effect=AssertionError("Foreign PGDATA cannot authorize a process"))
+    monkeypatch.setattr(installer_maintenance, "process_handle", opener)
+    with pytest.raises(installer_maintenance.DesktopError) as error:
+        installer_maintenance.stop_owned_postgres(base, tmp_path / "Programs")
+    assert error.value.code == "PG_IDENTITY_REJECTED"
+    opener.assert_not_called()
+    assert (foreign / "postmaster.pid").read_bytes() == pid
+
+
+def test_installer_failure_names_stage_without_exception_secrets(installer_maintenance):
+    failure = ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
+    failure.stage = "PROFILE_ACL"
+    report = installer_maintenance.maintenance_failure(failure)
+    assert report.startswith("PROFILE_ACL:DESKTOP_PRIVATE_DIRECTORY_REJECTED:")
+    report = installer_maintenance.maintenance_failure(ValueError("never-log-secret"))
+    assert "ValueError" in report and "never-log-secret" not in report
+
+
 def test_installer_uses_authenticated_stop_ipc(desktop, installer_maintenance, tmp_path):
     base = tmp_path / "OCOTE"
     (base / "desktop").mkdir(parents=True)
@@ -2479,12 +2587,12 @@ def test_installer_uses_authenticated_stop_ipc(desktop, installer_maintenance, t
 
 
 @pytest.mark.parametrize("temporary_binary", [False, True])
+@pytest.mark.parametrize("fast_timeout", [False, True])
 def test_installer_stops_verified_pg_with_fast_15s(
-    installer_maintenance, tmp_path, monkeypatch, temporary_binary
+    installer_maintenance, tmp_path, monkeypatch, temporary_binary, fast_timeout
 ):
     import json
-
-    from app.services import portable_postgres
+    from contextlib import contextmanager
 
     base, programs = tmp_path / "OCOTE", tmp_path / "Programs/OCOTE Desktop"
     data = base / "desktop-installation/state/postgres-data"
@@ -2496,9 +2604,22 @@ def test_installer_stops_verified_pg_with_fast_15s(
     (base / "desktop-config.json").write_text(json.dumps({
         "mode": "local", "local": {"release_directory": str(release)},
     }))
-    command = MagicMock()
-    monkeypatch.setattr(portable_postgres, "process_matches", lambda *_args: True)
-    monkeypatch.setattr(portable_postgres, "native_command", command)
+    command = MagicMock(return_value=MagicMock(returncode=0))
+    if fast_timeout:
+        command.side_effect = [installer_maintenance.subprocess.TimeoutExpired("pg_ctl", 20),
+                               MagicMock(returncode=0)]
+    monkeypatch.setattr(installer_maintenance.subprocess, "run", command)
+    kernel = MagicMock()
+    kernel.WaitForSingleObject.return_value = 258
+
+    @contextmanager
+    def handle(_pid):
+        yield kernel, 123
+
+    monkeypatch.setattr(installer_maintenance, "process_handle", handle)
+    monkeypatch.setattr(installer_maintenance, "process_details", lambda *_args: (
+        release / "postgres/bin/postgres.exe", ["postgres.exe", "-D", str(data)],
+    ))
     monkeypatch.setattr(
         installer_maintenance, "process_image", lambda _pid: release / "postgres/bin/postgres.exe"
     )
@@ -2508,10 +2629,163 @@ def test_installer_stops_verified_pg_with_fast_15s(
         (support / "postgres/bin").mkdir(parents=True)
         (support / "postgres/bin/pg_ctl.exe").write_bytes(b"synthetic fallback; never execute")
     installer_maintenance.stop_owned_postgres(base, programs, support)
-    assert command.call_args.args[1] == ["-D", data, "-m", "fast", "-w", "-t", "15", "stop"]
+    mode = "immediate" if fast_timeout else "fast"
+    assert command.call_args.args[0][1:] == [
+        "-D", str(data), "-m", mode, "-w", "-t", "15", "stop",
+    ]
     expected = (support if temporary_binary else release) / "postgres/bin/pg_ctl.exe"
-    assert command.call_args.args[0] == expected
+    assert command.call_args.args[0][0] == str(expected)
     assert (data / "postmaster.pid").is_file()
+
+
+@pytest.mark.parametrize("reply", [b'{}', b'not-json', b'{"state":"STARTING"}'])
+def test_installer_invalid_ipc_falls_back_to_verified_processes(
+    installer_maintenance, tmp_path, monkeypatch, reply
+):
+    import json
+
+    base = tmp_path / "OCOTE"
+    (base / "desktop").mkdir(parents=True)
+    (base / "desktop/instance.json").write_text(json.dumps({"port": 12345, "token": "a" * 32}))
+    connection = MagicMock()
+    connection.__enter__.return_value = connection
+    connection.recv.return_value = reply
+    monkeypatch.setattr(installer_maintenance.socket, "create_connection",
+                        lambda *_a, **_k: connection)
+    assert installer_maintenance.request_launcher_stop(base) is (b"STARTING" in reply)
+
+
+@pytest.mark.parametrize("foreign", [False, True])
+def test_installer_python_termination_uses_held_handle_and_exact_script(
+    installer_maintenance, tmp_path, monkeypatch, foreign
+):
+    from contextlib import contextmanager
+
+    base, programs = tmp_path / "OCOTE", tmp_path / "Programs/OCOTE Desktop"
+    kernel = MagicMock()
+    kernel.WaitForSingleObject.side_effect = [258, 0]
+
+    @contextmanager
+    def handle(_pid):
+        yield kernel, 777
+
+    monkeypatch.setattr(installer_maintenance, "process_handle", handle)
+    script = programs / "desktop" / ("foreign.py" if foreign else "runtime_host.py")
+    monkeypatch.setattr(installer_maintenance, "process_details", lambda *_args: (
+        programs / "python/pythonw.exe", ["pythonw.exe", "-I", "-B", str(script)],
+    ))
+    if foreign:
+        with pytest.raises(installer_maintenance.DesktopError, match="launcher"):
+            installer_maintenance.stop_owned_python(123, base, programs)
+        kernel.TerminateProcess.assert_not_called()
+    else:
+        installer_maintenance.stop_owned_python(123, base, programs)
+        kernel.TerminateProcess.assert_called_once_with(777, 0)
+
+
+@pytest.mark.parametrize("command", ["-c", "-m", "other.py", "runtime_host.py"])
+def test_installer_python_name_alone_never_authorizes_termination(
+    installer_maintenance, tmp_path, command
+):
+    programs, base = tmp_path / "Programs", tmp_path / "OCOTE"
+    assert not installer_maintenance.owned_python(
+        programs / "python/python.exe", ["python.exe", command], base, programs,
+    )
+
+
+@pytest.mark.parametrize("operation", ["--upgrade", "--reopen"])
+def test_installer_never_terminates_an_active_database_upgrade(
+    installer_maintenance, tmp_path, monkeypatch, operation
+):
+    from contextlib import contextmanager
+
+    base, programs = tmp_path / "OCOTE", tmp_path / "Programs"
+    kernel = MagicMock()
+    kernel.WaitForSingleObject.return_value = 258
+
+    @contextmanager
+    def handle(_pid):
+        yield kernel, 777
+
+    monkeypatch.setattr(installer_maintenance, "process_handle", handle)
+    monkeypatch.setattr(installer_maintenance, "process_details", lambda *_args: (
+        programs / "python/python.exe",
+        ["python.exe", "-I", "-B", str(programs / "desktop/runtime_host.py"), operation],
+    ))
+    with pytest.raises(installer_maintenance.DesktopError) as error:
+        installer_maintenance.stop_owned_python(123, base, programs)
+    assert error.value.code == "UPDATE_IN_PROGRESS"
+    kernel.TerminateProcess.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native Windows child process")
+@pytest.mark.parametrize("executable", ["python.exe", "pythonw.exe"])
+def test_installer_closes_real_owned_orphan_python(installer_maintenance, tmp_path, executable):
+    import shutil
+    import subprocess
+    import threading
+    import time
+
+    programs, base = tmp_path / "Programs/OCOTE Desktop", tmp_path / "OCOTE"
+    runtime, source = programs / "python", Path(sys.base_prefix)
+    runtime.mkdir(parents=True)
+    shutil.copy2(source / executable, runtime / executable)
+    for library in source.glob("*.dll"):
+        shutil.copy2(library, runtime / library.name)
+    (runtime / "python313._pth").write_text(
+        str(source / "Lib") + "\n" + str(source / "DLLs") + "\n"
+    )
+    script = programs / "desktop/runtime_host.py"
+    script.parent.mkdir()
+    ready = tmp_path / "ready"
+    script.write_text("from pathlib import Path\nimport threading\nPath(" + repr(str(ready))
+                      + ").write_text('ready')\nthreading.Event().wait(60)\n")
+    process = subprocess.Popen([str(runtime / executable), "-I", "-B", str(script)],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 10
+        while not ready.exists() and process.poll() is None and time.monotonic() < deadline:
+            threading.Event().wait(0.02)
+        assert ready.exists(), "Isolated child did not start"
+        installer_maintenance.stop_owned_python(process.pid, base, programs)
+        assert process.wait(timeout=10) == 0
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=10)
+
+
+@pytest.mark.parametrize("exited", [False, True])
+def test_installer_process_snapshot_race_uses_same_handle(
+    installer_maintenance, tmp_path, monkeypatch, exited
+):
+    kernel = MagicMock()
+    kernel.CreateToolhelp32Snapshot.return_value = 456
+    kernel.OpenProcess.return_value = 789
+    kernel.QueryFullProcessImageNameW.return_value = False
+    kernel.WaitForSingleObject.return_value = 0 if exited else 258
+    kernel.Process32NextW.return_value = False
+
+    def first(_snapshot, entry):
+        entry._obj.pid = 999999
+        entry._obj.name = "python.exe"
+        return True
+
+    kernel.Process32FirstW.side_effect = first
+    monkeypatch.setattr(installer_maintenance.ctypes, "WinDLL", lambda *_a, **_k: kernel)
+    if exited:
+        processes = installer_maintenance.managed_processes(
+            tmp_path / "OCOTE", tmp_path / "Programs",
+        )
+        assert processes == []
+    else:
+        with pytest.raises(installer_maintenance.DesktopError) as error:
+            installer_maintenance.managed_processes(tmp_path / "OCOTE", tmp_path / "Programs")
+        assert error.value.code == "PROCESS_CHECK_FAILED"
+    kernel.WaitForSingleObject.assert_called_once_with(789, 0)
+    kernel.CloseHandle.assert_any_call(789)
+    kernel.CloseHandle.assert_any_call(456)
 
 
 def test_installer_does_not_force_a_remaining_python(installer_maintenance, tmp_path, monkeypatch):
@@ -2521,6 +2795,7 @@ def test_installer_does_not_force_a_remaining_python(installer_maintenance, tmp_
     monkeypatch.setattr(
         installer_maintenance, "managed_processes", lambda *_args: [(123, "python.exe")]
     )
+    monkeypatch.setattr(installer_maintenance, "stop_owned_python", lambda *_args: None)
     with pytest.raises(installer_maintenance.DesktopError) as error:
         installer_maintenance.stop_running(tmp_path / "OCOTE", tmp_path / "Programs")
     assert error.value.code == "PROCESS_STOP_PENDING"
@@ -2553,7 +2828,7 @@ def test_fixed_installer_preserves_or_archives_data_and_removes_legacy_shortcuts
     uninstall = MagicMock()
     monkeypatch.setattr(installer_maintenance.subprocess, "run", uninstall)
     installer_maintenance.uninstall_previous(base, programs)
-    assert uninstall.call_args.args[0][1:] == ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+    uninstall.assert_not_called()
     assert not legacy.exists() and not (links / "OCOTE 1.2.0-rc4.lnk").exists()
     assert (links / "OCOTE.lnk").exists()
     assert not (links / "OCOTE/1.2.0-rc4/OCOTE.lnk").exists()
@@ -2564,6 +2839,456 @@ def test_fixed_installer_preserves_or_archives_data_and_removes_legacy_shortcuts
     else:
         assert (state / "PG_VERSION").read_text() == "18"
     assert (base / "release-signing/preserved-key-reference.txt").read_text() == "never change"
+
+
+def test_isolated_installer_never_uses_operator_shortcut_folders(
+    installer_maintenance, tmp_path, monkeypatch
+):
+    programs = tmp_path / "Programs"
+    programs.mkdir()
+    folders = MagicMock(side_effect=AssertionError("Operator shortcuts must remain untouched"))
+    monkeypatch.setattr(installer_maintenance, "known_folder", folders)
+    installer_maintenance.uninstall_previous(tmp_path / "OCOTE", programs, clean_shortcuts=False)
+    folders.assert_not_called()
+
+
+def test_successive_rc13_rc14_rc15_updates_retry_credentials_and_preserve_data(
+    managed_transition, signed_delivery, desktop, monkeypatch
+):
+    import json
+    import shutil
+    import subprocess
+
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    managed, previous, current, base, config, state, tls = managed_transition
+    key = Ed25519PrivateKey.generate()
+    bundles = []
+    for version in ("1.2.0-rc13", "1.2.0-rc14", "1.2.0-rc15"):
+        bundle = previous.parent / version
+        shutil.copytree(current, bundle)
+        files = signed_delivery(application_version=version, signing_key=key)
+        for source, name in zip(files, ("release.zip", "release.zip.sig", "public.pem"),
+                    strict=True):
+            shutil.copy2(source, bundle / "delivery" / name)
+        bundles.append(bundle)
+    document = json.loads(config.read_text())
+    for name, relative in (
+        ("python_executable", "python/python.exe"), ("artifact", "delivery/release.zip"),
+        ("signature", "delivery/release.zip.sig"), ("public_key", "delivery/public.pem"),
+    ):
+        document["local"][name] = str(bundles[0] / relative)
+    managed.bootstrap.atomic_json(config, document)
+    (base / "desktop-installation/signing-public.pem").unlink()
+    managed.remember_binding(bundles[0], base, config)
+    managed.bootstrap.private_directory(state)
+    (state / "sealed.json").write_text('{"state":"sealed","instance":"synthetic"}')
+    (state / "postgres-data").mkdir(mode=0o700)
+    (state / "postgres-data/preserved").write_bytes(b"synthetic committed data")
+    (state / "vault").mkdir(mode=0o700)
+    (state / "vault/preserved").write_bytes(b"synthetic sealed vault")
+    preserved = {path: path.read_bytes() for directory in (state, tls)
+                 for path in directory.rglob("*") if path.is_file()}
+    session = MagicMock()
+    monkeypatch.setitem(sys.modules, "launcher", desktop)
+    monkeypatch.setattr(desktop, "RuntimeSession", session)
+    active_bundle = None
+
+    def run(command, **options):
+        evidence = Path(command[command.index("--evidence") + 1])
+        if "--upgrade" in command:
+            if json.loads(options["input"]).get("runtime_password") == "incorrect":
+                evidence.mkdir(mode=0o700)
+                return subprocess.CompletedProcess(command, 1, json.dumps({
+                    "event": "error", "code": "DESKTOP_RUNTIME_AUTH_REJECTED",
+                }), "")
+            managed.bootstrap.private_directory(evidence)
+            (evidence / "complete.json").write_text('{"state":"verified_pending_reopening"}')
+            (state / "maintenance.json").write_text('{"state":"maintenance"}')
+        else:
+            (state / "maintenance.json").unlink()
+            managed.bootstrap.atomic_json(evidence / "reopen.json", {
+                "state": "reopened", "instance": "synthetic",
+                "artifact_sha256": managed.bootstrap.digest(active_bundle / "delivery/release.zip"),
+            })
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    for active_bundle in bundles[1:]:
+        plan = managed.plan_transition(active_bundle, base, config)
+        before = config.read_bytes()
+        with pytest.raises(managed.DesktopError) as error:
+            managed.perform_upgrade(plan, {
+                "operator": "synthetic", "runtime_password": "incorrect",
+            })
+        assert error.value.code == "DESKTOP_RUNTIME_AUTH_REJECTED"
+        assert config.read_bytes() == before
+        assert not (base / "desktop-installation/desktop-update.pending.json").exists()
+        plan = managed.plan_transition(active_bundle, base, config)
+        plan["verified_reopening"] = managed.perform_upgrade(plan, {"operator": "synthetic"})
+        managed.commit_transition(plan)
+        assert managed.plan_transition(active_bundle, base, config) is None
+        assert {path: path.read_bytes() for path in preserved} == preserved
+    assert len(list((base / "desktop-installation").glob("upgrade-*/failure.json"))) == 2
+    assert session.return_value.close.call_count == 2
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32" or __import__("os").environ.get("OCOTE_RUN_DESKTOP_LIFECYCLE") != "1",
+    reason="Explicit disposable local PostgreSQL lifecycle test",
+)
+def test_real_portable_install_preflight_restore_and_owned_stop(
+    installer_maintenance, tmp_path, monkeypatch
+):
+    import json
+    import shutil
+    import socket
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    import psycopg
+
+    from app.core.errors import CommandError
+    from app.schemas.installation import LocalInstall, PortableLocal
+    from app.services.installation import Setup, connection_options, role_options
+    from tools import delivery, delivery_desktop, delivery_upgrade
+
+    root = Path(__file__).resolve().parents[2]
+    profile = tmp_path / "profile"
+    base, programs = profile / "OCOTE", profile / "Programs/OCOTE Desktop"
+    release = base / "versions/synthetic/release"
+    binaries = release / "postgres"
+    for name in ("bin", "lib", "share"):
+        shutil.copytree(root / "database/postgres" / name, binaries / name)
+    monkeypatch.setenv("LOCALAPPDATA", str(profile))
+    monkeypatch.setattr("app.core.file_validation.known_folder", lambda _identity: profile)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    home = base / "desktop-installation"
+    installer_maintenance.bootstrap.private_directory(home)
+    state = home / "state"
+    setup = Setup(state, "https://localhost:8443", legacy_paths=[], portable_directory=binaries)
+    local = PortableLocal(
+        port=port, postgres_password="Synthetic-Postgres-Local-2026!",
+        migrator_password="Synthetic-Migrator-Local-2026!",
+        runtime_password="Synthetic-Runtime-Local-2026!",
+    )
+    command = LocalInstall(
+        local=local, organization_timezone="America/Mexico_City",
+        admin={"email": "desktop-lifecycle@example.invalid", "display_name": "Synthetic lifecycle",
+               "password": "Synthetic-Administrator-Local-2026!", "role": "admin",
+               "reason": "Disposable authorized local lifecycle regression"},
+    )
+    installer_maintenance.bootstrap.atomic_json(base / "desktop-config.json", {
+        "mode": "local", "local": {"release_directory": str(release)},
+    })
+    try:
+        setup.pair()
+        request = SimpleNamespace(state=SimpleNamespace(request_id=str(uuid4())))
+        setup.install_local(command, request)
+        assert (state / "sealed.json").is_file()
+        before = {path: path.read_bytes() for directory in (base / "vault",)
+                  for path in directory.rglob("*") if path.is_file()}
+        before[state / "sealed.json"] = (state / "sealed.json").read_bytes()
+        before[state / "bootstrap.dpapi"] = (state / "bootstrap.dpapi").read_bytes()
+        body = local.connection()
+        credentials = {"restore_admin_role": "postgres",
+                       "restore_admin_password": local.postgres_password.get_secret_value()}
+        metadata = json.loads((state / "portable-postgres.json").read_text())
+        with connection_options(body) as options:
+            for field, expected in (("runtime_password", "RUNTIME"),
+                                    ("migrator_password", "MIGRATOR")):
+                rejected = body.model_copy(update={field: __import__("pydantic").SecretStr(
+                    "Incorrect-synthetic-password",
+                )})
+                with pytest.raises(CommandError) as error:
+                    delivery_desktop.preflight_credentials(rejected, options, str(setup.identity))
+                assert error.value.code == "DESKTOP_" + expected + "_AUTH_REJECTED"
+                assert not (state / "maintenance.json").exists()
+                assert {path: path.read_bytes() for path in before} == before
+            delivery_desktop.preflight_credentials(body, options, str(setup.identity))
+            schema = home / "schema.dump"
+            migration = role_options(options, body, "ocote_migrador")
+            delivery_upgrade.pg_run(binaries / "bin/pg_dump.exe", migration, body.database,
+                                    ["--schema-only", "--format=custom", "--file=" + str(schema)])
+            with delivery_desktop.isolated_restore(body, options, credentials, metadata) as name:
+                with pytest.raises(CommandError) as error:
+                    delivery_upgrade.pg_run(binaries / "bin/pg_restore.exe", migration, name,
+                                            ["--exit-on-error", str(schema)])
+                assert error.value.code == "DELIVERY_RESTORE_EXTENSION_OWNER_REJECTED"
+                administrative = options | {
+                    "user": "postgres", "password": credentials["restore_admin_password"],
+                }
+                delivery_upgrade.pg_run(binaries / "bin/pg_restore.exe", administrative, name,
+                                        ["--exit-on-error", str(schema)])
+                with psycopg.connect(**role_options(options | {"dbname": name}, body,
+                                                   "ocote_migrador")) as target:
+                    rows = target.execute("SELECT version_num FROM alembic_version").fetchall()
+                    assert rows == []
+            schema.unlink()
+            for _attempt in range(2):
+                restoration = delivery_desktop.isolated_restore(
+                    body, options, credentials, metadata,
+                )
+                with restoration as name:
+                    assert name.startswith("ocote_f2_restore_")
+                    with psycopg.connect(**role_options(options | {"dbname": name}, body,
+                                                       "ocote_migrador")) as target:
+                        actual = target.execute("SELECT current_user").fetchone()
+                        assert actual == ("ocote_migrador",)
+                with psycopg.connect(**role_options(options, body, "ocote_migrador")) as target:
+                    assert target.execute("SELECT 1 FROM pg_database WHERE datname=%s",
+                                          (name,)).fetchone() is None
+                    assert target.execute(
+                        "SELECT rolsuper,rolcreatedb,rolcreaterole FROM pg_roles "
+                        "WHERE rolname=current_user",
+                    ).fetchone() == (False, False, False)
+            artifact = home / "upgrade.zip"
+            delivery.package(root, root / "dist/ocote-app/browser", artifact,
+                             root / "database/postgres", application_version="1.2.0-rc15")
+            with delivery_desktop.isolated_restore(body, options, credentials, metadata) as name:
+                result = delivery_upgrade.upgrade(
+                    body, artifact=artifact, trusted_sha256=delivery.sha(artifact.read_bytes()),
+                    restore_database=name, pg_bin=binaries / "bin", evidence=home / "full-upgrade",
+                    maintenance=state / "maintenance.json", operator="Synthetic lifecycle",
+                    restore_options=administrative,
+                )
+                assert result["state"] == "verified_pending_reopening"
+                assert (state / "maintenance.json").is_file()
+                assert (home / "full-upgrade/before.dump.enc").is_file()
+                assert not list((home / "full-upgrade").glob("*.dump"))
+        assert {path: path.read_bytes() for path in before} == before
+    finally:
+        installer_maintenance.stop_owned_postgres(base, programs)
+    assert not (state / "postgres-data/postmaster.pid").exists()
+    assert (state / "postgres-data/PG_VERSION").read_text().strip() == "18"
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32"
+    or __import__("os").environ.get("OCOTE_RUN_DESKTOP_INSTALLER_TESTS") != "1",
+    reason="Explicit real Inno lifecycle in isolated profile",
+)
+def test_real_inno_install_successive_updates_and_uninstall(
+    installer_maintenance, offline_builder, desktop, tmp_path, monkeypatch
+):
+    import json
+    import os
+    import shutil
+    import socket
+    import subprocess
+    import tempfile
+    import threading
+    import time
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    import bootstrap as boot
+    import managed_update as managed
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+    from app.schemas.installation import LocalInstall, PortableLocal
+    from app.services.installation import Setup
+    from tools import delivery
+    from tools.delivery_security import sign
+
+    root = Path(__file__).resolve().parents[2]
+    inputs = Path(os.environ.get("OCOTE_OFFLINE_INPUTS", str(
+        Path.home() / "OCOTE-Releases/offline-inputs/python31312",
+    )))
+    compiler = Path(os.environ.get("OCOTE_ISCC", str(
+        Path(os.environ["LOCALAPPDATA"]) / "Programs/Inno Setup 7/ISCC.exe",
+    )))
+    work = boot.private_directory(Path(tempfile.gettempdir()) / ("ocote-cycle-" + uuid4().hex[:12]))
+    profile = work / "profile"
+    key = Ed25519PrivateKey.generate()
+    private, public = work / "private.pem", work / "public.pem"
+    private.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+    ))
+    public.write_bytes(key.public_key().public_bytes(serialization.Encoding.PEM,
+                                                   serialization.PublicFormat.SubjectPublicKeyInfo))
+    installers = []
+    runtime_hash = (inputs / "python-runtime-inventory.sha256").read_text().strip()
+    reused = os.environ.get("OCOTE_DESKTOP_TEST_PAYLOAD")
+    baseline = Path(reused).absolute() if reused and Path(reused).is_dir() else None
+    for version in ("1.2.0-rc13", "1.2.0-rc14", "1.2.0-rc15"):
+        artifact = work / (version + ".zip")
+        signature = artifact.with_suffix(".zip.sig")
+        delivery.package(root, root / "dist/ocote-app/browser", artifact,
+                         root / "database/postgres", application_version=version)
+        sign(artifact, private, signature)
+        payload = work / (version + "-payload")
+        if baseline is None:
+            offline_builder.prepare(
+                artifact, signature, public, payload,
+                python_runtime=inputs / "python-runtime",
+                runtime_inventory=inputs / "python-runtime-inventory.json",
+                runtime_inventory_sha256=runtime_hash, wheelhouse=inputs / "wheelhouse",
+            )
+            baseline = payload
+        else:
+            verified_runtime = boot.verify_bundle(baseline)
+            assert verified_runtime["runtime_input_sha256"] == runtime_hash
+            shutil.copytree(baseline, payload)
+            for source, name in ((artifact, "release.zip"), (signature, "release.zip.sig"),
+                                 (public, "public.pem")):
+                shutil.copy2(source, payload / "delivery" / name)
+            for source in (root / "desktop").iterdir():
+                if source.is_file() and source.suffix in {".py", ".pyw"}:
+                    shutil.copy2(source, payload / "desktop" / source.name)
+            boot.verify_artifact(
+                payload / "delivery/release.zip", payload / "delivery/release.zip.sig",
+                payload / "delivery/public.pem",
+            )
+            manifest = json.loads((payload / "offline-manifest.json").read_text())
+            (payload / "offline-manifest.json").unlink()
+            (payload / "desktop/offline-anchor.sha256").unlink()
+            boot.atomic_json(payload / "offline-manifest.json", {
+                **manifest, "files": boot.tree_files(payload),
+            })
+            (payload / "desktop/offline-anchor.sha256").write_text(
+                boot.digest(payload / "offline-manifest.json"),
+            )
+            boot.verify_bundle(payload)
+        compiled = work / (version + "-installer")
+        result = subprocess.run(
+            [str(compiler), "/Qp", "/DDesktopVersion=" + version,
+             "/DOfflinePayload=" + str(payload), "/DLifecycleRoot=" + str(profile),
+             "/DLifecycleId=" + work.name,
+             "/O" + str(compiled), str(root / "desktop/installer/ocote-desktop.iss")],
+            capture_output=True, text=True, timeout=300,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        installers.append(compiled / "OCOTE-Setup.exe")
+    monkeypatch.setenv("LOCALAPPDATA", str(profile))
+    monkeypatch.setattr("app.core.file_validation.known_folder", lambda _identity: profile)
+    base, programs = profile / "OCOTE", profile / "Programs/OCOTE Desktop"
+
+    def install(executable):
+        result = subprocess.run(
+            [str(executable), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+             "/LOG=" + str(executable.with_suffix(".log"))], timeout=900,
+        )
+        assert result.returncode == 0, "Isolated Inno installation failed; inspect temporary log"
+
+    install(installers[0])
+    assert (programs / "desktop/installer_maintenance.py").is_file()
+    config_path, created = boot.configure_installed(programs, base)
+    assert created
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        http_port = listener.getsockname()[1]
+    values = json.loads(config_path.read_text())
+    values["url"] = "https://localhost:" + str(http_port)
+    boot.atomic_json(config_path, values)
+    managed.remember_binding(programs, base, config_path)
+    state = base / "desktop-installation/state"
+    release = Path(values["local"]["release_directory"])
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        pg_port = listener.getsockname()[1]
+    setup = Setup(state, values["url"], legacy_paths=[], portable_directory=release / "postgres")
+    local = PortableLocal(
+        port=pg_port, postgres_password="Synthetic-Inno-Postgres-2026!",
+        runtime_password="Synthetic-Inno-Runtime-2026!",
+        migrator_password="Synthetic-Inno-Migrator-2026!",
+    )
+    command = LocalInstall(
+        local=local, organization_timezone="America/Mexico_City",
+         admin={"email": "inno-lifecycle@example.invalid",
+             "display_name": "Synthetic Inno lifecycle",
+               "password": "Synthetic-Inno-Administrator-2026!", "role": "admin",
+               "reason": "Explicit disposable installer lifecycle"},
+    )
+    process = None
+    try:
+        setup.pair()
+        request = SimpleNamespace(state=SimpleNamespace(request_id=str(uuid4())))
+        setup.install_local(command, request)
+        preserved = {path: path.read_bytes() for directory in (
+            base / "vault", base / "desktop-installation/tls",
+        ) for path in directory.rglob("*") if path.is_file()}
+        preserved[state / "bootstrap.dpapi"] = (state / "bootstrap.dpapi").read_bytes()
+        preserved[state / "sealed.json"] = (state / "sealed.json").read_bytes()
+        credentials = {
+            "operator": "Synthetic Inno lifecycle", "restore_admin_role": "postgres",
+            "restore_admin_password": local.postgres_password.get_secret_value(),
+            "runtime_password": local.runtime_password.get_secret_value(),
+            "migrator_password": local.migrator_password.get_secret_value(),
+        }
+        for index, installer in enumerate(installers[1:]):
+            runtime_log = work / (installer.parent.name + "-runtime.log")
+            with runtime_log.open("wb") as output:
+                process = subprocess.Popen(
+                    [str(programs / "python/python.exe"), "-I", "-B",
+                     str(programs / "desktop/runtime_host.py"), "--config", str(config_path)],
+                    stdin=subprocess.PIPE, stdout=output, stderr=output,
+                    env=desktop.runtime_environment(),
+                )
+            deadline = time.monotonic() + 120
+            while (process.poll() is None and time.monotonic() < deadline
+                   and '"event": "ready"' not in runtime_log.read_text(errors="replace")
+                   and '"event":"ready"' not in runtime_log.read_text(errors="replace")):
+                threading.Event().wait(0.05)
+            assert process.poll() is None, "Isolated runtime failed; inspect temporary log"
+            instance = (
+                desktop.SingleInstance(base / "desktop/instance.json") if index == 0 else None
+            )
+            stopped_cooperatively = threading.Event()
+            if instance is not None:
+                instance.state_provider = lambda: "RUNNING"
+                assert instance.acquire()
+                host = process
+
+                def respond_to_stop(channel=instance, child=host, done=stopped_cooperatively):
+                    try:
+                        if channel.requests.get(timeout=900) == "stop":
+                            child.stdin.write(b"STOP\n")
+                            child.stdin.flush()
+                            done.set()
+                    except (OSError, desktop.queue.Empty):
+                        return
+
+                threading.Thread(target=respond_to_stop, daemon=True).start()
+            try:
+                install(installer)
+                if instance is not None:
+                    assert stopped_cooperatively.is_set()
+            finally:
+                if instance is not None:
+                    instance.close()
+            assert process.wait(timeout=20) == 0
+            process = None
+            assert {path: path.read_bytes() for path in preserved} == preserved
+            plan = managed.plan_transition(programs, base, config_path)
+            assert plan is not None and plan["sealed"]
+            plan["verified_reopening"] = managed.perform_upgrade(plan, dict(credentials))
+            managed.commit_transition(plan)
+            assert managed.plan_transition(programs, base, config_path) is None
+            assert {path: path.read_bytes() for path in preserved} == preserved
+        install(installers[-1])
+        assert managed.plan_transition(programs, base, config_path) is None
+        uninstaller = next(programs.glob("unins*.exe"))
+        result = subprocess.run(
+            [str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], timeout=180,
+        )
+        assert result.returncode == 0
+        assert {path: path.read_bytes() for path in preserved} == preserved
+        assert not (state / "postgres-data/postmaster.pid").exists()
+        install(installers[-1])
+        assert managed.plan_transition(programs, base, config_path) is None
+        assert {path: path.read_bytes() for path in preserved} == preserved
+    finally:
+        if process is not None and process.poll() is None:
+            installer_maintenance.stop_owned_python(process.pid, base, programs)
+            process.wait(timeout=20)
+        installer_maintenance.stop_owned_postgres(base, programs)
+        for uninstaller in programs.glob("unins*.exe"):
+            subprocess.run([str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+                           timeout=180, check=True)
 
 
 def test_fixed_path_uses_saved_previous_version_and_requires_upgrade(
@@ -2589,16 +3314,78 @@ def test_fixed_path_uses_saved_previous_version_and_requires_upgrade(
     assert plan is not None and plan["sealed"] and plan["version"] == "1.2.0rc5"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Native Inno mutex regression")
+def test_inno_mutex_accepts_observers_but_blocks_an_owned_reservation(tmp_path):
+    import ctypes
+    import os
+    import subprocess
+    import threading
+    from ctypes import wintypes
+    from uuid import uuid4
+
+    source = (
+        Path(__file__).resolve().parents[2] / "desktop/installer/ocote-desktop.iss"
+    ).read_text()
+    code = source[source.index("var\n  InstallerMutex:"):source.index("function RunMaintenance")]
+    name = "Local\\OCOTE-Mutex-Regression-" + uuid4().hex
+    code = code.replace("Local\\OCOTE-Desktop-Installer", name)
+    script = tmp_path / "mutex.iss"
+    script.write_text(
+        "[Setup]\nAppId=OCOTE.Mutex.Regression\nAppName=OCOTE mutex regression\n"
+        "AppVersion=0.0.0\nDefaultDirName={tmp}\\ocote-mutex-regression\n"
+        "CreateAppDir=no\nUninstallable=no\nPrivilegesRequired=lowest\n"
+        "OutputBaseFilename=mutex\n[Code]\n" + code +
+        "function InitializeSetup: Boolean;\nbegin Result := AcquireInstallerMutex; end;\n"
+        "procedure DeinitializeSetup;\nbegin if InstallerMutex <> 0 then begin "
+        "ReleaseMutex(InstallerMutex); CloseHandle(InstallerMutex); end; end;\n"
+    )
+    compiler = Path(os.environ.get("OCOTE_ISCC", str(
+        Path(os.environ["LOCALAPPDATA"]) / "Programs/Inno Setup 7/ISCC.exe",
+    )))
+    result = subprocess.run([str(compiler), "/Qp", "/O" + str(tmp_path), str(script)],
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    kernel.ReleaseMutex.argtypes = [ctypes.c_void_p]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel.CreateMutexW(None, False, name)
+    assert handle
+    try:
+        command = [str(tmp_path / "mutex.exe"), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]
+        assert subprocess.run(command, timeout=60).returncode == 0
+        assert kernel.WaitForSingleObject(handle, 0) in {0, 128}
+        try:
+            assert subprocess.run(command, timeout=60).returncode == 1
+        finally:
+            assert kernel.ReleaseMutex(handle)
+        assert subprocess.run(command, timeout=60).returncode == 0
+        acquired = []
+
+        def own_and_abandon():
+            acquired.append(kernel.WaitForSingleObject(handle, 0))
+
+        owner = threading.Thread(target=own_and_abandon)
+        owner.start()
+        owner.join(timeout=5)
+        assert not owner.is_alive() and acquired == [0]
+        assert subprocess.run(command, timeout=60).returncode == 0
+    finally:
+        kernel.CloseHandle(handle)
+
+
 def test_new_inno_blocks_processes_and_keeps_shortcuts_versioned():
     source = (
         Path(__file__).resolve().parents[2] / "desktop/installer/ocote-desktop.iss"
     ).read_text()
     assert "function InitializeSetup" in source and "function InitializeUninstall" in source
-    assert "function PrepareToInstall" in source and "Win32_Process" in source
-    assert "AppId=OCOTE.Desktop\n" in source
+    assert "function PrepareToInstall" in source and "Win32_Process" not in source
+    assert "AppId={#DesktopAppId}\n" in source and '#define DesktopAppId "OCOTE.Desktop"' in source
     assert "OCOTE-Desktop-Installer" in source and "DeinitializeUninstall" in source
     assert '{autodesktop}\\OCOTE"' in source
-    assert "DefaultDirName={localappdata}\\Programs\\OCOTE Desktop\n" in source
+    assert "DefaultDirName={#ProfileRoot}\\Programs\\OCOTE Desktop\n" in source
     assert "CurUninstallStepChanged" in source and "--clean" in source
     assert "[UninstallDelete]" not in source
 

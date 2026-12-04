@@ -320,13 +320,27 @@ def test_prepare_to_install_uses_new_temporary_helper_not_legacy_apps(
     maintenance.main()
     assert not (programs / "1.2.0-rc5").exists()
     assert not (programs / "1.2.0-rc6").exists()
-    assert order.count("uninstall") == 2
+    assert order.count("uninstall") == 0
     if not active:
         assert order[0] == "pg_stop"
     else:
         assert order[0] == "STOP"
-    assert all("/VERYSILENT" in call.args[0] for call in uninstall.call_args_list)
+    uninstall.assert_not_called()
     assert os.environ["LOCALAPPDATA"] == str(base)
+
+
+def test_working_tree_pilot_keeps_source_fingerprint_gate(release_tools, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(release_tools, "WORKING_TREE_PROOF", "approved-synthetic-source")
+    monkeypatch.setattr(release_tools, "working_tree_proof", lambda: "approved-synthetic-source")
+    monkeypatch.setattr(release_tools, "execute", lambda arguments, **_kwargs: SimpleNamespace(
+        stdout=" M desktop/launcher.py\n" if "status" in arguments else "synthetic-head",
+    ))
+    assert release_tools.git_clean() == "synthetic-head"
+    monkeypatch.setattr(release_tools, "working_tree_proof", lambda: "changed-source")
+    with pytest.raises(release_tools.GitStateError, match="fuentes cambiaron"):
+        release_tools.git_clean("payload", expected_commit="synthetic-head")
 
 
 def test_render_checks_python_before_decoding_the_payload(release_tools, tmp_path):

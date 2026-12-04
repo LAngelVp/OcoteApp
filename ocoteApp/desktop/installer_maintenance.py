@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -20,6 +21,110 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 bootstrap = importlib.import_module("bootstrap")
 DesktopError = importlib.import_module("launcher").DesktopError
+
+
+@contextmanager
+def process_handle(pid):
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    handle = kernel.OpenProcess(0x1000 | 0x100000 | 1, False, pid)
+    if not handle:
+        if ctypes.get_last_error() == 87:
+            yield kernel, None
+            return
+        raise DesktopError("PROCESS_CHECK_FAILED", "No se pudo verificar PID " + str(pid))
+    try:
+        yield kernel, handle
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def process_details(kernel, handle):
+    from ctypes import wintypes
+
+    pointer = ctypes.c_void_p
+    kernel.QueryFullProcessImageNameW.argtypes = [pointer, wintypes.DWORD, wintypes.LPWSTR,
+                                                ctypes.POINTER(wintypes.DWORD)]
+    image, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
+    if not kernel.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(size)):
+        raise DesktopError("PROCESS_CHECK_FAILED", "No se pudo identificar el ejecutable.")
+    native = ctypes.WinDLL("ntdll")
+    native.NtQueryInformationProcess.argtypes = [pointer, ctypes.c_int, pointer, wintypes.ULONG,
+                                               ctypes.POINTER(wintypes.ULONG)]
+    native.NtQueryInformationProcess.restype = ctypes.c_long
+
+    class UnicodeString(ctypes.Structure):
+        _fields_ = [("length", wintypes.USHORT), ("maximum", wintypes.USHORT), ("buffer", pointer)]
+
+    length = wintypes.ULONG()
+    native.NtQueryInformationProcess(handle, 60, None, 0, ctypes.byref(length))
+    if not ctypes.sizeof(UnicodeString) <= length.value <= 1048576:
+        raise DesktopError("PROCESS_CHECK_FAILED", "Comando no verificable.")
+    buffer = ctypes.create_string_buffer(length.value)
+    if native.NtQueryInformationProcess(handle, 60, buffer, length.value, None):
+        raise DesktopError("PROCESS_CHECK_FAILED", "Comando no disponible.")
+    command = UnicodeString.from_buffer(buffer)
+    if (not command.buffer or command.length % 2
+            or not ctypes.addressof(buffer) <= command.buffer
+            or command.buffer + command.length > ctypes.addressof(buffer) + len(buffer)):
+        raise DesktopError("PROCESS_CHECK_FAILED", "Comando fuera de limites.")
+    shell = ctypes.WinDLL("shell32")
+    shell.CommandLineToArgvW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+    shell.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+    kernel.LocalFree.argtypes = [pointer]
+    count = ctypes.c_int()
+    arguments = shell.CommandLineToArgvW(
+        ctypes.wstring_at(command.buffer, command.length // 2), ctypes.byref(count)
+    )
+    if not arguments:
+        raise DesktopError("PROCESS_CHECK_FAILED", "Comando no interpretable.")
+    try:
+        return Path(image.value).absolute(), [arguments[index] for index in range(count.value)]
+    finally:
+        kernel.LocalFree(ctypes.cast(arguments, pointer))
+
+
+def owned_python(image, arguments, base, programs):
+    if image.name.lower() not in {"python.exe", "pythonw.exe"}:
+        return False
+    if not (image.is_relative_to(programs) or image.is_relative_to(base / "versions")):
+        return False
+    for argument in arguments[1:]:
+        if argument in {"-c", "-m"}:
+            return False
+        if argument.startswith("-"):
+            continue
+        script = Path(argument)
+        return (script.is_absolute() and ".." not in script.parts
+                and script.name in {
+                    "ocote_desktop.pyw", "runtime_host.py", "installer_maintenance.py",
+                }
+                and (script.is_relative_to(programs / "desktop")
+                     or script.is_relative_to(base / "versions")))
+    return False
+
+
+def stop_owned_python(pid, base, programs):
+    with process_handle(pid) as (kernel, handle):
+        if handle is None or kernel.WaitForSingleObject(handle, 0) == 0:
+            return
+        image, arguments = process_details(kernel, handle)
+        if not owned_python(image, arguments, base, programs):
+            raise DesktopError("PROCESS_IDENTITY_REJECTED", "Python no pertenece al launcher: PID "
+                               + str(pid))
+        if any(argument in {"--upgrade", "--reopen"} for argument in arguments):
+            raise DesktopError(
+                "UPDATE_IN_PROGRESS", "Actualizacion SQL en curso; no se termina su proceso. "
+                "Conserva el estado y espera su cierre o recuperacion verificada.",
+            )
+        kernel.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        if not kernel.TerminateProcess(handle, 0) or kernel.WaitForSingleObject(handle, 10000) != 0:
+            raise DesktopError("PROCESS_STOP_PENDING", "Python propio no termino: PID " + str(pid))
 
 
 def process_image(pid):
@@ -32,6 +137,7 @@ def process_image(pid):
     kernel.QueryFullProcessImageNameW.argtypes = [pointer, wintypes.DWORD, wintypes.LPWSTR,
                                                 ctypes.POINTER(wintypes.DWORD)]
     kernel.CloseHandle.argtypes = [pointer]
+    kernel.WaitForSingleObject.argtypes = [pointer, wintypes.DWORD]
     handle = kernel.OpenProcess(0x1000, False, pid)
     if not handle:
         raise DesktopError("PG_IDENTITY_REJECTED", "PostgreSQL no es verificable; no se borro PID.")
@@ -65,6 +171,7 @@ def managed_processes(base, programs):
     kernel.QueryFullProcessImageNameW.argtypes = [pointer, wintypes.DWORD, wintypes.LPWSTR,
                                                 ctypes.POINTER(wintypes.DWORD)]
     kernel.CloseHandle.argtypes = [pointer]
+    kernel.WaitForSingleObject.argtypes = [pointer, wintypes.DWORD]
     snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
     if snapshot in {None, pointer(-1).value}:
         raise DesktopError("PROCESS_CHECK_FAILED", "No se pudieron verificar procesos.")
@@ -75,14 +182,18 @@ def managed_processes(base, programs):
         while available:
             if (entry.name.lower() in {"python.exe", "pythonw.exe", "postgres.exe"}
                     and entry.pid not in {os.getpid(), os.getppid()}):
-                handle = kernel.OpenProcess(0x1000, False, entry.pid)
+                handle = kernel.OpenProcess(0x1000 | 0x100000, False, entry.pid)
                 if not handle:
-                    raise DesktopError("PROCESS_CHECK_FAILED", "Proceso no verificable: "
-                                       + entry.name + " PID " + str(entry.pid))
+                    available = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+                    continue
                 try:
                     image, size = ctypes.create_unicode_buffer(32768), wintypes.DWORD(32768)
                     if not kernel.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(size)):
-                        raise DesktopError("PROCESS_CHECK_FAILED", "No se pudo identificar el PID.")
+                        if kernel.WaitForSingleObject(handle, 0) == 0:
+                            available = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+                            continue
+                        raise DesktopError("PROCESS_CHECK_FAILED", "No se pudo identificar PID "
+                                           + str(entry.pid))
                     path = Path(image.value).absolute()
                     if path.is_relative_to(programs) or path.is_relative_to(base / "versions"):
                         result.append((entry.pid, entry.name))
@@ -99,32 +210,36 @@ def request_launcher_stop(base):
     if not record.is_file():
         return False
     bootstrap.plain_path(record.absolute())
-    value = json.loads(record.read_text(encoding="utf-8"))
+    try:
+        value = json.loads(record.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return False
+    if not isinstance(value, dict):
+        return False
     if type(value.get("port")) is not int or not 1 <= value["port"] <= 65535:
-        raise DesktopError("IPC_INVALID", "El registro de cierre no es valido.")
+        return False
     token = value.get("token")
     if not isinstance(token, str) or not 32 <= len(token) <= 128:
-        raise DesktopError("IPC_INVALID", "Falta autorizacion local de cierre.")
+        return False
     try:
         with socket.create_connection(("127.0.0.1", value["port"]), timeout=2) as connection:
             connection.settimeout(2)
             connection.sendall((token + " STOP\n").encode("ascii"))
             reply = json.loads(connection.recv(512))
-            if reply.get("state") not in {"RUNNING", "CLOSING", "STOP_PENDING", "STOPPED"}:
-                raise DesktopError("IPC_INVALID", "El launcher no confirmo cierre.")
+            if not isinstance(reply, dict) or reply.get("state") not in {
+                "STARTING", "RUNNING", "CLOSING", "STOP_PENDING", "STOPPED"
+            }:
+                return False
         return True
-    except ConnectionRefusedError:
+    except (OSError, ValueError, UnicodeError):
         return False
 
 
 def stop_owned_postgres(base, programs, support=None):
-    from runtime_host import OwnedPostgres
-
     config_path = base / "desktop-config.json"
     config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.is_file() else {}
     if config.get("mode") == "remote":
         return
-    local = config.get("local", {})
     state = base / "desktop-installation/state"
     metadata = state / "portable-postgres.json"
     candidates = []
@@ -133,7 +248,7 @@ def stop_owned_postgres(base, programs, support=None):
         candidates.append(Path(value["data_directory"]))
     candidates.extend([state / "postgres-data", base / "desktop-installation/postgres-data"])
     for data in dict.fromkeys(candidates):
-        bootstrap.plain_path(data.absolute())
+        data = bootstrap.plain_path(data.absolute())
         if not data.is_relative_to(base / "desktop-installation"):
             raise DesktopError("PG_IDENTITY_REJECTED", "PGDATA no pertenece a OCOTE.")
         pid_file = data / "postmaster.pid"
@@ -142,24 +257,50 @@ def stop_owned_postgres(base, programs, support=None):
         lines = pid_file.read_text().splitlines()
         if len(lines) < 4 or Path(lines[1]).resolve() != data.resolve():
             raise DesktopError("PG_IDENTITY_REJECTED", "No se pudo confirmar PGDATA.")
-        binaries = []
-        if local.get("release_directory"):
-            binaries.append(Path(local["release_directory"]) / "postgres")
-        binaries.extend(path.parent.parent for path in programs.rglob("pg_ctl.exe"))
-        if support is not None:
-            binaries.append(support / "postgres")
-        selected = next((path for path in binaries if (path / "bin/pg_ctl.exe").is_file()), None)
-        if selected is None:
-            raise DesktopError("PG_BINARY_MISSING", "Falta pg_ctl aprobado para cerrar PostgreSQL.")
-        image = process_image(int(lines[0]))
-        if (image.name.lower() != "postgres.exe" or not (
-            image.is_relative_to(programs) or image.is_relative_to(base / "versions")
-        )):
-            raise DesktopError("PG_IDENTITY_REJECTED", "PostgreSQL no pertenece a OCOTE.")
-        owner = OwnedPostgres()
-        owner.record = (data.parent, {"data_directory": str(data), "port": int(lines[3])},
-                        image.parent.parent, int(lines[0]), lines[2])
-        owner.close(timeout=15, stop_binary=selected / "bin/pg_ctl.exe")
+        with process_handle(int(lines[0])) as (kernel, handle):
+            if handle is None or kernel.WaitForSingleObject(handle, 0) == 0:
+                continue
+            image, arguments = process_details(kernel, handle)
+            if (image.name.lower() != "postgres.exe" or not (
+                image.is_relative_to(programs) or image.is_relative_to(base / "versions")
+            )):
+                raise DesktopError("PG_IDENTITY_REJECTED", "PostgreSQL no pertenece a OCOTE.")
+            binaries = [image.parent.parent]
+            if support is not None:
+                binaries.insert(0, support / "postgres")
+            selected = next(
+                (path for path in binaries if (path / "bin/pg_ctl.exe").is_file()), None,
+            )
+            if selected is None:
+                raise DesktopError(
+                    "PG_BINARY_MISSING", "Falta pg_ctl aprobado para cerrar PostgreSQL.",
+                )
+            bootstrap.plain_path(selected.absolute())
+            if not any(
+                value == "-D" and index + 1 < len(arguments)
+                and Path(arguments[index + 1]).absolute() == data.absolute()
+                for index, value in enumerate(arguments)
+            ):
+                raise DesktopError("PG_IDENTITY_REJECTED", "El comando no coincide con PGDATA.")
+            for mode in ("fast", "immediate"):
+                if kernel.WaitForSingleObject(handle, 0) == 0:
+                    break
+                if pid_file.read_text().splitlines() != lines:
+                    raise DesktopError("PG_IDENTITY_REJECTED", "PostgreSQL cambio de identidad.")
+                try:
+                    result = subprocess.run(
+                        [str(selected / "bin/pg_ctl.exe"), "-D", str(data), "-m", mode,
+                         "-w", "-t", "15", "stop"],
+                        stdin=subprocess.DEVNULL, capture_output=True, timeout=20,
+                        env=importlib.import_module("launcher").runtime_environment(),
+                        creationflags=subprocess.CREATE_NO_WINDOW,
+                    )
+                except subprocess.TimeoutExpired:
+                    continue
+                if result.returncode == 0 or kernel.WaitForSingleObject(handle, 0) == 0:
+                    break
+            else:
+                raise DesktopError("PG_STOP_PENDING", "PostgreSQL propio no confirmo cierre.")
 
 
 def stop_running(base, programs, support=None):
@@ -170,6 +311,9 @@ def stop_running(base, programs, support=None):
         if not managed_processes(base, programs):
             return
         waiting.wait(0.2)
+    for pid, name in managed_processes(base, programs):
+        if name.lower() in {"python.exe", "pythonw.exe"}:
+            stop_owned_python(pid, base, programs)
     stop_owned_postgres(base, programs, support)
     blockers = managed_processes(base, programs)
     if blockers:
@@ -264,22 +408,21 @@ def clean_profile(base):
     return archive
 
 
-def uninstall_previous(base, programs):
-    folders = [programs] + [path for path in programs.iterdir()
-                            if path.is_dir() and re.fullmatch(r"1\.2\.0-.*", path.name)]
+def uninstall_previous(base, programs, *, clean_shortcuts=True):
+    folders = [path for path in programs.iterdir()
+               if path.is_dir() and re.fullmatch(r"1\.2\.0-.*", path.name)]
     for folder in folders:
         bootstrap.plain_path(folder.absolute())
         if any(path.is_symlink() or path.is_junction() for path in folder.rglob("*")):
             raise DesktopError("LEGACY_LINK_FOUND", "Enlaces inesperados; no se desinstalo.")
         if any(folder.rglob("PG_VERSION")):
             raise DesktopError("LEGACY_DATA_FOUND", "Datos en binarios; no se desinstalo.")
-        for uninstaller in sorted(folder.glob("unins*.exe")):
-            subprocess.run([str(uninstaller), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
-                           check=True, creationflags=subprocess.CREATE_NO_WINDOW)
-        if folder != programs and folder.exists():
+        if folder.exists():
             if any(folder.rglob("PG_VERSION")):
                 raise DesktopError("LEGACY_DATA_FOUND", "Datos en carpeta legada; no se elimino.")
             shutil.rmtree(folder)
+    if not clean_shortcuts:
+        return
     links = [known_folder("b4bfcc3a-db2c-424c-b029-7fe99a87c641"),
              known_folder("a77f5d77-2e2b-44c3-a6a2-aba601054a51")]
     for root in links:
@@ -296,41 +439,64 @@ def uninstall_previous(base, programs):
                     folder.rmdir()
 
 
+def maintenance_step(stage, action):
+    try:
+        return action()
+    except Exception as error:
+        error.stage = stage
+        raise
+
+
+def maintenance_failure(error):
+    messages = {
+        "DESKTOP_PRIVATE_DIRECTORY_REJECTED": "La ACL privada o el propietario no son validos.",
+        "DESKTOP_PATH_REJECTED": "Ruta no absoluta o con enlaces; no se reemplazo la instalacion.",
+        "DESKTOP_REPOSITORY_REJECTED": "La ruta de instalacion esta dentro de un repositorio.",
+    }
+    code = getattr(error, "code", None)
+    if code is None:
+        code = str(error) if str(error) in messages else "INSTALLER_MAINTENANCE_FAILED"
+    detail = (error.message if isinstance(error, DesktopError) else messages.get(
+        code, "Fallo " + type(error).__name__ + "; conserva los datos y revisa esta etapa.",
+    ))
+    return getattr(error, "stage", "ARGUMENTS") + ":" + code + ": " + detail
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", choices=["prepare", "stop-running", "uninstall"])
     parser.add_argument("--clean", action="store_true")
     parser.add_argument("--payload", type=Path)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--profile-root", type=Path)
+    parser.add_argument("--isolated-profile", action="store_true")
     arguments = parser.parse_args()
+    if arguments.profile_root is not None:
+        os.environ["LOCALAPPDATA"] = str(bootstrap.plain_path(arguments.profile_root.absolute()))
     base = Path(os.environ["LOCALAPPDATA"]) / "OCOTE"
     programs = Path(os.environ["LOCALAPPDATA"]) / "Programs/OCOTE Desktop"
     bootstrap.normal_directory(base)
     bootstrap.normal_directory(programs)
-    bootstrap.normalize_profile(base)
+    if arguments.action == "prepare":
+        maintenance_step("PROFILE_ACL", lambda: bootstrap.normalize_profile(base))
     support = None
     if arguments.payload is not None:
         payload = bootstrap.plain_path(arguments.payload.absolute())
-        support = bootstrap.prepare_release(
+        support = maintenance_step("NEW_PACKAGE_VERIFY", lambda: bootstrap.prepare_release(
             payload / "delivery/release.zip", payload / "delivery/release.zip.sig",
             payload / "delivery/public.pem", payload / "support",
-        )
+        ))
         sys.path.insert(0, str(support / "backend"))
-    elif (base / "desktop-config.json").is_file():
-        from launcher import load_config
-        from runtime_host import verify_release
-
-        config = load_config(base / "desktop-config.json")
-        if config.mode == "local":
-            release, _identity = verify_release(config)
-            sys.path.insert(0, str(release / "backend"))
+    maintenance_step("STOP_PROCESSES", lambda: stop_running(base, programs, support))
     if arguments.action == "prepare":
-        preserve_binding(base, arguments.payload)
-    stop_running(base, programs, support)
-    if arguments.action == "prepare":
-        uninstall_previous(base, programs)
+        maintenance_step("PREVIOUS_BINDING", lambda: preserve_binding(base, arguments.payload))
+        maintenance_step("LEGACY_BINARIES", lambda: uninstall_previous(
+            base, programs, clean_shortcuts=not arguments.isolated_profile,
+        ))
         if arguments.clean:
-            print("Respaldo de instalacion limpia:", clean_profile(base))
+            print("Respaldo de instalacion limpia:", maintenance_step(
+                "CLEAN_PROFILE_BACKUP", lambda: clean_profile(base),
+            ))
 
 
 def write_report(value):
@@ -350,8 +516,7 @@ if __name__ == "__main__":
         main()
         write_report("OK")
     except Exception as error:
-        message = (getattr(error, "code", "INSTALLER_MAINTENANCE_FAILED") + ": "
-                   + (error.message if isinstance(error, DesktopError) else "Operacion bloqueada."))
+        message = maintenance_failure(error)
         print(message)
         write_report(message)
         raise SystemExit(1) from None

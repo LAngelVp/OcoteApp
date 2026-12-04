@@ -327,6 +327,7 @@ def _windows_directory(path, create, *, repair=False):
 
     kernel.CreateDirectoryW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(Attributes)]
     token, descriptor, acl, acl_descriptor = pointer(), pointer(), pointer(), pointer()
+    owner = pointer()
     sid = wintypes.LPWSTR()
     if not security.OpenProcessToken(kernel.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
         raise ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
@@ -383,8 +384,8 @@ def _windows_directory(path, create, *, repair=False):
             security.GetNamedSecurityInfoW(
                 str(path),
                 1,
-                4,
-                None,
+                5,
+                ctypes.byref(owner),
                 None,
                 ctypes.byref(acl),
                 None,
@@ -393,6 +394,15 @@ def _windows_directory(path, create, *, repair=False):
             or not acl.value
         ):
             raise ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
+        owner_sid = wintypes.LPWSTR()
+        if not owner.value or not security.ConvertSidToStringSidW(owner, ctypes.byref(owner_sid)):
+            raise ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
+        try:
+            allowed = {current_sid, "S-1-5-18", "S-1-5-32-544"}
+            if owner_sid.value == current_sid:
+                allowed.add("S-1-3-4")
+        finally:
+            kernel.LocalFree(ctypes.cast(owner_sid, pointer))
         for index in range(ctypes.c_ushort.from_address(acl.value + 4).value):
             entry, entry_sid = pointer(), wintypes.LPWSTR()
             if not security.GetAce(acl, index, ctypes.byref(entry)):
@@ -406,7 +416,7 @@ def _windows_directory(path, create, *, repair=False):
             ):
                 raise ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
             try:
-                if entry_sid.value not in {current_sid, "S-1-5-18", "S-1-5-32-544"}:
+                if entry_sid.value not in allowed:
                     raise ValueError("DESKTOP_PRIVATE_DIRECTORY_REJECTED")
             finally:
                 kernel.LocalFree(ctypes.cast(entry_sid, pointer))

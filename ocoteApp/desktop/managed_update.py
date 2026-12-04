@@ -307,6 +307,17 @@ def subprocess_cause(completed):
     return "UPGRADE_REQUIRED_FAILED"
 
 
+def update_code(error):
+    code = getattr(error, "code", None)
+    if code is None:
+        code = str(error)
+    if (isinstance(code, str) and len(code) <= 80 and code.isascii()
+            and code.startswith(("DESKTOP_", "DELIVERY_", "SETUP_", "POSTGRES_"))
+            and all(character == "_" or "A" <= character <= "Z" for character in code)):
+        return code
+    return "DESKTOP_UPDATE_FAILED"
+
+
 def perform_upgrade(plan, credentials):
     import subprocess
 
@@ -365,12 +376,9 @@ def perform_upgrade(plan, credentials):
         pending.rename(evidence / "desktop-update.completed.json")
         return reopened
     except Exception as error:
-        code = getattr(error, "code", "UPGRADE_REQUIRED_FAILED")
+        code = update_code(error)
         if isinstance(error, OSError):
             code = "DESKTOP_UPDATE_PROCESS_UNAVAILABLE"
-        if not isinstance(code, str) or code not in UPDATE_MESSAGES:
-            code = (subprocess_cause(completed) if completed is not None
-                    else "UPGRADE_REQUIRED_FAILED")
         early_causes = {
             "DESKTOP_RUNTIME_AUTH_REJECTED", "DESKTOP_MIGRATOR_AUTH_REJECTED",
             "DESKTOP_RESTORE_ADMIN_AUTH_REJECTED", "DESKTOP_SQL_AUTH_REJECTED",
@@ -404,7 +412,9 @@ def perform_upgrade(plan, credentials):
         if (retryable and owned_marker and pending.is_file()
                 and json.loads(pending.read_text(encoding="utf-8")) == document):
             pending.rename(evidence / "desktop-update.failed.json")
-        message = UPDATE_MESSAGES.get(code, "Actualizacion detenida.")
+        message = UPDATE_MESSAGES.get(
+            code, "Etapa " + phase + " rechazada: " + code + " (" + type(error).__name__ + ").",
+        )
         message += (" No se actualizo el origen; corrige el dato y vuelve a intentarlo. "
                     if retryable else " Conserva el estado; requiere recuperacion verificada. ")
         failure = DesktopError(code, message + "Recibo: " + str(evidence / "failure.json"))

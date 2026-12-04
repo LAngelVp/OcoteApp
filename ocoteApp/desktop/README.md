@@ -1,5 +1,132 @@
 # OCOTE Escritorio Para Windows
 
+## Ciclo Desktop Vigente (2026-12-04)
+
+### Candidato Y Alcance Actual
+
+**Entregable final rc23 construido y verificado.** Usar el instalador normal de
+~/OCOTE-Releases/v1.2.0-rc23/desktop; no los EXE sinteticos de los ensayos. Ed25519/SHA256
+y fuentes desktop confirmados independientemente. Huella del EXE:
+0e7d28955e52644351ea0be6719f37c6bf2d33c399319b4e91b009cbf0b8ac5f.
+Ciclo local completo y gates aprobados; referencias inferiores a pendiente/rc19/rc20/
+rc21/rc22 son historicas. Sin commit ni instalacion sobre datos del operador. Documentos
+finales posteriores al build se conservan separados de la evidencia firmada.
+
+Resultado final de pruebas: PG01033 aprobadas/111 omitidas/13 advertencias, Ruff y
+pip check aprobados, ciclo Inno completo aprobado y0 procesos propios en9 perfiles.
+El candidato final es rc23; versiones inferiores descritas aqui son historicas.
+Tras verificar el build rc23, abrir ~/OCOTE-Releases/v1.2.0-rc23/desktop/OCOTE-Setup.exe
+y elegir Actualizar conservando mis datos y configuracion actual. El asistente solicita
+operator/passwords runtime/migrador/administrador SQL en campos privados, no por chat.
+La instalacion sobre el perfil del operador no se ejecuto en estos ensayos aislados.
+Firma desprendida Ed25519 no es Authenticode ni aprobacion productiva; estado corrupto,
+ACL ajena o una actualizacion SQL activa siguen bloqueados por seguridad.
+
+Para compilar otra entrega despues de rc23, usar otra version no existente:
+
+```bash
+bash packaging/build-desktop.sh v1.2.0-rc24 --working-tree-pilot
+```
+
+El ciclo Inno completo ya aprobo:1 prueba/0 fallas/0 errores/0 omitidas en3918.27s,
+con instalacion limpia, rc13->rc14->rc15, IPC/host sin launcher, restores cifrados,
+preservacion/reapertura, reparacion, desinstalacion y reinstalacion conservando datos.
+JUnit: OCOTE-Releases/desktop-lifecycle-mutex-final.xml. No se uso el perfil del operador.
+Las protecciones focales de PGDATA ajeno y upgrade SQL activo tambien estan aprobadas.
+rc22 fue rechazado por huella cambiante antes de compilar, no se recomienda ni se
+sobrescribe. Candidato final nuevo rc23 en construccion; referencias rc19/rc20/rc21
+inferiores son evidencia historica. No modificar fuentes/tareas mientras construye.
+
+rc20 esta construido en ~/OCOTE-Releases/v1.2.0-rc20/desktop. Incluye la reserva Inno
+por propiedad real, no por existencia del mutex: observadores y abandono no bloquean;
+otro propietario activo si. Prueba Inno minima nativa y25 regresiones installer aprobadas.
+rc19 fallo ese gate y no se recomienda sobre datos del operador. El JUnit del ciclo
+definitivo sigue pendiente en OCOTE-Releases/desktop-lifecycle-mutex-final.xml; no afirmar
+cierre completo ni instalar sobre datos reales por el solo EXE. Firma Ed25519 desprendida
+no equivale a Authenticode o homologacion productiva. Este cierre documental posterior
+no modifica el ZIP, EXE, proof o firma ya construidos.
+
+| Archivo                                                                                | Cambio de esta pasada                                                                                                                             |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [bootstrap.py](bootstrap.py)                                                           | OWNER RIGHTS solo con propietario igual al usuario actual; Everyone sigue rechazado.                                                              |
+| [installer_maintenance.py](installer_maintenance.py)                                   | Cierre sin comparar ZIP nuevo con release viejo; Win32 con handles estables/PGDATA, carrera de salida, fases y errores seguros; sin hooks viejos. |
+| [installer/ocote-desktop.iss](installer/ocote-desktop.iss)                             | Reserva real/liberacion del mutex, soporte temporal autocontenido, mensajes silenciosos suprimibles y raiz/AppId de ensayo aislados.              |
+| [managed_update.py](managed_update.py)                                                 | Preservar codigo/etapa, evidencia de fallos y reintentos solo previos al origen; mantenimiento posterior intacto.                                 |
+| [../backend/tools/delivery_desktop.py](../backend/tools/delivery_desktop.py)           | Administrador separado validado solo para restore UUID; no elevar migrador ni usar admin en runtime.                                              |
+| [../backend/tools/delivery_upgrade.py](../backend/tools/delivery_upgrade.py)           | Codigos nativos de restore, equivalencia0012 con catalogo/predicados READ ONLY/ROLLBACK y transacciones Alembic correctas.                        |
+| [../backend/tests/test_desktop_launcher.py](../backend/tests/test_desktop_launcher.py) | Regresiones, Python/pythonw y ACL reales, SQL portable/restore cifrado, ciclo Inno y reserva nativa.                                              |
+| [../backend/tests/test_packaging.py](../backend/tests/test_packaging.py)               | Reemplazo sin hooks obsoletos y huella estable del build piloto.                                                                                  |
+| [../backend/tests/test_file_validation.py](../backend/tests/test_file_validation.py)   | Doble de orquestacion actualizado al limite de comparacion0012, sin omitir pruebas nativas.                                                       |
+| [../packaging/ocote_release_tools.py](../packaging/ocote_release_tools.py)             | --working-tree-pilot con huella estable/proof firmado; modo normal sigue exigiendo Git limpio.                                                    |
+
+launcher.py y runtime_host.py se inspeccionaron y conservaron: el cierre usa sus contratos
+existentes y el test usa runtime_environment como el launcher. Revisiones/scripts/logos/
+locks y el perfil del operador no se modificaron; no commit, reinicializacion ni restore
+del origen. AGENTS/acta47/contrato19/tareas y guias registran autoridad, evidencia y limites.
+
+Para otra compilacion usar una version nueva, por ejemplo:
+
+```bash
+bash packaging/build-desktop.sh v1.2.0-rc21 --working-tree-pilot
+```
+
+Conservar ZIP/SIG/publica/EXE/proof anteriores. Tras gate de ciclo aprobado, verificar
+firma/huella y abrir el instalador normal, elegir Actualizar conservando datos y completar
+las passwords correctas en el dialogo privado. No usar Limpia para eludir errores ni
+borrar mantenimiento, pendientes, PGDATA o config. Desinstalacion conserva datos y llaves.
+
+[Acta47](../docs/03-estado-actual-y-roadmap.md#47-ciclo-desktop-y-actualizaciones-sucesivas-2026-12-04)
+registra esta correccion. Cierre no compara ZIP nuevo con release antiguo ni invoca
+hooks viejos. IPC fallido permite terminar solo Python propio identificado por
+ejecutable/script y handle estable; PG usa pg_ctl fast, ultimo recurso immediate con
+identidad revalidada/WAL conservado. Ese ultimo modo necesita recuperacion al reiniciar;
+no matar postgres.exe por nombre ni borrar PID. OWNER RIGHTS exige propietario actual;
+Everyone sigue rechazado. Informes indican etapa/causa sin secretos.
+
+Conservar datos mantiene state/vault/instances/config/TLS. SQL exige preflight, respaldo
+cifrado/restaurado y reapertura. Password incorrecta previa al origen permite reintentar;
+pendiente desconocido/mantenimiento tras mutacion requiere recuperacion, no mover config.
+
+Desde Git Bash, usar version no existente y no editar fuentes durante el build:
+
+```bash
+bash packaging/build-desktop.sh v1.2.0-rc20 --working-tree-pilot
+```
+
+rc19 ya esta construido en ~/OCOTE-Releases/v1.2.0-rc19/desktop con EXE/firma/huella/proof;
+el comando anterior prepara una entrega nueva rc20, nunca sobrescribe rc19.
+Modo normal sin el flag mantiene Git limpio. Otra entrega necesita otra version;
+no sobrescribir un rc publicado. Tras verificar firma/huella, ejecutar OCOTE-Setup.exe,
+elegir **Actualizar conservando mis datos y configuracion actual**, abrir OCOTE y
+capturar operador/passwords runtime/migrador/administrador SQL en campos privados.
+No usar Limpia para resolver upgrades ni compartir passwords por chat. Procesos ajenos
+o identidades no verificables se conservan; no se garantiza ignorar bloqueos de seguridad.
+
+Repetir PG0 y ensayo SQL sin tocar el perfil actual:
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=0 PYTHONPATH=backend \
+  backend/.venv/Scripts/python.exe -m pytest -q backend/tests
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=0 OCOTE_RUN_DESKTOP_LIFECYCLE=1 PYTHONPATH=backend \
+  backend/.venv/Scripts/python.exe -m pytest -q backend/tests/test_desktop_launcher.py \
+  -k real_portable_install_preflight_restore_and_owned_stop
+```
+
+La tarea **OCOTE Desktop: ciclo Inno aislado** compila versiones sinteticas con otra
+raiz/AppId, sin accesos/GUI y con SQL propio de prueba; necesita insumos offline/ISCC/build
+Angular. Sus EXE no se usan sobre datos reales. PG0 1019/111 omitidas/13 advertencias y
+ensayo portable nativo aprobados; Inno completo aun en curso. Perfil del operador intacto.
+
+Actualizacion de gates: PG0 final1027/111 omitidas/13 advertencias y SQL completo de
+backup cifrado/restore autenticado/no-op/preservacion aprobados. Restore usa administrador
+solo en UUID aislada para conservar la propiedad de extensiones, sin elevar migrador.
+Comparacion0012 verifica estructura/predicados y mantiene seguridad; Alembic administra
+sus transacciones. rc16/rc17 anteriores no son el candidato corregido para el operador.
+
+El candidato rc19 incluye la carrera Win32 corregida: proceso salido durante snapshot
+no se toma por bloqueador vivo. PG0/Ruff/pip/Architect/build ISCC aprobados; ciclo Inno
+final aun pendiente de JUnit, no instalar sobre datos reales por el solo build.
+
 ## Actualizacion rc12 Y Recuperacion Del Intento Antiguo (2026-12-04)
 
 El rechazo del piloto fue autenticacion de `ocote_migrador` a las01:20:08.796 CST
@@ -29,34 +156,34 @@ Estos pasos son para el operador; no se ejecutaron sobre el perfil durante el di
 No aplicar a otro intento, ni quitar mantenimiento para desbloquear una release parcial.
 
 1. Cerrar OCOTE y el instalador, esperar cierre cooperativo completo y confirmar ausencia
-  de host/runtime/PostgreSQL propios y listeners de la instancia. No forzar procesos,
-  borrar PID ni ejecutar initdb. Hacer un respaldo completo en frio de
-  `%LOCALAPPDATA%\OCOTE` en una carpeta privada fuera de ese arbol, conservando ACL y
-  todos los datos/DPAPI/config/TLS. DPAPI requiere el mismo usuario y equipo; esta copia
-  no certifica restauracion en otro host. Sin respaldo verificado, detenerse.
+   de host/runtime/PostgreSQL propios y listeners de la instancia. No forzar procesos,
+   borrar PID ni ejecutar initdb. Hacer un respaldo completo en frio de
+   `%LOCALAPPDATA%\OCOTE` en una carpeta privada fuera de ese arbol, conservando ACL y
+   todos los datos/DPAPI/config/TLS. DPAPI requiere el mismo usuario y equipo; esta copia
+   no certifica restauracion en otro host. Sin respaldo verificado, detenerse.
 2. Bajo `%LOCALAPPDATA%\OCOTE\desktop-installation`, comprobar que
-  `desktop-update.pending.json` sigue indicando version `1.2.0rc12`, configuracion
-  `upgrade-config-8c94a6f2465d458695fde3439e5bc047.json` y evidencia
-  `upgrade-6b55ba147296409bae0524bb72f260e2`. La evidencia debe seguir vacia, sin
-  `complete.json` ni `reopen.json`; `state/maintenance.json`, `state/local-failure.json`
-  y `state/postgres-data/postmaster.pid` deben seguir ausentes.
+   `desktop-update.pending.json` sigue indicando version `1.2.0rc12`, configuracion
+   `upgrade-config-8c94a6f2465d458695fde3439e5bc047.json` y evidencia
+   `upgrade-6b55ba147296409bae0524bb72f260e2`. La evidencia debe seguir vacia, sin
+   `complete.json` ni `reopen.json`; `state/maintenance.json`, `state/local-failure.json`
+   y `state/postgres-data/postmaster.pid` deben seguir ausentes.
 3. Confirmar `state/sealed.json`: instancia `3fe1c418-4933-444c-ba76-7dc62ad86a6d`,
-  head `20261130_0012`; `desktop-binding.json` debe seguir en `1.2.0rc11`, artefacto
-  `81a263188f61ea4b7a6f976907dc7ce96637e21bdcfca83b5c7691c6c113c692`. Si cualquier
-  valor cambia o aparece mantenimiento/evidencia terminal, detenerse y revisar el nuevo
-  intento. No leer/bootstrappear DPAPI ni modificar configuracion, sellado o datos.
+   head `20261130_0012`; `desktop-binding.json` debe seguir en `1.2.0rc11`, artefacto
+   `81a263188f61ea4b7a6f976907dc7ce96637e21bdcfca83b5c7691c6c113c692`. Si cualquier
+   valor cambia o aparece mantenimiento/evidencia terminal, detenerse y revisar el nuevo
+   intento. No leer/bootstrappear DPAPI ni modificar configuracion, sellado o datos.
 4. Solo con esas comprobaciones y el rechazo temprano de migrador correlacionado,
-  renombrar **unicamente** `desktop-update.pending.json` a
-  `desktop-update.failed-6b55ba147296409bae0524bb72f260e2.json` en la misma carpeta.
-  Si el destino existe, detenerse. Conservar el directorio vacio y upgrade-config para
-  auditoria; no borrar ni mover state, TLS, datos PG, binding o configuracion.
+   renombrar **unicamente** `desktop-update.pending.json` a
+   `desktop-update.failed-6b55ba147296409bae0524bb72f260e2.json` en la misma carpeta.
+   Si el destino existe, detenerse. Conservar el directorio vacio y upgrade-config para
+   auditoria; no borrar ni mover state, TLS, datos PG, binding o configuracion.
 5. Preparar una version nueva firmada mediante [el pipeline existente](../packaging/README.md),
-  incorporando backend y desktop corregidos; no volver a publicar rc12 con otro hash.
-  Instalarla eligiendo **Actualizar conservando datos**, nunca **Limpia desde cero**.
-  Introducir operador, contrasenas runtime/migrador correctas y administrador SQL en
-  los campos privados. No enviarlas por chat ni conceder privilegios al migrador.
-  Si falla antes del origen por credenciales, consultar `failure.json` y corregirlas;
-  si hay mantenimiento/cleanup pendiente, conservar todo y usar recuperacion aprobada.
+   incorporando backend y desktop corregidos; no volver a publicar rc12 con otro hash.
+   Instalarla eligiendo **Actualizar conservando datos**, nunca **Limpia desde cero**.
+   Introducir operador, contrasenas runtime/migrador correctas y administrador SQL en
+   los campos privados. No enviarlas por chat ni conceder privilegios al migrador.
+   Si falla antes del origen por credenciales, consultar `failure.json` y corregirlas;
+   si hay mantenimiento/cleanup pendiente, conservar todo y usar recuperacion aprobada.
 
 Esta pasada no instalo un EXE, aplico SQL ni comparo filas del perfil. Los tests ejecutan
 archivos/ACL y un subproceso Python reales en temporales; PostgreSQL/upgrade/reopen usan
@@ -123,16 +250,16 @@ La ejecucion silenciosa evita consolas, no consentimiento. El instalador y la co
 
 ## Archivos
 
-| Archivo | Responsabilidad |
-| --- | --- |
-| [ocote_desktop.pyw](ocote_desktop.pyw) | Entrada de doble clic con pythonw y dialogo nativo ante fallo inicial. |
-| [bootstrap.py](bootstrap.py) | Inventario/firma antes de site/aplicacion, version privada, TLS y confianza CurrentUser consentida, nueve rutas atomicas. |
-| [launcher.py](launcher.py) | Configuracion, splash Tk, puerto/salud, navegador App, mutex/IPC y cierre del host propio. |
-| [runtime_host.py](runtime_host.py) | Verificacion Ed25519/arbol antes de importar el paquete, identidad sellada y cierre cooperativo de Uvicorn/PG propios. |
-| [assets/ocote.ico](assets/ocote.ico) | Icono derivado del logo oficial, sin modificar public/logos. |
-| [installer/prepare_payload.py](installer/prepare_payload.py) | Build offline desde runtime aprobado/wheels del lock, licencias/SBOM e inventario; no ejecuta instalacion de cliente. |
-| [installer/build_icon.py](installer/build_icon.py) | Deriva ICO usando Pillow ya presente en el entorno de build; el launcher no depende de Pillow. |
-| [installer/ocote-desktop.iss](installer/ocote-desktop.iss) | Plantilla Inno Setup con accesos OCOTE en Escritorio y Menu Inicio del usuario. |
+| Archivo                                                      | Responsabilidad                                                                                                           |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| [ocote_desktop.pyw](ocote_desktop.pyw)                       | Entrada de doble clic con pythonw y dialogo nativo ante fallo inicial.                                                    |
+| [bootstrap.py](bootstrap.py)                                 | Inventario/firma antes de site/aplicacion, version privada, TLS y confianza CurrentUser consentida, nueve rutas atomicas. |
+| [launcher.py](launcher.py)                                   | Configuracion, splash Tk, puerto/salud, navegador App, mutex/IPC y cierre del host propio.                                |
+| [runtime_host.py](runtime_host.py)                           | Verificacion Ed25519/arbol antes de importar el paquete, identidad sellada y cierre cooperativo de Uvicorn/PG propios.    |
+| [assets/ocote.ico](assets/ocote.ico)                         | Icono derivado del logo oficial, sin modificar public/logos.                                                              |
+| [installer/prepare_payload.py](installer/prepare_payload.py) | Build offline desde runtime aprobado/wheels del lock, licencias/SBOM e inventario; no ejecuta instalacion de cliente.     |
+| [installer/build_icon.py](installer/build_icon.py)           | Deriva ICO usando Pillow ya presente en el entorno de build; el launcher no depende de Pillow.                            |
+| [installer/ocote-desktop.iss](installer/ocote-desktop.iss)   | Plantilla Inno Setup con accesos OCOTE en Escritorio y Menu Inicio del usuario.                                           |
 
 ## Configuracion Del Usuario
 
@@ -286,15 +413,15 @@ Inno no estaba disponible durante la implementacion inicial2026-11-30; ahora est
 
 ## Errores Y Soporte
 
-| Situacion | Respuesta segura |
-| --- | --- |
-| Falta paquete/estado/Python del runtime | Preparar la instalacion y seleccionar rutas correctas; no ejecutar setup automaticamente sobre datos existentes. |
-| Puerto ocupado o identidad distinta | No se mata el listener. Elegir la instalacion/origen aprobado o usar Remote al servicio correcto. |
-| Error TLS | Preparar CA/certificado valido y origen sellado coincidente; no saltar validacion ni alterar AUTH_ORIGIN. |
-| Desktop ya abierto | El segundo acceso solicita foco; no crea otra API. Si esta cerrando, esperar antes de reintentar. |
-| PID PostgreSQL cambio | Se rechaza stop; conservar datos/PID/log y pedir diagnostico aprobado. |
-| Cierre pendiente | No forzar ni borrar PID. Revisar launcher.log y el estado del runtime con soporte. |
+| Situacion                                           | Respuesta segura                                                                                                                      |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Falta paquete/estado/Python del runtime             | Preparar la instalacion y seleccionar rutas correctas; no ejecutar setup automaticamente sobre datos existentes.                      |
+| Puerto ocupado o identidad distinta                 | No se mata el listener. Elegir la instalacion/origen aprobado o usar Remote al servicio correcto.                                     |
+| Error TLS                                           | Preparar CA/certificado valido y origen sellado coincidente; no saltar validacion ni alterar AUTH_ORIGIN.                             |
+| Desktop ya abierto                                  | El segundo acceso solicita foco; no crea otra API. Si esta cerrando, esperar antes de reintentar.                                     |
+| PID PostgreSQL cambio                               | Se rechaza stop; conservar datos/PID/log y pedir diagnostico aprobado.                                                                |
+| Cierre pendiente                                    | No forzar ni borrar PID. Revisar launcher.log y el estado del runtime con soporte.                                                    |
 | Estado parcial/mantenimiento/bootstrap interrumpido | Bloquea sin recrear carpetas/secretos. Conservar evidencia y seguir recuperacion aprobada, nunca borrar state para reabrir el Wizard. |
-| No aparece ventana App | Comprobar Edge/Chrome y cerrar una ventana OCOTE anterior del mismo perfil; no reutilizar el perfil del navegador personal. |
+| No aparece ventana App                              | Comprobar Edge/Chrome y cerrar una ventana OCOTE anterior del mismo perfil; no reutilizar el perfil del navegador personal.           |
 
 Los dialogos muestran codigo/circunstancia y ruta de log privado, nunca contrasenas o DSN. No compartir logs/perfiles completos sin el canal aprobado. El log de runtime es el desktop-runtime.log del estado sellado con la rotacion fija del lanzador de entrega.

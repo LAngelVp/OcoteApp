@@ -1,5 +1,30 @@
 # Empaquetado OCOTE
 
+**Entregable final local rc23:**
+[acta47](../docs/03-estado-actual-y-roadmap.md#47-ciclo-desktop-y-actualizaciones-sucesivas-2026-12-04)
+registra pipeline completo y verificacion independiente Ed25519/SHA256/fuentes. Salida
+OCOTE-Releases/v1.2.0-rc23/desktop, sin commit/publicacion/Authenticode. Ciclo Inno local
+aprobado y PG0 final1033/111 omitidas/13 advertencias/Ruff/pip en verde. Para otra entrega
+usar otra version no existente; no sobrescribir rc23 ni modificar fuentes durante build.
+Documentacion final posterior no altera ZIP, EXE, proof ni firmas aprobados.
+
+**Cierre local de ciclo:** Inno/SQL desechables aprobaron instalacion, dos upgrades,
+reparacion/desinstalacion/reinstalacion con preservacion y cero fallas; [acta47](../docs/03-estado-actual-y-roadmap.md#47-ciclo-desktop-y-actualizaciones-sucesivas-2026-12-04).
+rc22 fue rechazado por huella cambiante en payload y se conserva, no se sobrescribe.
+Usar candidato nuevo rc23 y no modificar fuentes/tareas/metadata mientras construye.
+No relajar Git/huella/proof/firma por ese fallo. Documentos de cierre posteriores se
+registran separados del artefacto aprobado, sin reescribir manifest o firmas.
+
+**Build Desktop sin commit autorizado (2026-12-04):**
+[acta47](../docs/03-estado-actual-y-roadmap.md#47-ciclo-desktop-y-actualizaciones-sucesivas-2026-12-04).
+bash packaging/build-desktop.sh VERSION_RC --working-tree-pilot admite solo piloto
+autorizado. Modo normal mantiene Git limpio. El piloto exige huella de fuentes estable
+por etapa, cache por esa huella y proof firmado que declara working-tree-pilot;
+HEAD sigue siendo referencia, no se afirma que incluya los cambios. No keygen/commit/push,
+cambio de pins ni sobrescritura. Helper temporal reducido conserva runtime instalado
+completo. LifecycleRoot/LifecycleId son solo para ensayo aislado sin accesos/GUI,
+nunca para entregar al operador. Ciclo Inno completo en curso, no aprobado por PG0.
+
 **Build fail-closed y firma EXE:** [acta44](../docs/03-estado-actual-y-roadmap.md#44-build-desktop-fail-closed-y-firma-del-instalador-2026-12-03).
 El cache IDE .sf no debe estar versionado. Git limpio/HEAD estable se comprueban por etapa;
 errores y failed.json identifican la etapa sin divulgar archivos. Desktop agrega
@@ -64,7 +89,7 @@ Desktop verifica los insumos, usa el ZIP firmado de la misma version/commit/ancl
 uno, prepara el payload y llama Inno Setup7 con Spanish.isl, DesktopVersion y OfflinePayload.
 OCOTE_ISCC permite indicar el compilador aprobado; OCOTE_OFFLINE_INPUTS elige otra carpeta
 de insumos. Guarda EXE/huella en version/desktop, sin instalar ni ejecutar el EXE. Mientras
-los insumos sean piloto, solo admite -rc*. Salidas/caches parciales no se sobrescriben.
+los insumos sean piloto, solo admite -rc\*. Salidas/caches parciales no se sobrescriben.
 
 No se crean commits, tags ni publicaciones. Una firma Windows posterior cambia el EXE:
 calcular y aprobar otra vez su huella final. Firma/redistribucion/piloto/operacion requieren

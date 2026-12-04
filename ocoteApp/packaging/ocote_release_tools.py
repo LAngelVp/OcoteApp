@@ -1,6 +1,7 @@
 import argparse
 import base64
 import ctypes
+import hashlib
 import importlib.util
 import json
 import os
@@ -306,6 +307,21 @@ def render_web(destination, public):
         ).encode("ascii"))
 
 
+WORKING_TREE_PROOF = None
+
+
+def working_tree_proof():
+    names = execute(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                     "--", "."], capture=True).stdout.split("\0")
+    files = {}
+    for name in sorted(set(names) - {""}):
+        path = ROOT / name
+        if path.is_symlink() or path.is_junction():
+            raise ValueError("El build piloto no admite enlaces en sus fuentes")
+        files[name] = bootstrap().digest(path) if path.is_file() else None
+    return hashlib.sha256(json.dumps(files, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 class GitStateError(ValueError):
     def __init__(self, stage, detail):
         self.stage = stage
@@ -315,7 +331,10 @@ class GitStateError(ValueError):
 def git_clean(stage="preflight", *, expected_commit=None):
     result = execute(["git", "status", "--porcelain", "--untracked-files=all", "--", "."],
                      capture=True)
-    if result.stdout.strip():
+    if WORKING_TREE_PROOF is not None:
+        if working_tree_proof() != WORKING_TREE_PROOF:
+            raise GitStateError(stage, "Las fuentes cambiaron durante el build piloto")
+    elif result.stdout.strip():
         raise GitStateError(stage, "Git en ocoteApp debe estar limpio; entradas pendientes: "
                             + str(len(result.stdout.splitlines())))
     commit = execute(["git", "rev-parse", "HEAD"], capture=True).stdout.strip()
@@ -391,9 +410,11 @@ def artifact_inputs(version, public, private, commit):
         artifact = directory / name
         if artifact.exists():
             receipt = cache / "source.json"
-            if not receipt.is_file() or json.loads(receipt.read_text(encoding="utf-8")) != {
-                "commit": commit, "key_id": key_fingerprint(public),
-            }:
+            expected_source = {"commit": commit, "key_id": key_fingerprint(public)}
+            if WORKING_TREE_PROOF is not None:
+                expected_source["working_tree_sha256"] = WORKING_TREE_PROOF
+            if (not receipt.is_file()
+                    or json.loads(receipt.read_text(encoding="utf-8")) != expected_source):
                 raise ValueError("Version existente de otro checkout; usa otra version")
             signature = artifact.with_name(name + ".sig")
             manifest, _identity = boot.verify_artifact(artifact, signature, public)
@@ -421,13 +442,22 @@ def artifact_inputs(version, public, private, commit):
                      "--private-key", private, "--signature", signature], "sign", commit)
     boot.verify_artifact(artifact, signature, public)
     build.package_lock(artifact)
-    boot.atomic_json(cache / "source.json", {"commit": commit, "key_id": key_fingerprint(public)})
+    source = {"commit": commit, "key_id": key_fingerprint(public)}
+    if WORKING_TREE_PROOF is not None:
+        source["working_tree_sha256"] = WORKING_TREE_PROOF
+    boot.atomic_json(cache / "source.json", source)
     git_clean("artifact-verified", expected_commit=commit)
     return artifact, signature
 
 
 def build_release(arguments):
+    global WORKING_TREE_PROOF
+
     validate_version(arguments.version)
+    if getattr(arguments, "working_tree_pilot", False):
+        if arguments.action != "build-desktop" or "-rc" not in arguments.version:
+            raise ValueError("El build sin commit solo admite desktop piloto -rc*")
+        WORKING_TREE_PROOF = working_tree_proof()
     commit = git_clean()
     private, public = signing_inputs()
     channel = "web" if arguments.action == "build-web" else "desktop"
@@ -498,6 +528,8 @@ def build_release(arguments):
                     sources[source.name] = boot.digest(copied)
             boot.atomic_json(candidate / "build-proof.json", {
                 "format": "ocote-desktop-build-proof-v1", "commit": commit,
+                "source_state": "working-tree-pilot" if WORKING_TREE_PROOF else "clean-commit",
+                "working_tree_sha256": WORKING_TREE_PROOF,
                 "version": arguments.version, "artifact_sha256": boot.digest(artifact),
                 "offline_manifest_sha256": boot.digest(payload / "offline-manifest.json"),
                 "runtime_inventory_sha256": boot.digest(payload / "runtime-inventory.json"),
@@ -543,6 +575,8 @@ def main():
     for action in ("build-web", "build-desktop"):
         command = commands.add_parser(action)
         command.add_argument("version")
+        if action == "build-desktop":
+            command.add_argument("--working-tree-pilot", action="store_true")
     render = commands.add_parser("render-web")
     render.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args()

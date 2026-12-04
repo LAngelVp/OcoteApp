@@ -159,6 +159,10 @@ def desktop_update(config, evidence, credentials, owner, *, reopening=False):
                     body, artifact=local["artifact"], trusted_sha256=trusted["zip_sha256"],
                     restore_database=name, pg_bin=root / "postgres/bin",
                     evidence=evidence, maintenance=state / "maintenance.json", operator=operator,
+                    restore_options=options | {
+                        "user": credentials.get("restore_admin_role", "postgres"),
+                        "password": credentials.get("restore_admin_password", ""),
+                    },
                 )
         if result.get("state") != "verified_pending_reopening":
             raise ValueError("Upgrade did not produce verified receipt")

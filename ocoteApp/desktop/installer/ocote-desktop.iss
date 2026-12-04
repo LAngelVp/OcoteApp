@@ -1,6 +1,16 @@
 #ifndef DesktopVersion
   #define DesktopVersion "1.2.0"
 #endif
+#ifdef LifecycleRoot
+  #define ProfileRoot LifecycleRoot
+  #ifndef LifecycleId
+    #define LifecycleId "test"
+  #endif
+  #define DesktopAppId "OCOTE.Desktop.Lifecycle." + LifecycleId
+#else
+  #define ProfileRoot "{localappdata}"
+  #define DesktopAppId "OCOTE.Desktop"
+#endif
 #ifndef OfflinePayload
   #error OfflinePayload debe apuntar a una salida offline completa y verificada de prepare_payload.py
 #endif
@@ -19,10 +29,10 @@
 #endif
 
 [Setup]
-AppId=OCOTE.Desktop
+AppId={#DesktopAppId}
 AppName=OCOTE
 AppVersion={#DesktopVersion}
-DefaultDirName={localappdata}\Programs\OCOTE Desktop
+DefaultDirName={#ProfileRoot}\Programs\OCOTE Desktop
 DisableDirPage=yes
 UsePreviousAppDir=no
 DefaultGroupName=OCOTE
@@ -43,17 +53,22 @@ DisableProgramGroupPage=yes
 Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 
 [Files]
-Source: "{#OfflinePayload}\python\*"; DestDir: "{tmp}\ocote-maintenance\python"; Flags: dontcopy recursesubdirs createallsubdirs
+Source: "{#OfflinePayload}\python\*"; DestDir: "{tmp}\ocote-maintenance\python"; Excludes: "Lib\site-packages\*"; Flags: dontcopy recursesubdirs createallsubdirs
+Source: "{#OfflinePayload}\python\Lib\site-packages\cryptography\*"; DestDir: "{tmp}\ocote-maintenance\python\Lib\site-packages\cryptography"; Flags: dontcopy recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#OfflinePayload}\python\Lib\site-packages\packaging\*"; DestDir: "{tmp}\ocote-maintenance\python\Lib\site-packages\packaging"; Flags: dontcopy recursesubdirs createallsubdirs skipifsourcedoesntexist
+Source: "{#OfflinePayload}\python\Lib\site-packages\_cffi_backend.*"; DestDir: "{tmp}\ocote-maintenance\python\Lib\site-packages"; Flags: dontcopy skipifsourcedoesntexist
 Source: "{#OfflinePayload}\desktop\*"; DestDir: "{tmp}\ocote-maintenance\desktop"; Flags: dontcopy recursesubdirs createallsubdirs
 Source: "{#OfflinePayload}\delivery\*"; DestDir: "{tmp}\ocote-maintenance\delivery"; Flags: dontcopy recursesubdirs createallsubdirs
 Source: "{#OfflinePayload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+#ifndef LifecycleRoot
 [Icons]
 Name: "{autodesktop}\OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
 Name: "{group}\OCOTE"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; WorkingDir: "{app}\desktop"; IconFilename: "{app}\desktop\assets\ocote.ico"
 
 [Run]
 Filename: "{app}\python\pythonw.exe"; Parameters: "-I -S -B ""{app}\desktop\ocote_desktop.pyw"""; Description: "Abrir OCOTE"; Flags: postinstall nowait skipifsilent
+#endif
 
 [Code]
 var
@@ -65,37 +80,25 @@ function CreateMutexW(Attributes: Integer; InitialOwner: Boolean; Name: String):
   external 'CreateMutexW@kernel32.dll stdcall';
 function CloseHandle(Handle: Integer): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: Integer; Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function ReleaseMutex(Handle: Integer): Boolean;
+  external 'ReleaseMutex@kernel32.dll stdcall';
 
-function OwnedDesktopActive: Boolean;
+function AcquireInstallerMutex: Boolean;
 var
-  Locator, Services, Processes, Process: Variant;
-  Index: Integer;
-  Image, CommandLine, ProgramsRoot, VersionsRoot: String;
+  Status: Cardinal;
 begin
-  Result := True;
-  try
-    ProgramsRoot := Lowercase(ExpandConstant('{localappdata}\Programs\OCOTE Desktop\'));
-    VersionsRoot := Lowercase(ExpandConstant('{localappdata}\OCOTE\versions\'));
-    Locator := CreateOleObject('WbemScripting.SWbemLocator');
-    Services := Locator.ConnectServer('.', 'root\CIMV2');
-    Processes := Services.ExecQuery('SELECT ExecutablePath,CommandLine FROM Win32_Process WHERE Name="python.exe" OR Name="pythonw.exe" OR Name="postgres.exe"');
-    for Index := 0 to Processes.Count - 1 do begin
-      Process := Processes.ItemIndex(Index);
-      Image := '';
-      CommandLine := '';
-      if not VarIsNull(Process.ExecutablePath) then
-        Image := Lowercase(Process.ExecutablePath);
-      if not VarIsNull(Process.CommandLine) then
-        CommandLine := Lowercase(Process.CommandLine);
-      if (Image = '') and (CommandLine = '') then
-        Exit;
-      if (Pos(ProgramsRoot, Image) = 1) or (Pos(VersionsRoot, Image) = 1) or
-         (Pos(ProgramsRoot, CommandLine) > 0) then
-        Exit;
+  InstallerMutex := CreateMutexW(0, False, 'Local\OCOTE-Desktop-Installer');
+  Result := InstallerMutex <> 0;
+  if Result then begin
+    Status := WaitForSingleObject(InstallerMutex, 0);
+    Result := (Status = 0) or (Status = 128);
+    if not Result then begin
+      CloseHandle(InstallerMutex);
+      InstallerMutex := 0;
+      Log('INSTALLER_BUSY: otra instalacion tiene la reserva activa.');
     end;
-    Result := False;
-  except
-    Log('No se pudo verificar el cierre de OCOTE; instalacion bloqueada.');
   end;
 end;
 
@@ -121,32 +124,35 @@ begin
       Parameters := Parameters + ' --clean';
   end;
   ReportPath := ExpandConstant('{tmp}\ocote-maintenance-result.txt');
+  Parameters := Parameters + ' --profile-root "' + ExpandConstant('{#ProfileRoot}') + '"';
+#ifdef LifecycleRoot
+  Parameters := Parameters + ' --isolated-profile';
+#endif
   Parameters := Parameters + ' --report "' + ReportPath + '"';
   Result := False;
   if not FileExists(Python) or not FileExists(Helper) then begin
-    MsgBox('Falta el helper firmado para cerrar OCOTE. Conserva los datos y solicita reparacion.', mbError, MB_OK);
+    SuppressibleMsgBox('Falta el helper firmado para cerrar OCOTE. Conserva los datos y solicita reparacion.', mbError, MB_OK, IDOK);
     Exit;
   end;
   if Exec(Python, Parameters, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-    Result := (ResultCode = 0) and not OwnedDesktopActive;
+    Result := ResultCode = 0;
   if not Result then begin
     if LoadStringFromFile(ReportPath, Report) then
-      MsgBox('Instalacion detenida: ' + String(Report), mbError, MB_OK)
+      SuppressibleMsgBox('Instalacion detenida: ' + String(Report), mbError, MB_OK, IDOK)
     else
-      MsgBox('No se completo el cierre seguro. No se forzo PostgreSQL; conserva los datos y consulta el log.', mbError, MB_OK);
+      SuppressibleMsgBox('No se completo el cierre seguro. No se forzo PostgreSQL; conserva los datos y consulta el log.', mbError, MB_OK, IDOK);
   end;
 end;
 
 function InitializeSetup: Boolean;
 begin
-  InstallerMutex := CreateMutexW(0, False, 'Local\OCOTE-Desktop-Installer');
-  Result := InstallerMutex <> 0;
+  Result := AcquireInstallerMutex;
 end;
 
 function InitializeUninstall: Boolean;
 begin
-  InstallerMutex := CreateMutexW(0, False, 'Local\OCOTE-Desktop-Installer');
-  Result := (InstallerMutex <> 0) and RunMaintenance(True);
+  Result := AcquireInstallerMutex;
+  if Result then Result := RunMaintenance(True);
 end;
 
 procedure InitializeWizard;
@@ -162,18 +168,23 @@ end;
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
   Result := (PageID = ProfileMode.ID) and
-    not DirExists(ExpandConstant('{localappdata}\OCOTE\desktop-installation')) and
-    not FileExists(ExpandConstant('{localappdata}\OCOTE\desktop-config.json'));
+    not DirExists(ExpandConstant('{#ProfileRoot}\OCOTE\desktop-installation')) and
+    not FileExists(ExpandConstant('{#ProfileRoot}\OCOTE\desktop-config.json'));
 end;
 
 procedure DeinitializeSetup;
 begin
-  if InstallerMutex <> 0 then CloseHandle(InstallerMutex);
+  if InstallerMutex <> 0 then begin
+    ReleaseMutex(InstallerMutex);
+    CloseHandle(InstallerMutex);
+    InstallerMutex := 0;
+  end;
 end;
 
 procedure CurStepChanged(NewStep: TSetupStep);
 begin
   if (NewStep = ssPostInstall) and (InstallerMutex <> 0) then begin
+    ReleaseMutex(InstallerMutex);
     CloseHandle(InstallerMutex);
     InstallerMutex := 0;
   end;
@@ -181,7 +192,11 @@ end;
 
 procedure DeinitializeUninstall;
 begin
-  if InstallerMutex <> 0 then CloseHandle(InstallerMutex);
+  if InstallerMutex <> 0 then begin
+    ReleaseMutex(InstallerMutex);
+    CloseHandle(InstallerMutex);
+    InstallerMutex := 0;
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
