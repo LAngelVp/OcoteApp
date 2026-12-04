@@ -1,5 +1,45 @@
 # OCOTE: estado actual y roadmap
 
+## 44. Build Desktop Fail-Closed Y Firma Del Instalador (2026-12-03)
+
+Autorizacion puntual del titular: diagnosticar/corregir el build de feature/desktop-app,
+crear un commit local sin push y generar v1.2.0-rc11. No ejecutar ni instalar el EXE,
+operar el piloto/BD, generar claves o modificar la custodia existente. Base971ba9b incluye
+25598aa y las correcciones TLS SKI/AKI, arranque, coordinacion de instancias y bytecode
+del acta43. Las autorizaciones operativas historicas no se reutilizan.
+
+**Causa:** el catalogo regenerable .sf estaba versionado y no excluido. Comparacion JSON
+contra HEAD: solo writtenAt/generation cambiaron, no el contenido funcional. Sus refrescos
+externos vuelven sucio el checkout aunque inicialmente este limpio. Ruff/pytest/pyc/Angular
+ya tienen exclusiones; Architect escribe en dist ignorado y el payload/ISCC usan trabajo
+externo. .gitignore ahora excluye /.sf/ y se retira solo el catalogo del indice, con permiso
+explicito y comprobacion de bytes iguales en disco. No se revierte su contenido local.
+
+**Controles:** git_clean conserva status porcelain/untracked=all con cwd ocoteApp y exige
+HEAD estable. Comprueba Ruff, pip, pytest, Architect, package, sign, cache verificada,
+payload, ISCC y promocion. El error/failed.json identifica la etapa; el error cuenta entradas
+sin divulgar rutas o contenidos. No se acepta Git sucio por ser un archivo ignorado/versionado.
+Los tres intentos previos 27f16a7b856d4303a317915e677ba54b,
+588698369656454dae9c724819f8234c y cefabe575fa04d82a9d53defde757d79 contienen solo failed.json
+con state=failed/promoted=false; su retirada autorizada no abarca otras entregas ni insumos.
+
+**Firma/evidencia:** se conserva Ed25519 del ZIP. El EXE lleva firma desprendida
+OCOTE-Setup.exe.sig de las mismas claves existentes, verificada antes de promover;
+no es Authenticode ni concede confianza Windows. Vincula version/commit/tamano/SHA256
+y build-proof.json. Este registra hashes del ZIP, inventarios/ancla del payload y fuentes
+desktop comparadas con el checkout; cada pyc inventariado exige magic313 y flags3
+(checked-hash), sin escribir caches en el piloto. EXE.sha256 se verifica contra los bytes
+firmados. source.json y la evidencia de la entrega identifican el commit real del build.
+
+**Gates:** Ruff backend desktop packaging, 178 pruebas desktop/packaging (4 advertencias),
+pip check y diff aprobados. Pruebas rechazan cambios de EXE/huella/version/commit/firma/
+ancla/evidencia; Inno compila plantilla real en temporal, nunca ejecuta el instalador.
+Insumos verificados Python3.13.12/2076 archivos nativos/60 wheels/lock intacto;
+inventario SHA256 d81997a4c48f13c5519d5824e032d1d84c93840a98bc8ca2b50e617b8060c17d.
+El resultado del build real queda en OCOTE-Releases/v1.2.0-rc11/desktop y su evidencia
+firmada, sin editar actas anteriores o renombrar rc10. Scripts/migraciones/logos/locks
+intactos; no instalacion, PG1/SQL, keygen, push ni homologacion productiva por estos gates.
+
 ## 43. Auditoria Integral Y Perfilado De OCOTE Desktop (2026-12-02)
 
 El titular autorizo auditoria/mejoras de la cadena pyw -> launcher -> bootstrap -> host -> delivery/PostgreSQL/Uvicorn -> payload, conservando acta42 y protegidos. Posteriormente autorizo explicitamente actividad tecnica inevitable de iniciar/cerrar PG propio y STOP IPC de la instancia activa solo tras verificar identidad; no DDL/DML, captura administrativa, migracion, instalador, keygen cliente o commit. Resultados fuera del perfil; configuracion/TLS/checkpoints JSON/DPAPI se compararon por SHA256 antes/despues. Esta autorizacion no se reutiliza como permiso general de operacion.

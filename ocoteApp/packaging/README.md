@@ -1,5 +1,13 @@
 # Empaquetado OCOTE
 
+**Build fail-closed y firma EXE:** [acta44](../docs/03-estado-actual-y-roadmap.md#44-build-desktop-fail-closed-y-firma-del-instalador-2026-12-03).
+El cache IDE .sf no debe estar versionado. Git limpio/HEAD estable se comprueban por etapa;
+errores y failed.json identifican la etapa sin divulgar archivos. Desktop agrega
+OCOTE-Setup.exe.sig Ed25519 y build-proof.json vinculados a EXE/version/commit/huella,
+fuentes desktop e inventarios del payload con bytecode checked-hash comprobado. Copia solo
+la clave publica a la salida y verifica la firma/EXE.sha256 antes de promover. La firma es
+desprendida, no Authenticode; no se ejecuta el EXE ni se modifica la custodia.
+
 **Cobertura del payload:** prepare_payload.py exige los seis modulos desktop de arranque/mantenimiento y copia todos los .py/.pyw de esa raiz, con inventario/ancla. build-desktop usa ese builder, no otra lista fija. ISCC exige helper/managed_update presentes y PrepareToInstall extrae soporte del instalador nuevo, no de una app anterior. Ver [acta41](../docs/03-estado-actual-y-roadmap.md#41-payload-desktop-completo-y-compilacion-iscc-real-2026-12-02). La prueba ahora compila con ISCC7 real en temporal; no ejecuta el EXE ni homologa instalacion cliente. Usar version/cache/payload nuevos, no renombrar rc7.
 
 **Version y actualizacion desktop:** package ahora firma application_version; estos scripts pasan la version exacta automaticamente. El launcher compara carpeta/version firmada y ancla durable previa, no acepta downgrade ni ZIP antiguo renombrado. Igual version solo mismo artefacto para reparar binarios. Ver [recorrido desktop](../desktop/README.md#cambiar-de-version-sin-perder-estado) y [acta38](../docs/03-estado-actual-y-roadmap.md#38-revinculacion-y-actualizacion-gestionada-de-desktop-2026-12-02). El ZIP incluye delivery_desktop.py para ejecutar upgrade/reopen desde el nuevo release verificado; no se empaquetan credenciales.

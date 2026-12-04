@@ -122,6 +122,81 @@ def test_dirty_checkout_blocks_build_before_keys_or_subprocesses(release_tools, 
     keys.assert_not_called()
 
 
+def test_git_checkpoint_identifies_stage_without_disclosing_paths(release_tools, monkeypatch):
+    execute = MagicMock(side_effect=[SimpleNamespace(stdout=""), SimpleNamespace(
+        stdout=" M private/customer-secret.json\n"
+    )])
+    monkeypatch.setattr(release_tools, "execute", execute)
+    with pytest.raises(release_tools.GitStateError, match="Etapa pytest.*limpio") as failure:
+        release_tools.checked_execute(["synthetic-test"], "pytest", "approved")
+    assert failure.value.stage == "pytest"
+    assert "customer-secret" not in str(failure.value)
+    assert execute.call_count == 2
+    assert execute.call_args.args[0] == [
+        "git", "status", "--porcelain", "--untracked-files=all", "--", "."
+    ]
+
+
+def test_clean_checkout_with_changed_head_still_blocks_promotion(release_tools, monkeypatch):
+    monkeypatch.setattr(release_tools, "execute", MagicMock(side_effect=[
+        SimpleNamespace(stdout=""), SimpleNamespace(stdout="changed\n")
+    ]))
+    with pytest.raises(release_tools.GitStateError, match="Etapa promotion.*HEAD cambio"):
+        release_tools.git_clean("promotion", expected_commit="approved")
+
+
+@pytest.mark.parametrize(
+    "tamper", [None, "exe", "checksum", "version", "signature", "proof", "public", "commit"]
+)
+def test_installer_signature_binds_exact_exe_checksum_and_release(
+    release_tools, tmp_path, tamper
+):
+    import json
+
+    from cryptography.exceptions import InvalidSignature
+
+    key = Ed25519PrivateKey.generate()
+    private = tmp_path / "private.pem"
+    private.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ))
+    public = tmp_path / "public.pem"
+    public.write_bytes(key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
+    ))
+    executable = tmp_path / "OCOTE-Setup.exe"
+    executable.write_bytes(b"MZ synthetic installer; never execute")
+    (tmp_path / "build-proof.json").write_text('{"synthetic": true}')
+    checksum = executable.with_name("OCOTE-Setup.exe.sha256")
+    checksum.write_text(release_tools.bootstrap().digest(executable) + "  OCOTE-Setup.exe\n")
+    signature = release_tools.sign_installer(
+        executable, private, public, "v1.2.0-rc11", "approved"
+    )
+    if tamper == "exe":
+        executable.write_bytes(b"MZ altered; never execute")
+    elif tamper == "checksum":
+        checksum.write_text("0" * 64 + "  OCOTE-Setup.exe\n")
+    elif tamper == "signature":
+        envelope = json.loads(signature.read_text())
+        envelope["signature"] = base64.b64encode(bytes(64)).decode("ascii")
+        signature.write_text(json.dumps(envelope))
+    elif tamper == "proof":
+        (tmp_path / "build-proof.json").write_text('{"synthetic": false}')
+    elif tamper == "public":
+        public_key(public)
+    version = "v1.2.0-rc12" if tamper == "version" else "v1.2.0-rc11"
+    commit = "changed" if tamper == "commit" else "approved"
+    if tamper:
+        with pytest.raises((ValueError, InvalidSignature)):
+            release_tools.verify_installer(executable, signature, public, version, commit)
+    else:
+        proof = release_tools.verify_installer(executable, signature, public, version, "approved")
+        assert proof["bytes"] == executable.stat().st_size
+        assert proof["commit"] == "approved"
+        assert proof["key_id"] == release_tools.key_fingerprint(public)
+
+
 def test_existing_inputs_require_force_without_writes(release_tools, tmp_path, monkeypatch):
     destination = tmp_path / "python31312"
     destination.mkdir()

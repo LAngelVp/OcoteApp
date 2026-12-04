@@ -306,12 +306,76 @@ def render_web(destination, public):
         ).encode("ascii"))
 
 
-def git_clean():
+class GitStateError(ValueError):
+    def __init__(self, stage, detail):
+        self.stage = stage
+        super().__init__("Etapa " + stage + ": " + detail)
+
+
+def git_clean(stage="preflight", *, expected_commit=None):
     result = execute(["git", "status", "--porcelain", "--untracked-files=all", "--", "."],
                      capture=True)
     if result.stdout.strip():
-        raise ValueError("Git en ocoteApp debe estar limpio; revisa cambios antes de construir")
-    return execute(["git", "rev-parse", "HEAD"], capture=True).stdout.strip()
+        raise GitStateError(stage, "Git en ocoteApp debe estar limpio; entradas pendientes: "
+                            + str(len(result.stdout.splitlines())))
+    commit = execute(["git", "rev-parse", "HEAD"], capture=True).stdout.strip()
+    if expected_commit is not None and commit != expected_commit:
+        raise GitStateError(stage, "HEAD cambio; no se promovio la salida")
+    return commit
+
+
+def checked_execute(arguments, stage, commit):
+    print("Etapa:", stage, flush=True)
+    result = execute(arguments)
+    git_clean(stage, expected_commit=commit)
+    return result
+
+
+def installer_signature_payload(executable, public, version, commit):
+    return {
+        "format": "ocote-desktop-installer-ed25519-v1", "algorithm": "Ed25519",
+        "key_id": key_fingerprint(public), "file": "OCOTE-Setup.exe",
+        "version": version, "commit": commit, "bytes": executable.stat().st_size,
+        "sha256": bootstrap().digest(executable),
+        "build_proof_sha256": bootstrap().digest(executable.with_name("build-proof.json")),
+    }
+
+
+def verify_installer(executable, signature, public, version, commit):
+    from cryptography.hazmat.primitives import serialization
+    from tools.delivery_security import canonical
+
+    payload = installer_signature_payload(executable, public, version, commit)
+    envelope = json.loads(signature.read_text(encoding="utf-8"))
+    if set(envelope) != {"payload", "signature"} or envelope["payload"] != payload:
+        raise ValueError("La firma del instalador no coincide con EXE/version/commit/ancla")
+    key = serialization.load_pem_public_key(public.read_bytes())
+    key.verify(base64.b64decode(envelope["signature"], validate=True), canonical(payload))
+    checksum = executable.with_name("OCOTE-Setup.exe.sha256")
+    if checksum.read_text(encoding="ascii").strip() != payload["sha256"] + "  OCOTE-Setup.exe":
+        raise ValueError("La huella del instalador no coincide con el EXE firmado")
+    return payload
+
+
+def sign_installer(executable, private, public, version, commit):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from tools.delivery_security import canonical, private_location, private_root
+
+    private = private_location(private)
+    private_root(private.parent)
+    key = serialization.load_pem_private_key(private.read_bytes(), password=None)
+    if not isinstance(key, Ed25519PrivateKey):
+        raise ValueError("Se requiere la clave Ed25519 existente")
+    payload = installer_signature_payload(executable, public, version, commit)
+    signature = executable.with_name("OCOTE-Setup.exe.sig")
+    with signature.open("xb") as stream:
+        stream.write(canonical({
+            "payload": payload,
+            "signature": base64.b64encode(key.sign(canonical(payload))).decode("ascii"),
+        }))
+    verify_installer(executable, signature, public, version, commit)
+    return signature
 
 
 def validate_version(version):
@@ -336,27 +400,29 @@ def artifact_inputs(version, public, private, commit):
             if manifest.get("python") != PYTHON_VERSION:
                 raise ValueError("El ZIP firmado no es Python3.13.12")
             build.package_lock(artifact)
+            git_clean("artifact-cache", expected_commit=commit)
             return artifact, signature
     if cache.exists():
         raise ValueError("Cache de artefacto incompleta; conserva el intento y usa otra version")
     python = ROOT / "backend/.venv/Scripts/python.exe"
-    execute([python, "-B", "-m", "ruff", "check", "backend"])
-    execute([python, "-B", "-m", "pip", "check"])
-    execute([python, "-B", "-m", "pytest", "-q", "--tb=short", "backend/tests"])
-    execute(["node", ROOT / "backend/tools/delivery_build.cjs"])
-    if git_clean() != commit:
-        raise ValueError("Git cambio durante los gates; no se genero artefacto")
+    checked_execute([python, "-B", "-m", "ruff", "check", "backend", "desktop", "packaging"],
+                    "ruff", commit)
+    checked_execute([python, "-B", "-m", "pip", "check"], "pip-check", commit)
+    checked_execute([python, "-B", "-m", "pytest", "-q", "--tb=short", "backend/tests"],
+                    "pytest", commit)
+    checked_execute(["node", ROOT / "backend/tools/delivery_build.cjs"], "architect", commit)
     boot.private_directory(cache)
     artifact, signature = cache / name, cache / (name + ".sig")
-    execute([python, "-B", "-m", "tools.delivery", "package", "--build",
-             "dist/ocote-app/browser", "--postgres-dir", "database/postgres",
-             "--application-version", version.removeprefix("v"),
-             "--output", artifact])
-    execute([python, "-B", "-m", "tools.delivery", "sign", artifact,
-             "--private-key", private, "--signature", signature])
+    checked_execute([python, "-B", "-m", "tools.delivery", "package", "--build",
+                     "dist/ocote-app/browser", "--postgres-dir", "database/postgres",
+                     "--application-version", version.removeprefix("v"),
+                     "--output", artifact], "package", commit)
+    checked_execute([python, "-B", "-m", "tools.delivery", "sign", artifact,
+                     "--private-key", private, "--signature", signature], "sign", commit)
     boot.verify_artifact(artifact, signature, public)
     build.package_lock(artifact)
     boot.atomic_json(cache / "source.json", {"commit": commit, "key_id": key_fingerprint(public)})
+    git_clean("artifact-verified", expected_commit=commit)
     return artifact, signature
 
 
@@ -412,22 +478,53 @@ def build_release(arguments):
                 runtime_inventory_sha256=expected, wheelhouse=inputs / "wheelhouse",
             )
             boot.verify_bundle(payload)
-            execute([compiler, "/DDesktopVersion=" + arguments.version.removeprefix("v"),
-                     "/DOfflinePayload=" + str(payload), "/O" + str(candidate),
-                     ROOT / "desktop/installer/ocote-desktop.iss"])
+            runtime_proof = json.loads((payload / "runtime-inventory.json").read_text())
+            bytecode = runtime_proof.get("derived_bytecode", {})
+            if runtime_proof.get("bytecode_mode") != "checked-hash" or not bytecode:
+                raise ValueError("El payload debe incluir bytecode checked-hash inventariado")
+            for name in bytecode:
+                with (payload / "python" / name).open("rb") as stream:
+                    header = stream.read(8)
+                if header[:4] != importlib.util.MAGIC_NUMBER or int.from_bytes(
+                    header[4:8], "little"
+                ) != 3:
+                    raise ValueError("Bytecode incompatible o no checked-hash")
+            sources = {}
+            for source in sorted((ROOT / "desktop").iterdir()):
+                if source.is_file() and source.suffix in {".py", ".pyw"}:
+                    copied = payload / "desktop" / source.name
+                    if boot.digest(source) != boot.digest(copied):
+                        raise ValueError("El payload no coincide con las fuentes desktop actuales")
+                    sources[source.name] = boot.digest(copied)
+            boot.atomic_json(candidate / "build-proof.json", {
+                "format": "ocote-desktop-build-proof-v1", "commit": commit,
+                "version": arguments.version, "artifact_sha256": boot.digest(artifact),
+                "offline_manifest_sha256": boot.digest(payload / "offline-manifest.json"),
+                "runtime_inventory_sha256": boot.digest(payload / "runtime-inventory.json"),
+                "runtime_input_sha256": expected, "desktop_sources": sources,
+                "bytecode_mode": "checked-hash", "derived_bytecode_count": len(bytecode),
+            })
+            git_clean("payload", expected_commit=commit)
+            checked_execute([compiler, "/DDesktopVersion=" + arguments.version.removeprefix("v"),
+                             "/DOfflinePayload=" + str(payload), "/O" + str(candidate),
+                             ROOT / "desktop/installer/ocote-desktop.iss"], "iscc", commit)
             executable = candidate / "OCOTE-Setup.exe"
             if not executable.is_file():
                 raise ValueError("Inno no produjo OCOTE-Setup.exe")
             (candidate / "OCOTE-Setup.exe.sha256").write_text(
                 boot.digest(executable) + "  OCOTE-Setup.exe\n", encoding="ascii"
             )
-        if git_clean() != commit:
-            raise ValueError("Git cambio durante la construccion; no se promovio la salida")
+            sign_installer(executable, private, public, arguments.version, commit)
+            shutil.copy2(public, candidate / "ocote-release-public.pem")
+        git_clean("promotion", expected_commit=commit)
         boot.private_directory(output.parent)
         candidate.rename(output)
         print("Entregable listo:", output)
-    except Exception:
-        boot.atomic_json(work / "failed.json", {"state": "failed", "promoted": False})
+    except Exception as error:
+        failure = {"state": "failed", "promoted": False}
+        if isinstance(error, GitStateError):
+            failure["stage"] = error.stage
+        boot.atomic_json(work / "failed.json", failure)
         print("Intento fallido conservado:", work, file=sys.stderr)
         raise
     else:
