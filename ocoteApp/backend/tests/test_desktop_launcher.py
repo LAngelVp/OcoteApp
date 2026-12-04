@@ -47,6 +47,366 @@ def bootstrap():
     return module
 
 
+@pytest.mark.parametrize("role", ["RUNTIME", "MIGRATOR", "RESTORE_ADMIN"])
+def test_desktop_update_authentication_has_safe_role_cause(role, monkeypatch):
+    import psycopg
+
+    from app.core.errors import CommandError
+    from tools import delivery_desktop
+
+    def rejected(**_options):
+        raise psycopg.OperationalError("password authentication failed: never-log-secret")
+
+    monkeypatch.setattr(delivery_desktop.psycopg, "connect", rejected)
+    with pytest.raises(CommandError) as caught:
+        with delivery_desktop.checked_connection({"password": "never-log-secret"}, role):
+            pytest.fail("Rejected credentials must not reach the consumer")
+    assert caught.value.code == "DESKTOP_" + role + "_AUTH_REJECTED"
+    assert "never-log-secret" not in str(caught.value)
+
+
+def test_desktop_update_does_not_reclassify_consumer_failure(monkeypatch):
+    from tools import delivery_desktop
+
+    connection = MagicMock()
+    monkeypatch.setattr(delivery_desktop.psycopg, "connect", lambda **_options: connection)
+    with pytest.raises(ValueError, match="consumer failure"):
+        with delivery_desktop.checked_connection({}, "MIGRATOR"):
+            raise ValueError("consumer failure")
+    connection.close.assert_called_once()
+
+
+def test_desktop_update_host_cause_excludes_exception_content(host):
+    from app.core.errors import CommandError
+
+    assert host.update_failure(CommandError(409, "DELIVERY_EXISTING_ATTEMPT")) == {
+        "event": "error", "code": "DELIVERY_EXISTING_ATTEMPT", "stage": "DESKTOP_UPGRADE",
+    }
+    result = host.update_failure(RuntimeError("password authentication failed: never-log-secret"))
+    assert result["code"] == "DESKTOP_SQL_AUTH_REJECTED"
+    assert "never-log-secret" not in str(result)
+
+
+@pytest.mark.parametrize("maintenance", [False, True])
+def test_desktop_update_failure_receipt_and_safe_retry(
+    managed_transition, desktop, monkeypatch, maintenance,
+):
+    import json
+    import subprocess
+
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    state.mkdir()
+    sealed = b'{"state":"sealed","instance":"synthetic"}'
+    (state / "sealed.json").write_bytes(sealed)
+    plan = managed.plan_transition(current, base, config)
+    original = config.read_bytes()
+    credentials = {"operator": "synthetic", "runtime_password": "never-log-secret",
+                   "migrator_password": "never-log-secret"}
+
+    def failed(command, **options):
+        assert "-I" in command and "-B" in command
+        assert options["env"]["PYTHONDONTWRITEBYTECODE"] == "1"
+        evidence = Path(command[command.index("--evidence") + 1])
+        assert not evidence.exists()
+        if maintenance:
+            (state / "maintenance.json").write_text('{"state":"maintenance"}')
+        return subprocess.CompletedProcess(command, 1, json.dumps({
+            "event": "error", "code": "DESKTOP_MIGRATOR_AUTH_REJECTED",
+            "password": "never-log-secret",
+        }), "never-log-secret")
+
+    monkeypatch.setattr(subprocess, "run", failed)
+    with pytest.raises(managed.DesktopError) as caught:
+        managed.perform_upgrade(plan, credentials)
+    assert caught.value.code == "DESKTOP_MIGRATOR_AUTH_REJECTED"
+    assert caught.value.stage == "DESKTOP_UPGRADE"
+    receipts = list((base / "desktop-installation").glob("upgrade-*/failure.json"))
+    assert len(receipts) == 1
+    value = json.loads(receipts[0].read_text())
+    assert value["source_untouched"] is not maintenance
+    assert value["retryable"] is not maintenance
+    assert (base / "desktop-installation/desktop-update.pending.json").exists() is maintenance
+    assert "never-log-secret" not in receipts[0].read_text()
+    assert config.read_bytes() == original
+    assert (state / "sealed.json").read_bytes() == sealed
+    assert credentials == {}
+
+
+def test_desktop_update_stage_is_not_relabelled_inventory(bootstrap, desktop):
+    error = desktop.DesktopError("DESKTOP_MIGRATOR_AUTH_REJECTED", "safe message")
+    error.stage = "DESKTOP_UPGRADE"
+
+    def failed():
+        raise error
+
+    with pytest.raises(desktop.DesktopError) as caught:
+        bootstrap.startup_check("RUNTIME_INVENTORY", failed)
+    assert caught.value.stage == "DESKTOP_UPGRADE"
+
+
+@pytest.mark.parametrize("reopen_failure", [False, True])
+def test_desktop_update_success_or_reopen_failure_always_closes_runtime(
+    managed_transition, desktop, monkeypatch, reopen_failure,
+):
+    import json
+    import subprocess
+
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    state.mkdir()
+    (state / "sealed.json").write_text('{"state":"sealed","instance":"synthetic"}')
+    (state / "preserved-data").write_bytes(b"synthetic parameters catalogs plans")
+    original_config = config.read_bytes()
+    plan = managed.plan_transition(current, base, config)
+    events = []
+
+    class Session:
+        def __init__(self, *_arguments):
+            pass
+
+        def start(self, *, allow_maintenance=False):
+            assert allow_maintenance
+            events.append("start")
+
+        def close(self):
+            events.append("close")
+
+    def run(command, **options):
+        assert "-B" in command
+        evidence = Path(command[command.index("--evidence") + 1])
+        if "--upgrade" in command:
+            assert not evidence.exists()
+            managed.bootstrap.private_directory(evidence)
+            (evidence / "complete.json").write_text('{"state":"verified_pending_reopening"}')
+            (state / "maintenance.json").write_text('{"state":"maintenance"}')
+        else:
+            assert json.loads(options["input"]) == {"operator": "synthetic"}
+            if reopen_failure:
+                return subprocess.CompletedProcess(command, 1, json.dumps({
+                    "event": "error", "code": "DELIVERY_HEALTH_REJECTED",
+                }), "")
+            (state / "maintenance.json").unlink()
+            (evidence / "reopen.json").write_text(json.dumps({
+                "state": "reopened", "instance": "synthetic",
+                "artifact_sha256": managed.bootstrap.digest(current / "delivery/release.zip"),
+            }))
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setitem(sys.modules, "launcher", desktop)
+    monkeypatch.setattr(desktop, "RuntimeSession", Session)
+    monkeypatch.setattr(subprocess, "run", run)
+    credentials = {"operator": "synthetic", "runtime_password": "synthetic",
+                   "migrator_password": "synthetic"}
+    if reopen_failure:
+        with pytest.raises(managed.DesktopError):
+            managed.perform_upgrade(plan, credentials)
+        assert (base / "desktop-installation/desktop-update.pending.json").exists()
+        assert (state / "maintenance.json").exists()
+    else:
+        plan["verified_reopening"] = managed.perform_upgrade(plan, credentials)
+        assert config.read_bytes() == original_config
+        managed.commit_transition(plan)
+        assert desktop.load_config(config).local["python_executable"].startswith(str(current))
+        assert not (state / "maintenance.json").exists()
+    assert events == ["start", "close"]
+    assert (state / "preserved-data").read_bytes() == b"synthetic parameters catalogs plans"
+    assert credentials == {}
+
+
+def test_desktop_update_real_child_failure_records_no_private_output(
+    managed_transition, monkeypatch,
+):
+    import subprocess
+
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    state.mkdir()
+    (state / "sealed.json").write_text('{"state":"sealed","instance":"synthetic"}')
+    plan = managed.plan_transition(current, base, config)
+    original_run = subprocess.run
+
+    def actual_child(command, **options):
+        assert "-I" in command and "-B" in command
+        script = (
+            'import json,sys; print(json.dumps({"event":"error",'
+            '"code":"DESKTOP_MIGRATOR_AUTH_REJECTED","password":"never-log-secret"}));'
+            'print("never-log-secret",file=sys.stderr);sys.exit(1)'
+        )
+        return original_run([sys.executable, "-I", "-B", "-c", script], **options)
+
+    monkeypatch.setattr(subprocess, "run", actual_child)
+    with pytest.raises(managed.DesktopError):
+        managed.perform_upgrade(plan, {"operator": "synthetic"})
+    receipt, = (base / "desktop-installation").glob("upgrade-*/failure.json")
+    assert "DESKTOP_MIGRATOR_AUTH_REJECTED" in receipt.read_text()
+    assert "never-log-secret" not in receipt.read_text()
+    assert not list((base / "desktop-installation").rglob("__pycache__"))
+
+
+@pytest.mark.parametrize("failure", ["unknown", "missing-receipt", "cleanup", "pending"])
+def test_desktop_update_uncertain_failures_keep_blocking_marker(
+    managed_transition, monkeypatch, failure,
+):
+    import json
+    import subprocess
+
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    state.mkdir()
+    (state / "sealed.json").write_text('{"state":"sealed","instance":"synthetic"}')
+    plan = managed.plan_transition(current, base, config)
+    pending = base / "desktop-installation/desktop-update.pending.json"
+    if failure == "pending":
+        pending.write_bytes(b'{"owner":"another attempt"}')
+    database = "ocote_f2_restore_" + "a" * 32
+
+    def failed(command, **_options):
+        if failure == "missing-receipt":
+            return subprocess.CompletedProcess(command, 0, "", "")
+        output = json.dumps({"event": "error", "code": "DESKTOP_RESTORE_CLEANUP_REQUIRED",
+                             "restore_database": database}) if failure == "cleanup" else ""
+        return subprocess.CompletedProcess(command, 1, output, "never-log-secret")
+
+    monkeypatch.setattr(subprocess, "run", failed)
+    with pytest.raises(managed.DesktopError):
+        managed.perform_upgrade(plan, {"operator": "synthetic"})
+    receipt, = (base / "desktop-installation").glob("upgrade-*/failure.json")
+    value = json.loads(receipt.read_text())
+    assert value["retryable"] is False
+    assert pending.exists()
+    if failure == "cleanup":
+        assert value["restore_database"] == database
+    if failure == "pending":
+        assert pending.read_bytes() == b'{"owner":"another attempt"}'
+    assert "never-log-secret" not in receipt.read_text()
+
+
+@pytest.mark.parametrize("failure", [None, "consumer", "sessions", "oid", "cluster", "role"])
+def test_desktop_update_restore_database_is_owned_isolated_and_cleaned(
+    monkeypatch, tmp_path, failure,
+):
+    from types import SimpleNamespace
+
+    from app.core.errors import CommandError
+    from tools import delivery_desktop
+
+    body = SimpleNamespace(database="ocoteAppDatabase", approved_address="127.0.0.1", port=5432)
+    metadata = {"data_directory": str(tmp_path / "private-cluster")}
+    connections, statements = [], []
+
+    class Result:
+        def __init__(self, value):
+            self.value = value
+
+        def fetchone(self):
+            return self.value
+
+    class Connection:
+        def __init__(self, options):
+            self.options, self.closed = options, False
+
+        def execute(self, command, parameters=None):
+            text = command if isinstance(command, str) else command.as_string()
+            statements.append((text, parameters))
+            if text.startswith("SELECT current_database()"):
+                return Result((body.database, body.approved_address, body.port,
+                               "180004", "postgres", failure != "role"))
+            if "current_setting('data_directory')" in text:
+                directory = tmp_path / "foreign" if failure == "cluster" and len(
+                    connections
+                ) == 3 else Path(metadata["data_directory"])
+                return Result((str(directory),))
+            if text.startswith("SELECT oid"):
+                return Result((999 if failure == "oid" and len(connections) == 3 else 123,
+                               "ocote_migrador"))
+            if "pg_stat_activity" in text:
+                return Result((1 if failure == "sessions" else 0,))
+            return Result(None)
+
+        def close(self):
+            self.closed = True
+
+    def connect(**options):
+        assert options["user"] == "postgres"
+        assert options["password"] == "never-log-secret"
+        assert options["autocommit"]
+        connection = Connection(options)
+        connections.append(connection)
+        return connection
+
+    monkeypatch.setattr(delivery_desktop.psycopg, "connect", connect)
+
+    def exercise():
+        with delivery_desktop.isolated_restore(
+            body, {"dbname": body.database}, {"restore_admin_password": "never-log-secret"},
+            metadata,
+        ) as database:
+            assert database.startswith("ocote_f2_restore_")
+            assert connections[0].closed and connections[1].closed
+            assert connections[1].options["dbname"] == database
+            if failure == "consumer":
+                raise ValueError("synthetic restore failure")
+
+    if failure == "consumer":
+        with pytest.raises(ValueError, match="synthetic restore failure"):
+            exercise()
+    elif failure:
+        with pytest.raises(CommandError) as caught:
+            exercise()
+        expected = "DESKTOP_RESTORE_ADMIN_PERMISSIONS" if failure == "role" else (
+            "DESKTOP_RESTORE_CLEANUP_REQUIRED"
+        )
+        assert caught.value.code == expected
+        if failure != "role":
+            assert caught.value.restore_database.startswith("ocote_f2_restore_")
+    else:
+        exercise()
+    assert all(connection.closed for connection in connections)
+    commands = [text for text, _parameters in statements]
+    assert not any("FORCE" in text or "ALTER ROLE" in text for text in commands)
+    drops = [text for text in commands if text.startswith("DROP DATABASE")]
+    assert bool(drops) is (failure in {None, "consumer"})
+    if drops:
+        assert drops[0].startswith('DROP DATABASE "ocote_f2_restore_')
+    assert "never-log-secret" not in str(statements)
+
+
+def test_desktop_update_credentials_are_readonly_and_connections_close(monkeypatch):
+    from types import SimpleNamespace
+    from uuid import UUID
+
+    from pydantic import SecretStr
+
+    from tools import delivery_desktop
+
+    identity = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    body = SimpleNamespace(runtime_role="ocote_runtime", migrator_role="ocote_migrador",
+                           runtime_password=SecretStr("synthetic-runtime"),
+                           migrator_password=SecretStr("synthetic-migrator"))
+    events = []
+
+    class Connection:
+        def __init__(self, role):
+            self.role = role
+
+        def execute(self, command):
+            events.append((self.role, command))
+            return SimpleNamespace(fetchone=lambda: (identity,))
+
+        def close(self):
+            events.append((self.role, "close"))
+
+    def connect(**options):
+        events.append((options["user"], "connect"))
+        return Connection(options["user"])
+
+    monkeypatch.setattr(delivery_desktop.psycopg, "connect", connect)
+    monkeypatch.setattr(delivery_desktop, "inspect_role", lambda *_args, **_kwargs: None)
+    delivery_desktop.preflight_credentials(body, {}, str(identity))
+    assert events == [
+        (role, command) for role in ("ocote_runtime", "ocote_migrador")
+        for command in ("connect", "BEGIN READ ONLY", "SELECT id FROM deployment_instances",
+                        "ROLLBACK", "close")
+    ]
+
+
 def test_inherited_windows_profile_is_normalized_without_changing_parents(bootstrap, tmp_path):
     import os
     import subprocess

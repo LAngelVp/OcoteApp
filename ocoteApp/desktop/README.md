@@ -1,5 +1,71 @@
 # OCOTE Escritorio Para Windows
 
+## Actualizacion rc12 Y Recuperacion Del Intento Antiguo (2026-12-04)
+
+El rechazo del piloto fue autenticacion de `ocote_migrador` a las01:20:08.796 CST
+(07:20:08.796 UTC). La version instalada crea evidencia antes de conectar al migrador:
+por eso un directorio vacio no demuestra `DELIVERY_EXISTING_ATTEMPT`. El error generico
+`RUNTIME_INVENTORY:UPGRADE_REQUIRED_FAILED` ocultaba la causa y dejaba el pendiente.
+La revision en solo lectura verifico11217 archivos: cero faltantes, diferencias o extras,
+y ancla SHA256 correcta.
+
+La correccion del checkout mantiene `-I -B`/`PYTHONDONTWRITEBYTECODE`, distingue la etapa
+de upgrade/reopen y genera `failure.json` sin stderr, passwords o secretos. Valida primero
+runtime/migrador en READ ONLY; el administrador SQL separado crea unicamente una base
+`ocote_f2_restore_<UUID>` vacia para el ensayo, cierra sus conexiones antes del upgrade y
+la retira sin FORCE solo con cluster/OID/dueno/sesiones verificados. Local pide `postgres`
+y su contrasena elegida durante el Wizard; no concede CREATEDB ni otros privilegios a los
+roles runtime/migrador. Las credenciales viajan solo por stdin y memoria, nunca en recibos.
+
+Solo las causas explicitas previas al origen permiten archivar el pendiente propio para
+reintentar. No se modifica el protocolo compartido de delivery ni se retira mantenimiento
+automaticamente ante fallos del respaldo aislado. Recibos ausentes, fallos desconocidos,
+cleanup pendiente o reapertura fallida conservan el bloqueo. Configuracion/TLS se
+revinculan solo con reapertura verificada.
+
+### Recuperacion Puntual Del Perfil Existente
+
+Estos pasos son para el operador; no se ejecutaron sobre el perfil durante el diagnostico.
+No aplicar a otro intento, ni quitar mantenimiento para desbloquear una release parcial.
+
+1. Cerrar OCOTE y el instalador, esperar cierre cooperativo completo y confirmar ausencia
+  de host/runtime/PostgreSQL propios y listeners de la instancia. No forzar procesos,
+  borrar PID ni ejecutar initdb. Hacer un respaldo completo en frio de
+  `%LOCALAPPDATA%\OCOTE` en una carpeta privada fuera de ese arbol, conservando ACL y
+  todos los datos/DPAPI/config/TLS. DPAPI requiere el mismo usuario y equipo; esta copia
+  no certifica restauracion en otro host. Sin respaldo verificado, detenerse.
+2. Bajo `%LOCALAPPDATA%\OCOTE\desktop-installation`, comprobar que
+  `desktop-update.pending.json` sigue indicando version `1.2.0rc12`, configuracion
+  `upgrade-config-8c94a6f2465d458695fde3439e5bc047.json` y evidencia
+  `upgrade-6b55ba147296409bae0524bb72f260e2`. La evidencia debe seguir vacia, sin
+  `complete.json` ni `reopen.json`; `state/maintenance.json`, `state/local-failure.json`
+  y `state/postgres-data/postmaster.pid` deben seguir ausentes.
+3. Confirmar `state/sealed.json`: instancia `3fe1c418-4933-444c-ba76-7dc62ad86a6d`,
+  head `20261130_0012`; `desktop-binding.json` debe seguir en `1.2.0rc11`, artefacto
+  `81a263188f61ea4b7a6f976907dc7ce96637e21bdcfca83b5c7691c6c113c692`. Si cualquier
+  valor cambia o aparece mantenimiento/evidencia terminal, detenerse y revisar el nuevo
+  intento. No leer/bootstrappear DPAPI ni modificar configuracion, sellado o datos.
+4. Solo con esas comprobaciones y el rechazo temprano de migrador correlacionado,
+  renombrar **unicamente** `desktop-update.pending.json` a
+  `desktop-update.failed-6b55ba147296409bae0524bb72f260e2.json` en la misma carpeta.
+  Si el destino existe, detenerse. Conservar el directorio vacio y upgrade-config para
+  auditoria; no borrar ni mover state, TLS, datos PG, binding o configuracion.
+5. Preparar una version nueva firmada mediante [el pipeline existente](../packaging/README.md),
+  incorporando backend y desktop corregidos; no volver a publicar rc12 con otro hash.
+  Instalarla eligiendo **Actualizar conservando datos**, nunca **Limpia desde cero**.
+  Introducir operador, contrasenas runtime/migrador correctas y administrador SQL en
+  los campos privados. No enviarlas por chat ni conceder privilegios al migrador.
+  Si falla antes del origen por credenciales, consultar `failure.json` y corregirlas;
+  si hay mantenimiento/cleanup pendiente, conservar todo y usar recuperacion aprobada.
+
+Esta pasada no instalo un EXE, aplico SQL ni comparo filas del perfil. Los tests ejecutan
+archivos/ACL y un subproceso Python reales en temporales; PostgreSQL/upgrade/reopen usan
+dobles. No acreditan un piloto PostgreSQL real ni autorizan publicacion automaticamente.
+Validacion final Python3.13.12: PG01003 aprobadas/109 omitidas/13 advertencias, incluidas22
+regresiones nuevas de actualizacion; Ruff backend/desktop/packaging, pip check, diagnosticos
+de editor, comprobacion documental enfocada y git diff --check aprobados. Sin commit,
+build de EXE, instalacion ni cambios al perfil del operador.
+
 **Auditoria de ciclo completo (2026-12-02).** [Acta43](../docs/03-estado-actual-y-roadmap.md#43-auditoria-integral-y-perfilado-de-ocote-desktop-2026-12-02): inventario scandir completo/cancelable, recepciones locales a la apertura con comprobacion de cambios, host independiente y entrega sin revalidaciones consecutivas; ACL privadas correctas no se reescriben. STARTING/RUNNING secundarios solo enfocan, CLOSING espera/reutiliza ventana, preflight no bloquea Tk y ready tardio no abre otra app. TCP nativo y TLS IPv4 preservan hostname localhost/CA/identidad. Comparacion real instrumentada con dos procesos135821 ->30981ms hasta ready, host31879 ->15364ms; no incluye pintura/browser ni constituye SLA.168 pruebas/Ruff/pip/diff/ISCC real aprobados; perfil preservado y HTTP libre, sin instalar EXE/commit. Payloads nuevos precompilan CHECKED_HASH con inventario derivado y cliente -B; evaluacion mediana imports8123 ->2397ms, no incluida en el tiempo del piloto sin caches. Ver [perfilador](../packaging/desktop_profile.py), autorizado solo con identidad/STOP cooperativo y resultados fuera del perfil; el icono instalado no incorpora el checkout automaticamente.
 
 **Reapertura TLS Python313 (2026-12-02).** [Acta42](../docs/03-estado-actual-y-roadmap.md#42-reapertura-tls-python313-y-readiness-diagnosticable-2026-12-02): CA/servidor nuevos incluyen SKI/AKI y validan con handshake TLS estricto real. Compatibilidad autorizada solo para formato legado verificado del perfil TLS local estandar: mantiene CA/firma/vigencia/hostname/CERT_REQUIRED, sin rotacion ni cambio global/remoto/PG. Host registra etapas/tiempos y rechazo permanente concreto, no espera120s ocultando TLS/403/identidad.151 pruebas/Ruff/pip/ISCC temporal/diff aprobados; host corregido del piloto ready200/identidad correcta/cierre0/config-TLS-checkpoints intactos. No instalador ejecutado ni icono actualizado. Host medido52.44s y preflight diagnostico231.88s: la lentitud de inventario/imports sigue pendiente; no se omiten verificaciones para acelerar.

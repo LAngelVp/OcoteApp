@@ -243,12 +243,23 @@ def test_desktop_update_delegates_to_verified_upgrade_and_reopen(tmp_path, monke
     reopening = MagicMock(return_value={"state": "reopened"})
     monkeypatch.setattr(delivery_desktop, "upgrade", upgrade)
     monkeypatch.setattr(delivery_desktop, "reopen", reopening)
+    preflight = MagicMock()
+    isolated = MagicMock()
+    isolated.return_value.__enter__.return_value = "ocote_f2_restore_" + "a" * 32
+    monkeypatch.setattr(delivery_desktop, "preflight_credentials", preflight)
+    monkeypatch.setattr(delivery_desktop, "isolated_restore", isolated)
+    monkeypatch.setattr(delivery_desktop.psycopg, "connect", MagicMock(
+        side_effect=AssertionError("Unit test cannot connect to PostgreSQL")
+    ))
     owner = MagicMock()
     credentials = {"operator": "Synthetic operator", "runtime_password": "runtime-secret",
                    "migrator_password": "migrator-secret"}
     evidence = tmp_path / "evidence"
     delivery_desktop.desktop_update(config, evidence, credentials, owner)
     owner.observe.assert_called_once()
+    preflight.assert_called_once()
+    isolated.assert_called_once()
+    isolated.return_value.__exit__.assert_called_once()
     assert upgrade.call_args.kwargs["restore_database"].startswith("ocote_f2_restore_")
     assert len(upgrade.call_args.kwargs["restore_database"].removeprefix("ocote_f2_restore_")) == 32
     assert upgrade.call_args.kwargs["maintenance"] == state / "maintenance.json"

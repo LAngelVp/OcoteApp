@@ -529,6 +529,25 @@ def update_from_stdin(config, evidence, reopening=False):
         owner.close()
 
 
+def update_failure(error, *, reopening=False):
+    code = "DESKTOP_UPDATE_FAILED"
+    candidate = getattr(error, "code", None)
+    if (isinstance(candidate, str) and len(candidate) <= 80 and candidate.isascii()
+            and candidate.startswith(("DESKTOP_", "DELIVERY_", "SETUP_", "POSTGRES_"))
+            and all(character == "_" or "A" <= character <= "Z" for character in candidate)):
+        code = candidate
+    elif (getattr(error, "sqlstate", None) == "28P01"
+          or "password authentication failed" in str(error).lower()):
+        code = "DESKTOP_SQL_AUTH_REJECTED"
+    result = {"event": "error", "code": code,
+              "stage": "DESKTOP_REOPEN" if reopening else "DESKTOP_UPGRADE"}
+    database = getattr(error, "restore_database", None)
+    if (isinstance(database, str) and database.startswith("ocote_f2_restore_")
+            and len(database) == 49 and all(char in "0123456789abcdef" for char in database[17:])):
+        result["restore_database"] = database
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, required=True)
@@ -549,6 +568,9 @@ if __name__ == "__main__":
             else:
                 run(config, arguments.check_running, arguments.maintenance_runtime)
     except Exception as error:
+        if arguments.upgrade or arguments.reopen:
+            print(json.dumps(update_failure(error, reopening=arguments.reopen)), flush=True)
+            raise SystemExit(1) from None
         code = getattr(error, "code", "DESKTOP_RUNTIME_FAILED")
         allowed = {
             "PORT_OCCUPIED",

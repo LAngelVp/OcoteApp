@@ -515,7 +515,8 @@ def startup_check(stage, action):
         return action()
     except Exception as error:
         if getattr(error, "code", None):
-            error.stage = stage
+            if getattr(error, "stage", None) not in {"DESKTOP_UPGRADE", "DESKTOP_REOPEN"}:
+                error.stage = stage
             raise
         raise StartupError(stage, type(error).__name__.upper()) from None
 
