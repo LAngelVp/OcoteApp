@@ -59,6 +59,7 @@ Source: "{#OfflinePayload}\python\Lib\site-packages\packaging\*"; DestDir: "{tmp
 Source: "{#OfflinePayload}\python\Lib\site-packages\_cffi_backend.*"; DestDir: "{tmp}\ocote-maintenance\python\Lib\site-packages"; Flags: dontcopy skipifsourcedoesntexist
 Source: "{#OfflinePayload}\desktop\*"; DestDir: "{tmp}\ocote-maintenance\desktop"; Flags: dontcopy recursesubdirs createallsubdirs
 Source: "{#OfflinePayload}\delivery\*"; DestDir: "{tmp}\ocote-maintenance\delivery"; Flags: dontcopy recursesubdirs createallsubdirs
+Source: "{#OfflinePayload}\offline-manifest.json"; DestDir: "{tmp}\ocote-maintenance"; Flags: dontcopy
 Source: "{#OfflinePayload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 #ifndef LifecycleRoot
@@ -117,6 +118,7 @@ begin
     ExtractTemporaryFiles('{tmp}\ocote-maintenance\python\*');
     ExtractTemporaryFiles('{tmp}\ocote-maintenance\desktop\*');
     ExtractTemporaryFiles('{tmp}\ocote-maintenance\delivery\*');
+    ExtractTemporaryFiles('{tmp}\ocote-maintenance\offline-manifest.json');
     Python := Payload + '\python\python.exe';
     Helper := Payload + '\desktop\installer_maintenance.py';
     Parameters := '-I -B "' + Helper + '" prepare --payload "' + Payload + '"';

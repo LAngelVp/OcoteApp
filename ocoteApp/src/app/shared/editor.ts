@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, ValidatorFn, Validators } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -56,6 +57,7 @@ export const decimalValidator: ValidatorFn = control => {
 };
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
     imports: [ReactiveFormsModule, MatDialogModule, MatButtonModule, MatInputModule, MatSelectModule, MatCheckboxModule, Feedback, FormNoteComponent, FieldHelpComponent],
     template: `<h2 mat-dialog-title>{{ data.title }}</h2><form [formGroup]="form" (ngSubmit)="save()" [attr.aria-busy]="busy()">
     <mat-dialog-content><ocote-form-note [text]="data.note ?? formGuidance(data.title)" /><ocote-feedback [issue]="issue()" />@if (data.message) { <p>{{ data.message }}</p> }<div class="field-grid">

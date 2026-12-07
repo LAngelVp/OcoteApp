@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
@@ -17,6 +18,7 @@ import { Pager, Pagination } from '../shared/pager';
 import { instant, label, nested, progress } from '../shared/presentation';
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
     imports: [ReactiveFormsModule, RouterLink, MatButtonModule, MatDialogModule, MatSelectModule, MatIconModule, MatTooltipModule, ExportMenu, Feedback, Pager],
     template: `<header class="page-heading"><div><p class="eyebrow">GERENCIA</p><h1>{{ identity ? 'Evaluacion departamental' : 'Evaluaciones' }}</h1></div><div class="actions">
     <button mat-icon-button aria-label="Recargar evaluaciones" matTooltip="Recargar evaluaciones" [disabled]="loading()" (click)="load()"><mat-icon>refresh</mat-icon></button>

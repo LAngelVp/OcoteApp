@@ -1,6 +1,242 @@
 # OCOTE: estado actual y roadmap
 
+## 50. Oleadas P0 P1 P2 Para rc27 (2026-12-07)
+
+Ampliacion autorizada por el titular sobre feature/desktop-app: endurecimiento Desktop,
+Web y nucleo compartido sin operar instalacion del usuario, Programs/OCOTE Desktop ni
+database/data. Trabajo sobre fc2ef1f; el cierre documental de acta49 preexistente se
+conserva. Sin commits, keygen, instalacion EXE ni migraciones/SQL real. Pruebas PG0,
+PGPASSWORD retirado del entorno y procesos nativos solo en temporales sinteticos.
+No se construyo rc27/EXE: los builds de esta pasada son exclusivamente Angular.
+
+### P0 Estabilidad Y Recuperacion
+
+- delivery_operations.authenticate_reopen separa firma/HMAC/instancia/marker/backup
+  antes de salud; reopen conserva ese contrato y agrega format ocote-reopening-v1.
+  runtime_host --validate-reopen autentica sin iniciar PG ni retirar mantenimiento.
+- managed_update.pending_reopening/resume_reopening y guided_upgrade ofrecen reanudar
+  solo complete verificado del artefacto original, usando su config/estado/ancla. Se
+  verifica bundle antes de ejecutar su Python; operador explicito, sin pedir passwords
+  SQL para reabrir. Validacion negativa no inicia RuntimeSession ni retira pending.
+  Se cierra host antes de archivar pending y confirmar binding con commit_transition.
+  El instalador comprueba pendientes antes de sustituir payload; no adapta un recibo
+  antiguo a un artefacto nuevo. Intentos sin complete requieren diagnostico, no reset.
+- Web reabrir admite perfil objetivo de pending si state/TLS/logs/origen/puerto/proxy
+  permanecen iguales; verifica ese perfil y solo lo confirma tras reopen. Conserva
+  supervision externa de API/workers y no adopta el modelo Desktop.
+- ensure_started incorpora on_started bajo postgres-start.lock: tras spawn parcial,
+  tambien en excepcion, verifica PID/PGDATA/puerto/ejecutable y notifica propiedad al
+  OwnedPostgres del host. Un PG preexistente no se adopta. Cierre propio sigue fast/wait.
+- stop_running prioriza IPC y espera; Python vivo restante bloquea copia sin terminarlo.
+  El flujo de instalacion ya no usa TerminateProcess para runtime ni escala PG a
+  immediate. El helper puntual historico stop_owned_python permanece con sus guardas,
+  pero no es invocado por stop_running. PG fuera del host solo admite fast; timeout
+  conserva estado y exige diagnostico, nunca borrar PID.
+- AuxiliaryJob Win32 solo acepta chrome/msedge con perfil UUID bajo desktop/browser-profile.
+  Se crea suspendido, se asigna al Job KILL_ON_JOB_CLOSE y se reanuda. No se asigna
+  Python/runtime_host/PG/pg_ctl/migraciones/backups a ese Job. BrowserSession espera
+  procesos del Job, no solo ventana; instalador detecta procesos con perfil propio.
+- check_disk_budget reserva tres huellas de payload mas max(tres tamanos de cluster,
+  1GiB). managed_cluster_size cuenta metadata solo del PGDATA gestionado sin enlaces.
+  El control ocurre en PrepareToInstall mediante helper antes de copiar binarios;
+  el propio helper temporal ya debe poder extraerse. Falta espacio: mensaje en espanol.
+- remove_obsolete_binary_files verifica inventario anterior completo y retira solo
+  archivos obsoletos conocidos de python/desktop/delivery con hash anterior igual.
+  Rechaza datos inesperados, no elimina archivos desconocidos ni toca estado. No es
+  una transaccion atomica de toda la instalacion: cortes durante Inno siguen exigiendo
+  reparacion de binarios y ensayo real, sin restaurar datos automaticamente.
+- promote_directory reintenta hasta5 veces bloqueos PermissionError/WinError5/32,
+  con backoff50/100/150/200ms; nunca fusiona o sobrescribe una salida existente.
+- operation_budget aplica1800s al upgrade Desktop y120s a reopen, con checkpoints en
+  fronteras de quiet/pg_run. El limite de upgrade es cooperativo: espera la operacion
+  transaccional en curso y rechaza la siguiente etapa segura, no mata SQL al vencer.
+  Los limites nativos preexistentes siguen vigentes; no es un deadline duro universal.
+
+Gate P0 antes de P1: Ruff aprobado y258 aprobadas/2 omitidas/1 advertencia en252.22s.
+Se actualizaron fixtures al contrato real de manifiesto/disco; no se relajaron firmas.
+
+### P1 Recursos Y Arranque
+
+- portable_postgres.desktop_profile es ContextVar acotado, exclusivo del host Desktop:
+  shared_buffers32MB/max_connections20/work_mem2MB/maintenance_work_mem16MB/
+  max_parallel_workers0/wal_buffers4MB. fsync/synchronous_commit/full_page_writes y
+  autovacuum se fuerzan on. Overrides tipados/acotados; no SQL libre ni settings de
+  negocio. Web conserva OPTIONS previo, no se reescribe postgresql.conf existente.
+- Settings.runtime_channel distingue web/desktop; Desktop usa pool2/overflow0 y
+  concurrenciaHTTP8, Web conserva pool3/overflow0 y concurrencia64 por defecto.
+  db_pool_recycle1800s explicito; connect/statement/lock/idle timeouts conservados.
+  DeliverySettings acepta los mismos limites tipados; Setup sellado conserva canal.
+- prepare_payload.compile_backend_bytecode deriva CHECKED_HASH determinista desde
+  backend/app y backend/tools del ZIP verificado. Caches quedan bajo desktop/
+  backend-bytecode y runtime-inventory/offline-manifest/ancla/proof del EXE; no se
+  altera el ZIP ni su manifiesto Web. install_backend_bytecode valida cache/source
+  hashes, magic/flags/source_hash y mantiene **file** de las fuentes originales;
+  Python -I -B lee caches y no escribe en arbol instalado. Caches faltantes en
+  payloads antiguos conservan importacion normal, nunca fallback tras cache alterada.
+- verify_release entrega su snapshot comprobado al VerifiedDistribution del mismo
+  proceso, evitando un barrido completo consecutivo; check conserva comparacion antes
+  de usar la recepcion. Ed25519 por apertura y deep-on-change siguen intactos.
+- close_profile borra solo UUID del perfil exclusivo tras confirmar procesos0.
+  Si la retirada falla, queda recibo de perfil cerrado; clean_closed_profiles reintenta
+  solo esos recibos. Perfiles antiguos sin recibo no se asumen huerfanos ni se borran.
+- rotate_technical_log limita launcher.log/desktop-upgrade.log a2MiB/14dias y3 archivos
+  rotados; bloqueo transitorio conserva log. No aplica a recibos, vault, auditoria,
+  evidencias ni logs PostgreSQL. No instala tareas ni residentes de limpieza.
+- PG no se paraleliza: read_bootstrap/delivery_runtime siguen cargando contratos del
+  backend. Se conserva la frontera de propiedad/cancelacion antes de iniciar PG;
+  separar ese bootstrap requiere otro contrato ensayado, no un hilo optimista.
+
+Gate P1 antes de P2: Ruff aprobado y264 aprobadas/2 omitidas/1 advertencia en233.08s.
+No se acredita objetivo40-80MB ni arranque tras reinicio por pruebas sinteticas.
+
+### P2 Backend Y Frontend
+
+- operations.progress_batch agrupa avances por lote con subconsulta de subtareas y
+  AVG/CASE; conserva proporcion completed/total,100 solo cerrado sin subtareas y
+  null para grupos vacios. Listados planes/objetivos usan un agregado para la pagina,
+  no otro SELECT por fila ni materializacion de todas sus tareas en Python.
+- collaboration.task_indicators_batch consulta dependencias agrupadas y todos los
+  intervalos del lote en dos consultas; conserva scope de predecesoras y union de
+  intervalos solapados. tasks y analytics.collect propagan indicadores precargados.
+  Tests comprueban SQL PostgreSQL compilado y numero de consultas, no ejecucion PG real.
+- monitor_identity mantiene exists exacto por peticion: cachearlo permitiria una ventana
+  de escrituras durante mantenimiento. Se optimiza lo que no rebaja ese fail-closed.
+- tabular.report_output usa spool262144bytes en directorio privado, rechaza crecimiento
+  durante escritura; PDF/XLSX tienen dos slots de renderizado y429 al saturar.
+  OpenPyXL cierra hojas/ZIP explicitamente incluso al superar limite. ExportResponse
+  pasa respuestas >256KiB a temporal privado, transmite bloques64KiB y limpia al
+  completar/desconectar/cancelar; fallo de transporte conserva auditoria shielded.
+  Filas siguen limitadas; AEAD/columna cifrada y JSON/base64 existentes requieren aun
+  materializar buffers finales. No se anuncia streaming extremo-a-extremo ni consumo
+  RAM constante de importaciones o del arbol de ReportLab/OpenPyXL.
+- Api.all ahora rechaza >1000 filas sin truncar ni inventar resultados; no sustituye
+  todos los selectores por busqueda remota. Api.get/command aceptan AbortSignal real;
+  Tasks/Execution/Analytics/Search abortan lecturas obsoletas y al destruirse. No se
+  agrega cancelacion automatica a escrituras de negocio ya enviadas.
+- Los39 componentes de aplicacion usan OnPush; Signals, permisos,409 y comandos
+  conservados por286 pruebas DOM. Mapas de responsables/etapas/grupos y formateadores
+  reutilizados sustituyen busquedas/formateadores por fila en tareas/Timeline.
+- Analytics carga solo el panel paginado. vis-timeline pasa a import dinamico solo
+  cuando se muestra Timeline, no al abrir Kanban. Se destruye fuera de NgZone;
+  ECharts conserva cleanup de su directiva. CDK virtualiza columnas Kanban acumulativas
+  con items250px/viewport520px, track estable, botones accesibles y drag-drop existente.
+  Todas las peticiones del ensayo visual fueron interceptadas, sin API real.
+- npm run build delega al runner Architect de produccion ya existente: success=true,
+  typecheck/presupuestos intactos y cierre explicito. El primer ng build genero bundle
+  pero quedo vivo; se cerro solo ese proceso propio y no se conto como gate exitoso.
+
+### Verificaciones Y Comparativas
+
+| Gate                                                            | Resultado final                                                                     |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Ruff backend desktop packaging                                  | aprobado                                                                            |
+| pip check                                                       | No broken requirements found                                                        |
+| Pytest solicitado + operaciones/execution/analytics/F9/delivery | 647 aprobadas,47 omitidas,0 errores/fallos;151.873s                                 |
+| Angular ChromeHeadless                                          | 286/286;10.135s ultima ejecucion                                                    |
+| npm run build                                                   | production Architect success=true;59 archivos;453.40kB iniciales;20.963s generacion |
+| Visual sintetico1280/360                                        | 6 capturas/52 peticiones interceptadas/0 errores                                    |
+| Rutas protegidas                                                | sin diferencias                                                                     |
+
+JUnit externo: TEMP/ocote-rc27-backend-gate.xml,694 casos totales. Omitidas las pruebas
+PG opt-in e Inno/SQL reales; no se convierten en aprobadas. Advertencias de dependencias
+SSO/Starlette y fixtures ZIP conocidas no son homologacion ni remediacion de locks.
+Tareas reproducibles rc27 en .vscode/tasks.json; driver nuevo packaging/rc27_visual.cjs
+reutiliza por AST el visual F12 sin modificar helpers historicos. Primeros ensayos
+visuales conservaron fallos de fixture setup-mode/race de logo y una espera CDP;
+driver acotado/corregido y ensayos propios cerrados. No confianza TLS instalada.
+
+Comparaciones comprobables, no benchmark de PostgreSQL ni SLA de arranque frio:
+
+| Recorrido                                  | Antes                             | Despues                                             |
+| ------------------------------------------ | --------------------------------- | --------------------------------------------------- |
+| Agregado de pagina50 planes                | hasta50 agregados adicionales     | 1 agregado por lote                                 |
+| Indicadores200 tareas, dos modulos activos | hasta400 consultas de indicadores | 2 consultas por lote, mas flags/reloj compartidos   |
+| Paginar un panel analitico                 | 2 peticiones                      | 1 peticion                                          |
+| Kanban con200 tarjetas cargadas            | 200 articulos DOM                 | 7 iniciales/5 tras scroll,1280 y360px               |
+| Componentes OnPush                         | 0/39                              | 39/39                                               |
+| Bytecode backend distribuido               | sin caches derivadas              | CHECKED_HASH determinista/source-bound inventariado |
+
+Visual verifico contraste y ausencia de overflow de pagina; inspeccion manual de
+capturas confirma logos/layout. No se hizo piloto de arrastre nativo entre columnas,
+reemplazo Inno ante corte electrico/Defender real, reinicio fisico ni tuningPG bajo carga.
+Versiones anteriores instaladas no se modificaron; ninguna entrega rc26 adquiere estos
+cambios automaticamente. El presupuesto SQL cooperativo, los buffers finales AEAD y
+catalogos con limite explicito son limites tecnicos declarados, no garantias absolutas.
+
+### Revision Y Construccion Posterior
+
+Antes de commit revisar diff completo, especialmente el cierre documental acta49
+preexistente. No actualizar dependencias ni protected paths para construir. Desde la
+raiz ocoteApp/Git Bash, solo despues de revision del titular:
+
+```bash
+git branch --show-current
+git diff --check
+git diff --name-only --relative -- scripts backend/alembic/versions public/logos package-lock.json backend/requirements.lock
+git add -- .vscode/tasks.json package.json desktop packaging backend/app backend/tools/delivery.py backend/tools/delivery_runtime.py backend/tools/delivery_operations.py backend/tools/delivery_upgrade.py backend/tests src/app docs/03-estado-actual-y-roadmap.md docs/05-paquetizacion-instalacion-y-actualizaciones.md
+git diff --cached --stat
+git commit -m "feat(desktop): endurecer ciclo y recursos con optimizaciones compartidas rc27"
+git status --short
+bash packaging/build-desktop.sh v1.2.0-rc27
+```
+
+Rama esperada feature/desktop-app; no crear/cambiar rama por estos comandos. El build
+normal exige checkout limpio y salida rc27 nueva; si ya existe, elegir otra version,
+nunca sobrescribir evidencia. No keygen, tag, push ni instalacion por este runbook.
+Salida prevista ~/OCOTE-Releases/v1.2.0-rc27/desktop/OCOTE-Setup.exe con firma/proof.
+Revisar instalador y gates reales aislados antes de operar el perfil del titular.
+
 ## 49. Reopen rc25 Y Recuperacion Pendiente (2026-12-06)
+
+### Reapertura Autorizada Y Completada (2026-12-07)
+
+El titular autoriza exclusivamente reabrir el intento rc25 e2f37ea5ec5d46ee87225dc0aa37ca48
+y confirmar su vinculo, sin repetir upgrade ni retirar marcas a mano. Operador indicado
+explicitamente: LUIS ANGEL VALLEJO. rc26 ya construido por el titular, no instalado.
+Fuentes bootstrap/launcher/runtime_host/managed_update del checkout comparadas con
+desktop_sources del proof rc26 y commit fc2ef1f92200f4b24276cab4ceb94472ef918333;
+firma/huella EXE rc26 verificadas contra la publica previamente autorizada, sin ejecutar EXE.
+
+Coordinador externo temporal, no cambio de codigo del repositorio: autentica complete
+con HMAC/raiz DPAPI dentro del proceso, verifica instancia/head/marker/ZIP/firma rc25,
+rutas/estado/TLS, ausencia de procesos propios y puertos libres antes de iniciar.
+Conserva copia privada de config/binding/pending/config temporal/maintenance/complete/
+failure en desktop-installation/reopen-recovery-7375162941b0405faf2c72f0abcd3c64.
+Autorizacion y hashes previos quedan en authorization.json de ese directorio.
+El primer preflight externo se detuvo por conversion redundante de Version, sin iniciar
+servicios ni modificar instalacion; corregido y preflight repetido/aprobado antes de ejecutar.
+
+RuntimeSession corregido inicia solo host temporal rc25 con allow_maintenance=True y
+stdin abierto; salud real live200/ready200 y TLS CERT_REQUIRED/hostname. Subproceso
+runtime_host --reopen usa config2912/evidenciae2f3 originales y JSON con solo operador;
+delivery_operations.reopen autentica recibo/mantenimiento, valida salud y archiva
+maintenance en e2f3/reopened-maintenance.json, generando e2f3/reopen.json. Reporta
+sql_connections_opened=0; el runtime realiza sus consultas normales de salud, no upgrade,
+migracion, restore, captura administrativa, seeds ni escrituras SQL manuales.
+
+STOP cooperativo confirma HTTP202ms, pool0ms, PostgreSQL fast293ms y salida0/complete.
+Sin listeners HTTP/PG, postmaster.pid, mutex/IPC ni procesos Python/PG propios residuales.
+Solo tras ese cierre, el coordinador compara pending exacto y lo archiva en
+e2f3/desktop-update.completed.json; plan_transition/commit_transition confirman rc25
+en desktop-config y desktop-binding, sin reaplicar SQL. Backup/config/binding previos
+conservados por las primitivas normales. No mantenimiento ni rebind pendiente restantes.
+
+Verificacion independiente en proceso nuevo confirma HMAC de complete, hash de
+reopened-maintenance igual al recibo original, reopen/instancia/head/artefacto/request
+coherentes, pending archivado identico al original y binding1.2.0rc25/config hash vigente.
+Instancia1e12ffc0-c54f-4fcd-9fbd-51fb26ed4fe7/head20261130_0012 intactos. Hashes de
+bootstrap DPAPI, sealed, raiz/anchor/TLS y evidencias/backup cifrado originales intactos;
+no equivale a nuevo snapshot integral de filas o restore probado en esta pasada.
+Puertos libres/procesos0/PID ausente/instance.json ausente confirmados independientemente.
+
+Recibo adicional reopen-recovery-7375162941b0405faf2c72f0abcd3c64/complete.json declara
+rc25_reopened_and_bound con referencia al reopen real, tiempos y preservacion.
+failure.json historico e2f3 se conserva sin reescribirlo. Esta documentacion es posterior
+al build rc26 y queda separada de firma/proof; no commit, keygen, EXE ni nuevo build.
+El titular ya puede instalar rc26 eligiendo Actualizar conservando datos; sera otro
+intento con su propio protocolo/backup/recibo, nunca reutilizar e2f3 como upgrade rc26.
+
+### Diagnostico Y Plan Historicos
 
 El titular reporta fallo de reapertura tras actualizar conservando datos y exige
 LOCALAPPDATA/OCOTE estrictamente de solo lectura. Solo se enumeraron metadatos y

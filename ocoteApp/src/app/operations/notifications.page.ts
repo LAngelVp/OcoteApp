@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
@@ -30,6 +31,7 @@ export function preferencesPayload(values: Row, record: Row | null): Row {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   imports: [MatDialogModule, MatInputModule, MatButtonModule, MatIconModule, MatTooltipModule],
   styles: [`textarea{width:100%;min-height:120px;overflow-wrap:anywhere;resize:vertical}mat-dialog-content{min-width:0}.copy{color:var(--ocote-success)}`],
   template: `<h2 mat-dialog-title>Enlace privado de calendario</h2><mat-dialog-content><mat-label>Capacidad privada</mat-label><textarea matInput readonly aria-label="Enlace privado de calendario" [value]="data.url" autocomplete="off" spellcheck="false"></textarea>@if (copied()) { <p class="copy" role="status">Enlace copiado.</p> }@if (failed()) { <p role="alert">No se pudo acceder al portapapeles.</p> }</mat-dialog-content><mat-dialog-actions align="end"><button mat-icon-button aria-label="Copiar enlace privado" matTooltip="Copiar enlace privado" (click)="copy()"><mat-icon>content_copy</mat-icon></button><button mat-button mat-dialog-close>Cerrar</button></mat-dialog-actions>`,
@@ -51,6 +53,7 @@ export class FeedCapability {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   imports: [DatePipe, RouterLink, MatButtonModule, MatIconModule, MatTabsModule, MatTooltipModule, Feedback],
   styles: [`:host{display:block;min-width:0}section{padding:24px 0;border-bottom:1px solid var(--ocote-border)}h2{font-size:1.25rem}.toolbar,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.line{padding:16px 0;border-bottom:1px solid var(--ocote-border)}.line p{margin:0;min-width:0;overflow-wrap:anywhere}.meta{color:var(--ocote-text-secondary);font-size:.875rem}.actions{display:flex;gap:4px;flex-wrap:wrap}.preferences{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:16px;margin:16px 0}.preferences div{min-width:0}.preferences dt{color:var(--ocote-text-secondary)}.preferences dd{margin:4px 0;overflow-wrap:anywhere}.unread{border-left:3px solid var(--ocote-forest);padding-left:12px}.empty{padding:24px 0;color:var(--ocote-text-secondary)}`],
   template: `<header class="page-heading"><div><p class="eyebrow">PERSONAL</p><h1>Mi actividad</h1></div><button mat-icon-button aria-label="Recargar actividad" matTooltip="Recargar" (click)="load()" [disabled]="loading()"><mat-icon>refresh</mat-icon></button></header><ocote-feedback [issue]="issue()" />@if (notice()) { <p role="status">{{ notice() }}</p> }@if (loading()) { <p role="status">Cargando actividad...</p> }

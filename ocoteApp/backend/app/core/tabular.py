@@ -1,12 +1,16 @@
 import csv
+import functools
 import io
 import math
 import stat
+import tempfile
+import threading
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from xml.sax.saxutils import escape
 
 from defusedxml.common import DefusedXmlException
@@ -17,6 +21,50 @@ from app.services.exports import neutralize
 
 MAX_ROWS, MAX_COLUMNS = 1000, 100
 MAX_COMPRESSED, MAX_EXPANDED, MAX_CELLS = 10485760, 67108864, 100000
+_render_slots = threading.BoundedSemaphore(2)
+
+
+def bounded_render(action):
+    @functools.wraps(action)
+    def render(*arguments, **options):
+        if not _render_slots.acquire(blocking=False):
+            raise CommandError(429, "REPORT_CAPACITY_BUSY")
+        try:
+            return action(*arguments, **options)
+        finally:
+            _render_slots.release()
+    return render
+
+
+@contextmanager
+def report_output(maximum):
+    from app.services.installation import private_directory
+
+    if type(maximum) is not int or not 1 <= maximum <= 16777216:
+        raise CommandError(413, "EXPORT_TOO_LARGE")
+
+    class LimitedOutput:
+        def __init__(self, stream):
+            self.stream = stream
+
+        def write(self, content):
+            if self.stream.tell() + len(content) > maximum:
+                raise CommandError(413, "EXPORT_TOO_LARGE")
+            return self.stream.write(content)
+
+        def __getattr__(self, name):
+            return getattr(self.stream, name)
+
+        def getvalue(self):
+            self.stream.flush()
+            self.stream.seek(0)
+            return self.stream.read(maximum + 1)
+
+    with tempfile.TemporaryDirectory(prefix="ocote-report-") as temporary:
+        directory = Path(temporary)
+        private_directory(directory)
+        with tempfile.SpooledTemporaryFile(max_size=262144, mode="w+b", dir=directory) as stream:
+            yield LimitedOutput(stream)
 
 
 @dataclass(frozen=True)
@@ -166,9 +214,11 @@ def parse_table(content, file_format, limits):
             workbook.close()
 
 
+@bounded_render
 def xlsx_report(columns, rows, context, maximum):
     from openpyxl import Workbook
     from openpyxl.cell import WriteOnlyCell
+    from openpyxl.writer.excel import ExcelWriter
 
     workbook = Workbook(write_only=True)
     sheet = workbook.create_sheet("OCOTE")
@@ -193,15 +243,21 @@ def xlsx_report(columns, rows, context, maximum):
         cell.data_type = "s"
         cell.quotePrefix = True
         metadata.append([key, cell])
-    content = io.BytesIO()
-    workbook.save(content)
-    workbook.close()
-    result = content.getvalue()
+    for worksheet in workbook.worksheets:
+        worksheet.close()
+    with report_output(maximum) as content:
+        try:
+            with zipfile.ZipFile(content, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
+                ExcelWriter(workbook, archive).write_data()
+            result = content.getvalue()
+        finally:
+            workbook.close()
     if len(result) > maximum:
         raise CommandError(413, "EXPORT_TOO_LARGE")
     return result
 
 
+@bounded_render
 def pdf_report(columns, rows, context, maximum):
     from pathlib import Path
 
@@ -226,11 +282,6 @@ def pdf_report(columns, rows, context, maximum):
         raise CommandError(422, "REPORT_UNSUPPORTED_CHARACTERS")
     style = ParagraphStyle("OCOTE", fontName=name, fontSize=8, leading=11)
     title = ParagraphStyle("Title", parent=style, fontSize=15, leading=20)
-    content = io.BytesIO()
-    document = SimpleDocTemplate(
-        content, pagesize=landscape(A4), leftMargin=28, rightMargin=28,
-        topMargin=28, bottomMargin=28, title="OCOTE", author="OCOTE",
-    )
     elements = [Paragraph("OCOTE", title), Spacer(1, 10)]
     elements.extend(Paragraph(escape(str(key)) + ": " + escape(str(value)), style)
                     for key, value in context.items())
@@ -245,8 +296,13 @@ def pdf_report(columns, rows, context, maximum):
         ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#506057")),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
     ]))
-    document.build([*elements, table])
-    result = content.getvalue()
+    with report_output(maximum) as content:
+        document = SimpleDocTemplate(
+            content, pagesize=landscape(A4), leftMargin=28, rightMargin=28,
+            topMargin=28, bottomMargin=28, title="OCOTE", author="OCOTE",
+        )
+        document.build([*elements, table])
+        result = content.getvalue()
     if len(result) > maximum:
         raise CommandError(413, "EXPORT_TOO_LARGE")
     return result

@@ -166,10 +166,82 @@ def runtime_environment():
     return values
 
 
-def silent_process(arguments, **options):
-    return subprocess.Popen(
-        arguments, creationflags=NO_WINDOW, shell=False, env=runtime_environment(), **options
-    )
+class AuxiliaryJob:
+    def __init__(self):
+        from ctypes import wintypes
+
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        pointer = ctypes.c_void_p
+        self.kernel.CreateJobObjectW.argtypes = [pointer, wintypes.LPCWSTR]
+        self.kernel.CreateJobObjectW.restype = pointer
+        self.kernel.CloseHandle.argtypes = [pointer]
+        self.kernel.SetInformationJobObject.argtypes = [
+            pointer, ctypes.c_int, pointer, wintypes.DWORD,
+        ]
+        self.kernel.AssignProcessToJobObject.argtypes = [pointer, pointer]
+        self.kernel.QueryInformationJobObject.argtypes = [pointer, ctypes.c_int, pointer,
+                                                        wintypes.DWORD, pointer]
+        self.handle = self.kernel.CreateJobObjectW(None, None)
+        limits = ctypes.create_string_buffer(144)
+        struct.pack_into("<I", limits, 16, 0x2000)
+        if not self.handle or not self.kernel.SetInformationJobObject(self.handle, 9, limits, 144):
+            self.close()
+            raise DesktopError("DESKTOP_AUX_JOB_REJECTED", "No se pudo aislar el navegador propio.")
+
+    def assign(self, process):
+        if not self.kernel.AssignProcessToJobObject(self.handle, int(process._handle)):
+            raise DesktopError("DESKTOP_AUX_JOB_REJECTED", "El navegador no quedo aislado.")
+        native = ctypes.WinDLL("ntdll")
+        native.NtResumeProcess.argtypes = [ctypes.c_void_p]
+        if native.NtResumeProcess(int(process._handle)):
+            raise DesktopError("DESKTOP_AUX_JOB_REJECTED",
+                               "No se pudo iniciar el navegador aislado.")
+
+    def active(self):
+        accounting = ctypes.create_string_buffer(48)
+        if not self.kernel.QueryInformationJobObject(self.handle, 1, accounting, 48, None):
+            raise DesktopError("DESKTOP_AUX_JOB_REJECTED",
+                               "No se pudo confirmar cierre del navegador.")
+        return struct.unpack_from("<I", accounting, 40)[0]
+
+    def close(self):
+        if self.handle:
+            self.kernel.CloseHandle(self.handle)
+            self.handle = None
+
+
+def silent_process(arguments, *, auxiliary_profile=None, **options):
+    job = None
+    if auxiliary_profile is not None:
+        from bootstrap import plain_path
+
+        profile = plain_path(Path(auxiliary_profile).absolute())
+        allowed = Path(os.environ["LOCALAPPDATA"]) / "OCOTE/desktop/browser-profile"
+        if (Path(arguments[0]).name.lower() not in {"chrome.exe", "msedge.exe"}
+                or profile.parent != allowed or len(profile.name) != 32
+                or any(char not in "0123456789abcdef" for char in profile.name)
+                or "--user-data-dir=" + str(profile) not in arguments):
+            raise DesktopError("DESKTOP_AUX_JOB_FORBIDDEN", "Solo el navegador propio admite Job.")
+        job = AuxiliaryJob()
+    try:
+        process = subprocess.Popen(
+            arguments, creationflags=NO_WINDOW | (4 if job is not None else 0),
+            shell=False, env=runtime_environment(), **options
+        )
+    except Exception:
+        if job is not None:
+            job.close()
+        raise
+    if job is not None:
+        try:
+            job.assign(process)
+        except Exception:
+            process.terminate()
+            process.wait(timeout=5)
+            job.close()
+            raise
+        process.desktop_job = job
+    return process
 
 
 def native_port_open(port):
@@ -342,6 +414,9 @@ class RuntimeSession:
                 "PACKAGE_REQUIRED",
                 "Falta instalar el paquete, Python, un certificado o el estado sellado de OCOTE.",
             )
+        from bootstrap import rotate_technical_log
+
+        rotate_technical_log(self.log_path)
         self.log = self.log_path.open("a", encoding="utf-8")
         with self.control_lock:
             if self.stop_requested or self.closed or self.cancelled.is_set():
@@ -726,16 +801,59 @@ class BrowserSession:
             self.pid, focus=focus, close=close, executable=self.executable, profile=self.profile
         )
 
+    def active(self):
+        job = vars(self.process).get("desktop_job")
+        if job is not None:
+            return job.active()
+        return bool(profile_processes(self.executable, self.profile))
+
+
+def profile_processes(executable, profile):
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD),
+                    ("pid", wintypes.DWORD), ("heap", ctypes.c_size_t),
+                    ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+                    ("parent", wintypes.DWORD), ("priority", wintypes.LONG),
+                    ("flags", wintypes.DWORD), ("name", wintypes.WCHAR * 260)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    kernel.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(Entry)]
+    kernel.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(Entry)]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
+    if snapshot in {None, ctypes.c_void_p(-1).value}:
+        raise DesktopError("DESKTOP_BROWSER_PROCESS_UNAVAILABLE", "No se verificaron procesos.")
+    result = []
+    try:
+        entry = Entry(size=ctypes.sizeof(Entry))
+        available = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while available:
+            if (entry.name.lower() == Path(executable).name.lower()
+                    and browser_owns_window(entry.pid, executable, profile)):
+                result.append(entry.pid)
+            available = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
+    return result
+
 
 def close_browser(process):
     if isinstance(process, BrowserSession):
         process.visible(close=True)
         deadline = time.monotonic() + 10
         waiting = threading.Event()
-        while process.visible():
+        while process.visible() or process.active():
             if time.monotonic() >= deadline:
                 raise DesktopError("BROWSER_CLOSE_PENDING", "La ventana propia sigue cerrando.")
             waiting.wait(0.1)
+        job = vars(process.process).get("desktop_job")
+        if job is not None:
+            job.close()
+        close_profile(process.executable, process.profile)
         return
     if process is None or process.poll() is not None:
         return
@@ -747,6 +865,53 @@ def close_browser(process):
             "BROWSER_CLOSE_PENDING",
             "La ventana sigue cerrando. No se forzo el navegador; cierra sus dialogos y reintenta.",
         ) from None
+
+
+def close_profile(executable, profile):
+    import shutil
+
+    from bootstrap import atomic_json, plain_path, private_directory
+
+    profile = Path(profile).absolute()
+    private = Path(os.environ["LOCALAPPDATA"]) / "OCOTE/desktop"
+    if (profile.parent != private / "browser-profile" or len(profile.name) != 32
+            or any(char not in "0123456789abcdef" for char in profile.name)):
+        return
+    plain_path(profile)
+    if profile_processes(executable, profile):
+        raise DesktopError("DESKTOP_BROWSER_CLOSE_PENDING", "El perfil sigue en uso.")
+    receipts = private_directory(private / "closed-browser-profiles")
+    receipt = receipts / (profile.name + ".json")
+    atomic_json(receipt, {"format": "ocote-closed-browser-profile-v1",
+                         "profile": str(profile), "executable": str(executable)})
+    if profile.exists():
+        for entry in profile.rglob("*"):
+            plain_path(entry)
+        try:
+            shutil.rmtree(profile)
+        except PermissionError:
+            return
+    receipt.unlink(missing_ok=True)
+
+
+def clean_closed_profiles(private):
+    receipts = Path(private) / "closed-browser-profiles"
+    if not receipts.is_dir():
+        return
+    from bootstrap import plain_path
+
+    plain_path(receipts.absolute())
+    for receipt in receipts.glob("*.json"):
+        plain_path(receipt)
+        if receipt.stat().st_size > 32768:
+            continue
+        value = json.loads(receipt.read_text())
+        if (value.get("format") != "ocote-closed-browser-profile-v1"
+                or Path(value.get("profile", "")).name != receipt.stem
+                or Path(value.get("executable", "")).name.lower()
+                not in {"chrome.exe", "msedge.exe"}):
+            continue
+        close_profile(value["executable"], value["profile"])
 
 
 class PairingDialog:
@@ -1345,6 +1510,7 @@ def main(*, started=None):
             if prepared is None:
                 return
             instance.state_provider = lambda: application_lifecycle.state
+            clean_closed_profiles(private)
             config_path, created = prepared
             if created or "--trust-ca" in __import__("sys").argv:
                 candidate = load_config(config_path)
@@ -1469,6 +1635,7 @@ def main(*, started=None):
                             stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,
+                            auxiliary_profile=profile,
                         )
                         browser = BrowserSession(process, executable, profile)
                         browser_deadline = time.monotonic() + 30

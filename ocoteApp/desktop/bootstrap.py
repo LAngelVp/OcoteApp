@@ -41,6 +41,7 @@ def startup_log(stage, started, *, path=None, occurred=None):
     directory = Path(os.environ["LOCALAPPDATA"]) / "OCOTE/desktop"
     path = Path(path) if path is not None else private_directory(directory) / "launcher.log"
     plain_path(path.absolute())
+    rotate_technical_log(path)
     if path.exists():
         ensure_private(path)
     with path.open("a", encoding="utf-8") as stream:
@@ -51,6 +52,29 @@ def startup_log(stage, started, *, path=None, occurred=None):
                                           - started) * 1000),
         }) + "\n")
         stream.flush()
+
+
+def rotate_technical_log(path, *, maximum=2 * 1024**2, retained=3, maximum_age_days=14):
+    path = plain_path(Path(path).absolute())
+    if path.name not in {"launcher.log", "desktop-upgrade.log"} or not path.exists():
+        return
+    if not 1 <= retained <= 5 or maximum < 1024 or not 1 <= maximum_age_days <= 90:
+        raise ValueError("DESKTOP_LOG_POLICY_REJECTED")
+    metadata = path.stat()
+    if (metadata.st_size <= maximum
+            and time.time() - metadata.st_mtime <= maximum_age_days * 86400):
+        return
+    paths = [path.with_name(path.name + "." + str(index)) for index in range(1, retained + 1)]
+    for selected in paths:
+        plain_path(selected)
+    try:
+        paths[-1].unlink(missing_ok=True)
+        for index in range(retained - 1, 0, -1):
+            if paths[index - 1].exists():
+                os.replace(paths[index - 1], paths[index])
+        os.replace(path, paths[0])
+    except PermissionError:
+        return
 
 
 def canonical(value):
@@ -378,16 +402,70 @@ class OpeningVerification:
 
 
 class VerifiedDistribution:
-    def __init__(self, directory, manifest_hash):
+    def __init__(self, directory, manifest_hash, *, snapshot=None):
         self.directory = plain_path(Path(directory).absolute())
         self.manifest_hash = manifest_hash
-        self.snapshot = OpeningVerification._snapshot(self)
+        self.snapshot = snapshot if snapshot is not None else OpeningVerification._snapshot(self)
 
     def check(self, directory):
         if (Path(directory).absolute() != self.directory
                 or OpeningVerification._snapshot(self) != self.snapshot):
             raise ValueError("DESKTOP_OPENING_CHANGED")
         return self.manifest_hash
+
+
+def install_backend_bytecode(bundle, release):
+    import importlib.abc
+    import importlib.machinery
+    import importlib.util
+    import marshal
+    from types import CodeType
+
+    bundle, release = Path(bundle), Path(release)
+    runtime_inventory = json.loads((bundle / "runtime-inventory.json").read_text())
+    inventory = runtime_inventory.get("backend_bytecode", {})
+    if not inventory:
+        return None
+    root = release / "backend"
+    manifest = json.loads((release / "manifest.json").read_text())
+    for name, item in inventory.items():
+        relative_path(name)
+        relative_path(item["cache"])
+        if (not item["cache"].startswith("backend-bytecode/")
+                or manifest["files"]["backend/" + name]["sha256"] != item["source_sha256"]):
+            raise ValueError("DESKTOP_BACKEND_BYTECODE_SOURCE_REJECTED")
+
+    class Loader(importlib.machinery.SourceFileLoader):
+        def get_code(self, fullname):
+            relative = Path(self.path).relative_to(root).as_posix()
+            item = inventory[relative]
+            content = plain_path((bundle / "desktop" / item["cache"]).absolute()).read_bytes()
+            source = Path(self.path).read_bytes()
+            if (hashlib.sha256(content).hexdigest() != item["sha256"]
+                    or content[:8] != importlib.util.MAGIC_NUMBER + b"\x03\x00\x00\x00"
+                    or content[8:16] != importlib.util.source_hash(source)):
+                raise ImportError("DESKTOP_BACKEND_BYTECODE_REJECTED")
+            result = marshal.loads(content[16:])
+            if not isinstance(result, CodeType):
+                raise ImportError("DESKTOP_BACKEND_BYTECODE_REJECTED")
+            return result
+
+    class Finder(importlib.abc.MetaPathFinder):
+        def find_spec(self, fullname, path=None, target=None):
+            if fullname.split(".")[0] not in {"app", "tools"}:
+                return None
+            spec = importlib.machinery.PathFinder.find_spec(fullname, path)
+            if spec is None or spec.origin is None:
+                return None
+            source = Path(spec.origin)
+            if source.is_relative_to(root) and source.relative_to(root).as_posix() in inventory:
+                spec.loader = Loader(fullname, str(source))
+                return spec
+            return None
+
+    finder = Finder()
+    sys.meta_path.insert(0, finder)
+    return finder
 
 
 def activate_bundle(directory, *, opening=None, cache_directory=None):
@@ -1006,6 +1084,14 @@ def configure_installed(bundle, base, *, update_sealed=None, opening=None):
         from launcher import Configuration
 
         startup_check("CONFIG_INVALID", lambda: Configuration.parse(existing))
+        from managed_update import pending_reopening
+
+        pending = pending_reopening(base)
+        if pending is not None:
+            if update_sealed is None:
+                raise StartupError("STATE_CLASSIFICATION", "RESUME_REQUIRED")
+            update_sealed(pending)
+            return configure_installed(bundle, base, update_sealed=update_sealed, opening=opening)
         selected_state = Path(existing["local"]["state_directory"])
         startup_check("STATE_CLASSIFICATION", lambda: installation_state(selected_state))
         if (home / "bootstrap.pending.json").exists():

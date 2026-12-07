@@ -282,7 +282,7 @@ def stop_owned_postgres(base, programs, support=None):
                 for index, value in enumerate(arguments)
             ):
                 raise DesktopError("PG_IDENTITY_REJECTED", "El comando no coincide con PGDATA.")
-            for mode in ("fast", "immediate"):
+            for mode in ("fast",):
                 if kernel.WaitForSingleObject(handle, 0) == 0:
                     break
                 if pid_file.read_text().splitlines() != lines:
@@ -313,9 +313,25 @@ def stop_running(base, programs, support=None):
         waiting.wait(0.2)
     for pid, name in managed_processes(base, programs):
         if name.lower() in {"python.exe", "pythonw.exe"}:
-            stop_owned_python(pid, base, programs)
+            raise DesktopError("PROCESS_STOP_PENDING",
+                               "El proceso propio sigue cerrando: PID " + str(pid)
+                               + ". No se reemplazaron binarios ni se forzo el runtime.")
     stop_owned_postgres(base, programs, support)
     blockers = managed_processes(base, programs)
+    from launcher import browser_executable, profile_processes
+
+    profiles = base / "desktop/browser-profile"
+    if profiles.is_dir():
+        for profile in profiles.iterdir():
+            if profile.is_dir() and re.fullmatch(r"[a-f0-9]{32}", profile.name):
+                for choice in ("edge", "chrome"):
+                    try:
+                        executable = browser_executable(choice)
+                    except DesktopError:
+                        continue
+                    blockers.extend((pid, executable.name) for pid in profile_processes(
+                        executable, profile,
+                    ))
     if blockers:
         raise DesktopError("PROCESS_STOP_PENDING", "Proceso bloqueando instalacion: "
                            + ", ".join(name + " PID " + str(pid) for pid, name in blockers))
@@ -447,6 +463,67 @@ def maintenance_step(stage, action):
         raise
 
 
+def check_disk_budget(programs, payload, *, cluster_bytes=0):
+    manifest = bootstrap.bundle_manifest(payload)
+    footprint = sum(item["bytes"] for item in manifest["files"].values())
+    required = footprint * 3 + max(cluster_bytes * 3, 1024**3)
+    if shutil.disk_usage(programs).free < required:
+        raise DesktopError("DESKTOP_DISK_SPACE_REQUIRED",
+                           "Espacio insuficiente para binarios, version, PostgreSQL y respaldos. "
+                           "Se requieren " + str((required + 1024**2 - 1) // 1024**2)
+                           + " MiB libres.")
+    return required
+
+
+def managed_cluster_size(base):
+    state = Path(base) / "desktop-installation/state"
+    metadata = state / "portable-postgres.json"
+    if not metadata.is_file():
+        return 0
+    bootstrap.plain_path(metadata.absolute())
+    values = json.loads(metadata.read_text())
+    data = bootstrap.plain_path(Path(values["data_directory"]).absolute())
+    if data == state or not data.is_relative_to(state):
+        raise DesktopError("PG_IDENTITY_REJECTED", "PGDATA no pertenece al estado gestionado.")
+    total, pending = 0, [data]
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                if entry.is_symlink() or path.is_junction():
+                    raise DesktopError("PG_IDENTITY_REJECTED", "Enlace inesperado en PGDATA.")
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(path)
+                else:
+                    total += entry.stat(follow_symlinks=False).st_size
+    return total
+
+
+def remove_obsolete_binary_files(programs, payload):
+    programs = bootstrap.plain_path(Path(programs).absolute())
+    if not (programs / "offline-manifest.json").is_file():
+        return []
+    previous = bootstrap.verify_bundle(programs)
+    following = bootstrap.bundle_manifest(payload)
+    obsolete = set(previous["files"]) - set(following["files"])
+    selected = []
+    for name in sorted(obsolete):
+        relative = bootstrap.relative_path(name)
+        if relative.parts[0] not in {"python", "desktop", "delivery"}:
+            continue
+        if any(part.lower() in {"state", "postgres-data", "postmaster.pid", "pg_version"}
+               for part in relative.parts):
+            raise DesktopError("DESKTOP_OBSOLETE_DATA_REJECTED", "Datos inesperados en binarios.")
+        path = bootstrap.plain_path(programs / name)
+        if bootstrap.digest(path) != previous["files"][name]["sha256"]:
+            raise DesktopError("DESKTOP_OBSOLETE_CHANGED", "El archivo anterior cambio.")
+        selected.append(path)
+    for path in selected:
+        path.unlink()
+    return [str(path.relative_to(programs)) for path in selected]
+
+
 def maintenance_failure(error):
     messages = {
         "DESKTOP_PRIVATE_DIRECTORY_REJECTED": "La ACL privada o el propietario no son validos.",
@@ -487,9 +564,29 @@ def main():
             payload / "delivery/public.pem", payload / "support",
         ))
         sys.path.insert(0, str(support / "backend"))
+    if arguments.action == "prepare":
+        from managed_update import guided_upgrade, pending_reopening
+
+        resume = pending_reopening(base)
+        if resume is not None:
+            import tkinter as tk
+
+            root = tk.Tk()
+            root.withdraw()
+            try:
+                guided_upgrade(root, resume)
+            finally:
+                root.destroy()
     maintenance_step("STOP_PROCESSES", lambda: stop_running(base, programs, support))
     if arguments.action == "prepare":
         maintenance_step("PREVIOUS_BINDING", lambda: preserve_binding(base, arguments.payload))
+        if arguments.payload is not None:
+            maintenance_step("DISK_BUDGET", lambda: check_disk_budget(
+                programs, arguments.payload, cluster_bytes=managed_cluster_size(base),
+            ))
+            maintenance_step("OBSOLETE_BINARIES", lambda: remove_obsolete_binary_files(
+                programs, arguments.payload,
+            ))
         maintenance_step("LEGACY_BINARIES", lambda: uninstall_previous(
             base, programs, clean_shortcuts=not arguments.isolated_profile,
         ))

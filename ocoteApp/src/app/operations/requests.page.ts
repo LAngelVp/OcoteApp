@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
@@ -15,6 +16,7 @@ import { Editor, reason } from '../shared/editor';
 import { instant, label } from '../shared/presentation';
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
     imports: [RouterLink, MatButtonModule, MatDialogModule, MatIconModule, MatSelectModule, MatTooltipModule, Feedback, Pager],
     template: `<header class="page-heading"><div><p class="eyebrow">COMPROMISOS</p><h1>Solicitudes de fecha</h1></div><button mat-icon-button aria-label="Recargar solicitudes" matTooltip="Recargar" [disabled]="loading()" (click)="load()"><mat-icon>refresh</mat-icon></button></header>
     <ocote-feedback [issue]="issue()" />@if (notice()) { <p class="notice" role="status">{{ notice() }}</p> }@if (loading()) { <p role="status">Cargando solicitudes...</p> }

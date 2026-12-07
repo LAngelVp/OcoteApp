@@ -48,8 +48,10 @@ def plans(user: CurrentUser, db: Database, limit: Limit = 5, cursor: UUID | None
     rows, following = page(
         db, service.scope(select(AnnualPlan), AnnualPlan, user), AnnualPlan, limit, cursor
     )
+    progress = service.progress_batch(db, user, [record.id for record in rows], plans=True)
     return {
-        "items": [service.plan_view(db, record, user) for record in rows],
+        "items": [{**service.state(record), "progress_percent": progress.get(record.id)}
+                  for record in rows],
         "next_cursor": following,
     }
 
@@ -106,8 +108,10 @@ def objectives(
     if department_id:
         query = query.where(Objective.department_id == department_id)
     rows, following = page(db, query, Objective, limit, cursor)
+    progress = service.progress_batch(db, user, [record.id for record in rows])
     return {
-        "items": [service.objective_view(db, record, user) for record in rows],
+        "items": [{**service.state(record), "progress_percent": progress.get(record.id)}
+                  for record in rows],
         "next_cursor": following,
     }
 
@@ -197,10 +201,14 @@ def tasks(
         )
     }
     moment, zone = service.instant(db), service.timezone(db)
+    from app.services.collaboration import task_indicators_batch
+
+    indicators = task_indicators_batch(db, user, [record.id for record in rows], moment=moment)
     result = {
         "items": [
             service.task_view(
-                db, row, user, counts=counts.get(row.id, (0, 0)), moment=moment, zone=zone
+                db, row, user, counts=counts.get(row.id, (0, 0)), moment=moment, zone=zone,
+                indicators=indicators[row.id],
             )
             for row in rows
         ],

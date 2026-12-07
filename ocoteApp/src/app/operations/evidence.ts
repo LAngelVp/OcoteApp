@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, inject, input, OnInit, output, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -9,6 +10,7 @@ import { Feedback } from '../shared/feedback';
 import { instant, reference } from '../shared/presentation';
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
     selector: 'ocote-evidence',
     imports: [MatButtonModule, MatIconModule, MatTooltipModule, Feedback],
     template: `<section class="detail-section"><header class="page-heading"><h2>Evidencias</h2><button mat-icon-button aria-label="Recargar evidencias" matTooltip="Recargar" [disabled]="busy()" (click)="load()"><mat-icon>refresh</mat-icon></button></header>

@@ -38,6 +38,49 @@ def add_child(client, task):
     )
 
 
+def test_progress_batch_is_one_scoped_group_query_and_preserves_empty_null():
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from sqlalchemy.dialects import postgresql
+
+    from app.services.operations import progress_batch
+
+    first, second = uuid4(), uuid4()
+    db = MagicMock()
+    db.execute.return_value.all.return_value = [(first, 50)]
+    result = progress_batch(db, SimpleNamespace(role="admin"), [first, second], plans=True)
+    assert result == {first: 50.0} and result.get(second) is None
+    db.execute.assert_called_once()
+    compiled = str(db.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "avg(CASE" in compiled and "GROUP BY objectives.annual_plan_id" in compiled
+    assert progress_batch(db, SimpleNamespace(role="admin"), []) == {}
+    db.execute.assert_called_once()
+
+
+def test_task_indicators_batch_uses_two_queries_and_merges_overlapping_intervals(monkeypatch):
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from app.services import collaboration
+
+    first, second = uuid4(), uuid4()
+    moment = datetime(2026, 12, 7, 12, tzinfo=UTC)
+    opened = datetime(2026, 12, 7, 11, tzinfo=UTC)
+    db = MagicMock()
+    db.execute.return_value.all.side_effect = [[(first, 2)], [
+        (first, opened, None), (first, opened, moment),
+    ]]
+    monkeypatch.setattr(collaboration, "enabled", lambda *_args: True)
+    values = collaboration.task_indicators_batch(
+        db, SimpleNamespace(role="admin"), [first, second], moment=moment,
+    )
+    assert db.execute.call_count == 2
+    assert values[first] == {"pending_predecessors": 2, "open_impediments": 1,
+                             "impeded_seconds": 3600.0}
+    assert values[second]["impeded_seconds"] == 0
+
+
 def test_real_flexible_periods_and_contractions(core):
     client, _, task, plan, objective, person, _ = core
     duplicate = command(

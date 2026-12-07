@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, computed, input } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { Row } from '../core/api';
@@ -119,6 +120,7 @@ function sections(record: Row, audit: boolean): DetailSection[] {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
     selector: 'ocote-record-details', imports: [MatIconModule],
     template: `@if (summary()) {
     <header class="record-summary"><mat-icon aria-hidden="true">description</mat-icon><div><h3>{{ title() }}</h3>

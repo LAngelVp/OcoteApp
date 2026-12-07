@@ -4,6 +4,8 @@ import os
 import re
 import socket
 import subprocess
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from uuid import uuid4
 
@@ -26,6 +28,40 @@ OPTIONS = (
     "-h 127.0.0.1 -p {port} -c log_statement=none -c log_min_error_statement=panic "
     "-c log_parameter_max_length=0 -c log_parameter_max_length_on_error=0"
 )
+_desktop_profile = ContextVar("ocote_desktop_postgres_profile", default=None)
+DESKTOP_PROFILE = {
+    "shared_buffers": 32, "max_connections": 20, "work_mem": 2,
+    "maintenance_work_mem": 16, "max_parallel_workers": 0, "wal_buffers": 4,
+}
+
+
+@contextmanager
+def desktop_profile(values=None):
+    selected = {**DESKTOP_PROFILE, **(values or {})}
+    bounds = {"shared_buffers": (16, 128), "max_connections": (10, 40),
+              "work_mem": (1, 8), "maintenance_work_mem": (8, 64),
+              "max_parallel_workers": (0, 2), "wal_buffers": (1, 16)}
+    if set(selected) != set(bounds) or any(
+        type(value) is not int or not bounds[name][0] <= value <= bounds[name][1]
+        for name, value in selected.items()
+    ):
+        raise failure("SETUP_LOCAL_PROFILE_REJECTED", 409)
+    token = _desktop_profile.set(selected)
+    try:
+        yield
+    finally:
+        _desktop_profile.reset(token)
+
+
+def startup_options(port):
+    result = OPTIONS.format(port=port)
+    selected = _desktop_profile.get()
+    if selected is not None:
+        for name, value in selected.items():
+            unit = "MB" if name.endswith("mem") or name in {"shared_buffers", "wal_buffers"} else ""
+            result += " -c " + name + "=" + str(value) + unit
+        result += " -c fsync=on -c synchronous_commit=on -c full_page_writes=on -c autovacuum=on"
+    return result
 
 
 def failure(code="SETUP_LOCAL_PREPARATION_FAILED", status=503):
@@ -245,7 +281,7 @@ class PortablePostgres:
                 "-l",
                 self.state / "postgres-server.log",
                 "-o",
-                OPTIONS.format(port=self.configuration.port),
+                startup_options(self.configuration.port),
                 "-w",
                 "-t",
                 "60",
@@ -363,7 +399,7 @@ def verify_version(binaries):
         raise failure("SETUP_PORTABLE_VERSION_REJECTED", 409) from None
 
 
-def ensure_started(state, metadata, binaries):
+def ensure_started(state, metadata, binaries, *, on_started=None):
     from app.services.installation import write_private
 
     state = Path(state).absolute()
@@ -405,23 +441,21 @@ def ensure_started(state, metadata, binaries):
         if status != 3 or (data / "postmaster.pid").exists():
             raise failure("SETUP_LOCAL_RECOVERY_REQUIRED", 409)
         port_available(metadata["port"])
-        native_command(
-            root / "bin/pg_ctl.exe",
-            [
-                "-D",
-                data,
-                "-l",
-                state / "postgres-server.log",
-                "-o",
-                OPTIONS.format(port=metadata["port"]),
-                "-w",
-                "-t",
-                "60",
-                "start",
-            ],
-            state,
-            label="pg-runtime-start",
-        )
+        try:
+            native_command(
+                root / "bin/pg_ctl.exe",
+                ["-D", data, "-l", state / "postgres-server.log", "-o",
+                 startup_options(metadata["port"]), "-w", "-t", "60", "start"],
+                state, label="pg-runtime-start",
+            )
+        finally:
+            if on_started is not None and (data / "postmaster.pid").is_file():
+                started = (data / "postmaster.pid").read_text().splitlines()
+                if (len(started) < 4 or Path(started[1]).resolve() != data.resolve()
+                        or int(started[3]) != metadata["port"]
+                        or not process_matches(int(started[0]), root / "bin/postgres.exe", data)):
+                    raise failure("SETUP_LOCAL_IDENTITY_REJECTED", 409)
+                on_started(state, metadata, root)
         lines = (data / "postmaster.pid").read_text().splitlines()
         if (
             len(lines) < 4

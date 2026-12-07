@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { HttpClient, HttpContext, HttpErrorResponse } from '@angular/common/http';
 import { afterNextRender, Component, inject, Injector, OnDestroy, OnInit, signal, viewChild } from '@angular/core';
 import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, ValidatorFn, Validators } from '@angular/forms';
@@ -20,6 +21,7 @@ import { localPasswordValid, setupAddress, setupCA, setupDataPath, setupEmail, s
 export { localPasswordValid } from './setup.validation';
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   providers: [{ provide: MAT_FORM_FIELD_DEFAULT_OPTIONS, useValue: { subscriptSizing: 'dynamic' } }],
   imports: [ReactiveFormsModule, MatButtonModule, MatCheckboxModule, MatFormFieldModule,
     MatIconModule, MatInputModule, MatSelectModule, MatStepperModule, Feedback, FormNoteComponent, FieldHelpComponent, LogoImage],

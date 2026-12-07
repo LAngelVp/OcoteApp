@@ -388,6 +388,7 @@ def perform_upgrade(plan, credentials):
                 input=json.dumps({"operator": credentials["operator"]}), text=True,
                 capture_output=True, env=runtime_environment(),
                 creationflags=subprocess.CREATE_NO_WINDOW,
+                timeout=120,
             )
             if completed.returncode:
                 code = subprocess_cause(completed)
@@ -470,6 +471,88 @@ def perform_upgrade(plan, credentials):
         credentials.clear()
 
 
+def pending_reopening(base):
+    base = bootstrap.plain_path(Path(base).absolute())
+    home = base / "desktop-installation"
+    pending = home / "desktop-update.pending.json"
+    if not pending.is_file():
+        return None
+    bootstrap.plain_path(pending)
+    if pending.stat().st_size > 32768:
+        raise DesktopError("DESKTOP_RESUME_INVALID", "El pendiente excede el limite permitido.")
+    value = json.loads(pending.read_text())
+    if set(value) != {"config", "evidence", "version"}:
+        raise DesktopError("DESKTOP_RESUME_INVALID", "El pendiente no tiene un formato valido.")
+    config_path, evidence = (bootstrap.plain_path(Path(value[name]).absolute())
+                             for name in ("config", "evidence"))
+    if (config_path.parent != home or evidence.parent != home
+            or not config_path.name.startswith("upgrade-config-")
+            or not evidence.name.startswith("upgrade-")
+            or not (evidence / "complete.json").is_file()):
+        raise DesktopError("DESKTOP_RESUME_DIAGNOSIS_REQUIRED",
+                           "El intento no tiene un recibo completo; conserva el estado.")
+    return {"resume": True, "base": base, "version": value["version"],
+            "candidate_path": config_path, "evidence": evidence, "pending": value}
+
+
+def resume_reopening(plan, operator):
+    import subprocess
+
+    from launcher import RuntimeSession, runtime_environment
+
+    base, evidence, path = plan["base"], plan["evidence"], plan["candidate_path"]
+    pending = base / "desktop-installation/desktop-update.pending.json"
+    if json.loads(pending.read_text()) != plan["pending"]:
+        raise DesktopError("DESKTOP_RESUME_CHANGED", "El pendiente cambio; no se reabrio.")
+    config = Configuration.parse(json.loads(path.read_text()))
+    bundle = Path(config.local["python_executable"]).parent.parent
+    home = base / "desktop-installation"
+    if (bundle != managed_root() and bundle.parent != managed_root()
+            or Path(config.local["state_directory"]) != home / "state"
+            or signer(config.local["public_key"]) != signer(home / "signing-public.pem")):
+        raise DesktopError("DESKTOP_RESUME_ROUTES_REJECTED", "Las rutas del intento no coinciden.")
+    bootstrap.verify_bundle(bundle)
+    arguments = [config.local["python_executable"], "-I", "-B",
+                 str(Path(__file__).with_name("runtime_host.py")), "--config", str(path),
+                 "--evidence", str(evidence)]
+    options = {"input": json.dumps({"operator": operator}), "text": True,
+               "capture_output": True, "env": runtime_environment(),
+               "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    verified = subprocess.run([*arguments, "--validate-reopen"], timeout=120, **options)
+    if verified.returncode:
+        code = subprocess_cause(verified)
+        raise DesktopError(code, "No se autentico el intento original: " + code)
+    session = RuntimeSession(config, path, base / "desktop-installation/desktop-upgrade.log")
+    primary = None
+    try:
+        session.start(allow_maintenance=True)
+        reopened = subprocess.run([*arguments, "--reopen"], timeout=120, **options)
+        if reopened.returncode:
+            code = subprocess_cause(reopened)
+            raise DesktopError(code, "No se verifico la reapertura: " + code)
+    except Exception as error:
+        primary = error
+        raise
+    finally:
+        try:
+            session.close()
+        except Exception:
+            if primary is None:
+                raise
+    if json.loads(pending.read_text()) != plan["pending"]:
+        raise DesktopError("DESKTOP_RESUME_CHANGED", "El pendiente cambio tras reabrir.")
+    receipt = evidence / "reopen.json"
+    if not receipt.is_file():
+        raise DesktopError("DESKTOP_RESUME_RECEIPT_MISSING", "Falta el recibo de reapertura.")
+    pending.rename(evidence / "desktop-update.completed.json")
+    bundle = Path(config.local["python_executable"]).parent.parent
+    transition = plan_transition(bundle, base, base / "desktop-config.json")
+    if transition is not None:
+        transition["verified_reopening"] = receipt
+        commit_transition(transition)
+    return receipt
+
+
 def guided_upgrade(root, plan):
     import tkinter as tk
     from tkinter import messagebox, ttk
@@ -485,12 +568,14 @@ def guided_upgrade(root, plan):
     portable = (plan["base"] / "desktop-installation/state/portable-postgres.json").is_file()
     administrative_role = tk.StringVar(value="postgres" if portable else "")
     administrative_password = tk.StringVar()
-    for label, variable, hidden in (
-        ("Operador responsable", operator, False), ("Contrasena runtime", runtime, True),
-        ("Contrasena migrador", migrator, True),
-        ("Rol administrador SQL para restauracion", administrative_role, False),
-        ("Contrasena administrador SQL (postgres en Local)", administrative_password, True),
-    ):
+    fields = [("Operador responsable", operator, False)]
+    if not plan.get("resume"):
+        fields.extend([
+            ("Contrasena runtime", runtime, True), ("Contrasena migrador", migrator, True),
+            ("Rol administrador SQL para restauracion", administrative_role, False),
+            ("Contrasena administrador SQL (postgres en Local)", administrative_password, True),
+        ])
+    for label, variable, hidden in fields:
         ttk.Label(window, text=label).pack(anchor="w", padx=16)
         ttk.Entry(window, textvariable=variable, show="*" if hidden else "", width=60).pack(
             padx=16, pady=4
@@ -503,6 +588,21 @@ def guided_upgrade(root, plan):
 
     def start():
         nonlocal running
+        if plan.get("resume"):
+            if running or not operator.get().strip():
+                return
+            running = True
+            button.configure(state="disabled")
+            resume_operator = operator.get().strip()
+            def resume():
+                try:
+                    result.append(resume_reopening(plan, resume_operator))
+                except Exception as failure:
+                    error.append(failure)
+            import threading
+
+            threading.Thread(target=resume, daemon=True).start()
+            return
         if (running or not operator.get().strip() or not runtime.get() or not migrator.get()
                 or not administrative_role.get().strip() or not administrative_password.get()):
             return

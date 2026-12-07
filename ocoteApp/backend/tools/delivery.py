@@ -340,7 +340,7 @@ def start_server(arguments, *, verified_manifest=None):
         app = create_setup_app(setup)
         app.state.activate_runtime = lambda: runtime_app(arguments.state)
     else:
-        app = runtime_app(arguments.state)
+        app = runtime_app(arguments.state, channel=getattr(arguments, "runtime_channel", "web"))
     frontend = ROOT / "frontend"
 
     @app.get("/{spa_path:path}", include_in_schema=False)
@@ -358,6 +358,7 @@ def start_server(arguments, *, verified_manifest=None):
         port=arguments.port,
         timeout_graceful_shutdown=2,
         timeout_keep_alive=2,
+        limit_concurrency=getattr(getattr(app.state, "settings", None), "http_concurrency", 64),
         access_log=False,
         proxy_headers=False,
         ssl_certfile=str(arguments.tls_cert) if arguments.tls_cert else None,

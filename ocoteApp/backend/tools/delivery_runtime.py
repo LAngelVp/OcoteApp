@@ -67,7 +67,7 @@ def read_bootstrap(directory):
     return sealed
 
 
-def runtime_app(directory):
+def runtime_app(directory, *, channel="web"):
     directory = Path(directory).absolute()
     sealed = read_bootstrap(directory)
     if "portable_postgres" in sealed:
@@ -93,6 +93,7 @@ def runtime_app(directory):
         query=query,
     )
     settings = DeliverySettings(
+        runtime_channel=channel,
         _env_file=None,
         app_env="production",
         deployment_mode=connection["mode"],

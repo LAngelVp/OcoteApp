@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -31,6 +32,7 @@ export class Pagination {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
     selector: 'ocote-pager',
     imports: [MatButtonModule, MatIconModule, MatSelectModule, MatTooltipModule],
     template: `<nav aria-label="Paginaci&oacute;n">

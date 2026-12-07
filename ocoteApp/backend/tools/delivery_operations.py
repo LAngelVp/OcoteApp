@@ -18,7 +18,7 @@ from tools.delivery_runtime import read_bootstrap
 from tools.delivery_security import verify_signature
 
 
-def reopen(
+def authenticate_reopen(
     *,
     state,
     receipt,
@@ -30,7 +30,6 @@ def reopen(
     signature,
     public_key,
     operator,
-    client_factory=httpx.Client,
 ):
     identity = str(UUID(str(expected_instance)))
     origin = https_origin(origin)
@@ -75,6 +74,20 @@ def reopen(
         )
     ):
         raise ValueError("Upgrade is not verified for this maintenance state")
+    return {"identity": identity, "trusted": trusted, "bootstrap": bootstrap,
+            "completed": completed, "marker": marker, "mac": mac}
+
+
+def reopen(*, state, receipt, maintenance, expected_instance, origin, ca_file,
+           artifact, signature, public_key, operator, client_factory=httpx.Client):
+    checked = authenticate_reopen(
+        state=state, receipt=receipt, maintenance=maintenance, expected_instance=expected_instance,
+        origin=origin, ca_file=ca_file, artifact=artifact, signature=signature,
+        public_key=public_key, operator=operator,
+    )
+    state, receipt, maintenance = Path(state), Path(receipt), Path(maintenance)
+    identity, trusted, bootstrap = checked["identity"], checked["trusted"], checked["bootstrap"]
+    completed, marker, mac = checked["completed"], checked["marker"], checked["mac"]
     tls = ssl.create_default_context(cafile=str(ca_file))
     if not tls.check_hostname or tls.verify_mode != ssl.CERT_REQUIRED:
         raise ValueError("Strict TLS verification required")
@@ -104,6 +117,7 @@ def reopen(
     ):
         raise ValueError("Operating state changed during health verification")
     report = {
+        "format": "ocote-reopening-v1",
         "state": "reopened",
         "reopened_at": datetime.now(UTC).isoformat(),
         "request_id": str(uuid4()),

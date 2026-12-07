@@ -28,6 +28,7 @@ DesktopError, NoRedirect, load_config = (
     launcher.load_config,
 )
 runtime_tls_context = importlib.import_module("bootstrap").runtime_tls_context
+_verified_snapshots = {}
 
 
 @contextmanager
@@ -77,9 +78,10 @@ def verify_release(config, *, cache_directory=None):
         encoded = canonical(manifest)
         if (root / "manifest.json").read_bytes() != encoded:
             raise ValueError("Extracted manifest differs")
-        verified_tree(root, {**manifest["files"], "manifest.json": {
+        snapshot = verified_tree(root, {**manifest["files"], "manifest.json": {
             "bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest(),
         }}, cache_directory)
+        _verified_snapshots[(root.absolute(), identity)] = snapshot
         return root, identity
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -138,7 +140,12 @@ class OwnedPostgres:
         self.record = None
 
     def observe(self, original, state, metadata, binaries):
-        result = original(state, metadata, binaries)
+        import inspect
+
+        options = {}
+        if "on_started" in inspect.signature(original).parameters:
+            options["on_started"] = self.capture
+        result = original(state, metadata, binaries, **options)
         if result.get("started"):
             self.capture(state, metadata, binaries)
         return result
@@ -311,7 +318,7 @@ def setup_application(root, state, origin, monitor):
     app = create_setup_app(setup)
 
     def activate():
-        runtime = runtime_app(state)
+        runtime = runtime_app(state, channel="desktop")
         sealed = read_bootstrap(state)
         monitor.update({name: sealed[name] for name in ("instance", "health_token")})
         sealed.clear()
@@ -393,8 +400,14 @@ def run(config, check_running=False, allow_maintenance=False, *, cache_directory
         ))
     from bootstrap import VerifiedDistribution
 
-    verified = VerifiedDistribution(root, manifest_hash)
+    verified = VerifiedDistribution(root, manifest_hash, snapshot=_verified_snapshots.pop(
+        (root.absolute(), manifest_hash), None,
+    ))
     sys.path.insert(0, str(root / "backend"))
+    if cache_directory is not None:
+        from bootstrap import install_backend_bytecode
+
+        install_backend_bytecode(Path(config.local["python_executable"]).parent.parent, root)
     startup_event("RUNTIME_IMPORTS")
     import uvicorn
     from app.services import portable_postgres
@@ -427,6 +440,9 @@ def run(config, check_running=False, allow_maintenance=False, *, cache_directory
     original_run = uvicorn.run
 
     def serve(app, **options):
+        options["limit_concurrency"] = getattr(
+            getattr(getattr(app, "state", None), "settings", None), "http_concurrency", 8,
+        )
         options.update(timeout_graceful_shutdown=2, timeout_keep_alive=2)
         server = uvicorn.Server(uvicorn.Config(app, **options))
         server_holder.append(server)
@@ -484,7 +500,7 @@ def run(config, check_running=False, allow_maintenance=False, *, cache_directory
                 return
             runtime_entered = True
         startup_event("RUNTIME_BUILD")
-        with observe_postgres(owned, portable_postgres):
+        with observe_postgres(owned, portable_postgres), portable_postgres.desktop_profile():
             if phase in {"NEW", "PREPARED"}:
                 if phase == "PREPARED":
                     from bootstrap import reopen_prepared_state
@@ -505,6 +521,7 @@ def run(config, check_running=False, allow_maintenance=False, *, cache_directory
                 start_server(
                     SimpleNamespace(
                         action="runtime",
+                        runtime_channel="desktop",
                         state=state,
                         port=config.port,
                         behind_approved_proxy=False,
@@ -551,7 +568,7 @@ def run(config, check_running=False, allow_maintenance=False, *, cache_directory
         lifecycle_event("complete", **timings)
 
 
-def update_from_stdin(config, evidence, reopening=False):
+def update_from_stdin(config, evidence, reopening=False, *, validate_only=False):
     root, _manifest_hash = verify_release(config)
     sys.path.insert(0, str(root / "backend"))
     from tools.delivery_desktop import desktop_update
@@ -560,9 +577,34 @@ def update_from_stdin(config, evidence, reopening=False):
     if len(text) > 32768:
         raise ValueError("Private input too large")
     credentials = json.loads(text)
+    if validate_only:
+        from tools.delivery_operations import authenticate_reopen
+        from tools.delivery_runtime import read_bootstrap
+
+        state = Path(config.local["state_directory"])
+        sealed = read_bootstrap(state)
+        try:
+            checked = authenticate_reopen(
+                state=state, receipt=evidence / "complete.json",
+                maintenance=state / "maintenance.json",
+                expected_instance=sealed["instance"], origin=config.origin,
+                ca_file=config.local["ca_file"], artifact=config.local["artifact"],
+                signature=config.local["signature"], public_key=config.local["public_key"],
+                operator=credentials["operator"],
+            )
+            checked["bootstrap"].clear()
+            message = {"event": "resume_validated", "instance": sealed["instance"]}
+            print(json.dumps(message), flush=True)
+            return
+        finally:
+            sealed.clear()
+            credentials.clear()
     owner = OwnedPostgres()
     try:
-        desktop_update(config, evidence, credentials, owner, reopening=reopening)
+        from tools.delivery_upgrade import operation_budget
+
+        with operation_budget(120 if reopening else 1800):
+            desktop_update(config, evidence, credentials, owner, reopening=reopening)
     finally:
         credentials.clear()
         owner.close()
@@ -640,15 +682,17 @@ if __name__ == "__main__":
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--upgrade", action="store_true")
     operation.add_argument("--reopen", action="store_true")
+    operation.add_argument("--validate-reopen", action="store_true")
     parser.add_argument("--evidence", type=Path)
     arguments = parser.parse_args()
     try:
         with hidden_native_children():
             config = load_config(arguments.config)
-            if arguments.upgrade or arguments.reopen:
+            if arguments.upgrade or arguments.reopen or arguments.validate_reopen:
                 if arguments.evidence is None:
                     raise ValueError("New evidence directory required")
-                update_from_stdin(config, arguments.evidence, arguments.reopen)
+                update_from_stdin(config, arguments.evidence, arguments.reopen,
+                                  validate_only=arguments.validate_reopen)
             else:
                 if (arguments.verification_cache is not None
                         and arguments.verification_cache.absolute()
@@ -660,8 +704,10 @@ if __name__ == "__main__":
                 run(config, arguments.check_running, arguments.maintenance_runtime,
                     cache_directory=arguments.verification_cache, exit_before_runtime=True)
     except Exception as error:
-        if arguments.upgrade or arguments.reopen:
-            print(json.dumps(update_failure(error, reopening=arguments.reopen)), flush=True)
+        if arguments.upgrade or arguments.reopen or arguments.validate_reopen:
+            print(json.dumps(update_failure(
+                error, reopening=arguments.reopen or arguments.validate_reopen,
+            )), flush=True)
             raise SystemExit(1) from None
         print(json.dumps(runtime_failure(error)), flush=True)
         raise SystemExit(1) from None

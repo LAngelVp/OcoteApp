@@ -1,11 +1,14 @@
 import argparse
 import ast
 import base64
+import hashlib
 import importlib.metadata
 import json
+import marshal
 import os
 import py_compile
 import shutil
+import struct
 import subprocess
 import sys
 import zipfile
@@ -29,6 +32,28 @@ def compile_runtime_bytecode(runtime):
             "bytes": path.stat().st_size, "sha256": bootstrap.digest(path),
         }
     return files
+
+
+def compile_backend_bytecode(artifact, desktop):
+    import importlib.util
+
+    inventory = {}
+    with zipfile.ZipFile(artifact) as archive:
+        for name in sorted(archive.namelist()):
+            if not name.endswith(".py") or not name.startswith(("backend/app/", "backend/tools/")):
+                continue
+            source = archive.read(name)
+            relative = name.removeprefix("backend/")
+            cache = "backend-bytecode/" + relative.removesuffix(".py") + ".cpython-313.pyc"
+            target = desktop / cache
+            target.parent.mkdir(parents=True, exist_ok=True)
+            code = compile(source, "ocote-backend/" + name, "exec", dont_inherit=True)
+            content = (importlib.util.MAGIC_NUMBER + struct.pack("<I", 3)
+                       + importlib.util.source_hash(source) + marshal.dumps(code))
+            target.write_bytes(content)
+            inventory[relative] = {"cache": cache, "sha256": bootstrap.digest(target),
+                                   "source_sha256": hashlib.sha256(source).hexdigest()}
+    return inventory
 
 
 def package_lock(artifact):
@@ -291,8 +316,12 @@ def prepare(
             delivery / "public.pem",
         )
         bytecode = compile_runtime_bytecode(runtime) if precompile_bytecode else {}
+        backend_bytecode = (
+            compile_backend_bytecode(artifact, desktop) if precompile_bytecode else {}
+        )
         bootstrap.atomic_json(output / "runtime-inventory.json", {
             **native, "derived_bytecode": bytecode,
+            "backend_bytecode": backend_bytecode,
             "bytecode_mode": "checked-hash" if precompile_bytecode else "disabled",
         })
         for item in native["components"]:

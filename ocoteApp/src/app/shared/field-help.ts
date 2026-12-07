@@ -1,8 +1,10 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, input } from '@angular/core';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   selector: 'ocote-field-help',
   imports: [MatIconModule, MatTooltipModule],
   template: `<button type="button" [attr.aria-label]="'Ayuda sobre ' + label()" [matTooltip]="text()"

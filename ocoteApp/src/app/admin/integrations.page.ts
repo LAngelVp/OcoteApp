@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, effect, inject, OnDestroy, signal, untracked } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
@@ -92,6 +93,7 @@ export function apiKeyPayload(values: Row, record?: Row): Row {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   imports: [MatDialogModule, MatInputModule, MatButtonModule, MatIconModule, MatTooltipModule],
   styles: [`textarea{width:100%;min-height:120px;resize:vertical;overflow-wrap:anywhere}mat-dialog-content{min-width:0}`],
   template: `<h2 mat-dialog-title>{{ data.title }}</h2><mat-dialog-content><mat-label>Secreto emitido</mat-label><textarea matInput readonly aria-label="Secreto emitido una sola vez" [value]="data.value" autocomplete="off" spellcheck="false"></textarea>@if (copied()) { <p role="status">Secreto copiado.</p> }@if (failed()) { <p role="alert">Portapapeles no disponible.</p> }</mat-dialog-content><mat-dialog-actions align="end"><button mat-icon-button aria-label="Copiar secreto" matTooltip="Copiar secreto" (click)="copy()"><mat-icon>content_copy</mat-icon></button><button mat-button mat-dialog-close>Cerrar</button></mat-dialog-actions>`,
@@ -113,6 +115,7 @@ export class IntegrationSecret {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   imports: [DatePipe, MatButtonModule, MatIconModule, MatTabsModule, MatTooltipModule, Pager, Feedback],
   styles: [`:host{display:block;min-width:0}.toolbar,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.toolbar{padding:20px 0}.line{padding:16px 0;border-bottom:1px solid var(--ocote-border)}.line>div{min-width:0;overflow-wrap:anywhere}.line p{margin:4px 0}.meta{font-size:.875rem;color:var(--ocote-text-secondary)}.actions{display:flex;gap:4px;flex-wrap:wrap}h2{font-size:1.25rem}`],
   template: `<header class="page-heading"><div><p class="eyebrow">ADMINISTRACION</p><h1>Integraciones</h1></div><button mat-icon-button aria-label="Recargar integraciones" matTooltip="Recargar" (click)="load()" [disabled]="loading()"><mat-icon>refresh</mat-icon></button></header>

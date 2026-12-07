@@ -5,7 +5,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import Date, case, func, select
+from sqlalchemy import Date, Numeric, case, cast, func, select
 
 from app.core.errors import CommandError, ServiceUnavailable
 from app.models.evaluations import Evaluation
@@ -254,33 +254,30 @@ def priority(db, identity=None):
     return record.id
 
 
+def progress_batch(db, user, identities, *, plans=False):
+    identities = set(identities)
+    if not identities:
+        return {}
+    counts = select(
+        Subtask.task_id.label("task"), func.count(Subtask.id).label("total"),
+        func.count(Subtask.id).filter(Subtask.status == "completed").label("done"),
+    ).group_by(Subtask.task_id).subquery()
+    grouping = Objective.annual_plan_id if plans else Objective.id
+    progress = case(
+        (func.coalesce(counts.c.total, 0) == 0,
+         case((Task.completed_at.is_not(None), 100), else_=0)),
+        else_=cast(counts.c.done, Numeric) * 100 / func.nullif(counts.c.total, 0),
+    )
+    query = select(grouping, func.avg(progress)).select_from(Task).join(
+        Objective, Objective.id == Task.objective_id,
+    ).outerjoin(counts, counts.c.task == Task.id).where(grouping.in_(identities))
+    rows = db.execute(scope(query, Task, user).group_by(grouping)).all()
+    return {identity: round(float(value), 2) for identity, value in rows}
+
+
 def aggregate_progress(db, user, *, plan=None, objective=None):
-    query = select(
-        Task.id,
-        Task.completed_at,
-        func.count(Subtask.id),
-        func.count(Subtask.id).filter(Subtask.status == "completed"),
-    )
-    query = query.join(Objective, Objective.id == Task.objective_id).outerjoin(
-        Subtask, Subtask.task_id == Task.id
-    )
-    if plan:
-        query = query.where(Objective.annual_plan_id == plan)
-    if objective:
-        query = query.where(Objective.id == objective)
-    rows = db.execute(scope(query, Task, user).group_by(Task.id)).all()
-    if not rows:
-        return None
-    return round(
-        float(
-            sum(
-                (task_progress(done, count, closed is not None) for _, closed, count, done in rows),
-                Fraction(),
-            )
-            / len(rows)
-        ),
-        2,
-    )
+    identity = plan if plan is not None else objective
+    return progress_batch(db, user, [identity], plans=plan is not None).get(identity)
 
 
 def plan_view(db, record, user):
@@ -295,7 +292,7 @@ def subtask_view(db, record, *, moment=None, zone=None):
     return {**state(record), **timeliness(record, moment or instant(db), zone or timezone(db))}
 
 
-def task_view(db, record, user, *, counts=None, moment=None, zone=None):
+def task_view(db, record, user, *, counts=None, moment=None, zone=None, indicators=None):
     from app.services.collaboration import task_indicators
 
     total, completed = (
@@ -313,7 +310,8 @@ def task_view(db, record, user, *, counts=None, moment=None, zone=None):
     selected_priority = db.get(Priority, record.priority_id)
     return {
         **state(record),
-        "collaboration": task_indicators(db, user, record),
+        "collaboration": (indicators if indicators is not None
+                  else task_indicators(db, user, record)),
         **timeliness(record, moment or instant(db), zone or timezone(db)),
         "progress_percent": round(
             float(task_progress(completed, total, record.completed_at is not None)), 2

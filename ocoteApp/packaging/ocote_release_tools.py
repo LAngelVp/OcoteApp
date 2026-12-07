@@ -20,6 +20,22 @@ DEFAULT_INPUTS = RELEASES / "offline-inputs/python31312"
 PYTHON_VERSION = "3.13.12"
 
 
+def promote_directory(candidate, output, *, attempts=5, wait=None):
+    from threading import Event
+
+    wait = wait or Event().wait
+    if output.exists():
+        raise FileExistsError("La salida ya existe; no se reemplaza.")
+    for attempt in range(attempts):
+        try:
+            candidate.rename(output)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in {None, 5, 32} or attempt + 1 == attempts:
+                raise
+            wait(0.05 * (attempt + 1))
+
+
 def require_python():
     if os.name != "nt" or sys.version_info[:3] != (3, 13, 12):
         raise ValueError("Se requiere exactamente Python3.13.12 en Windows")
@@ -550,7 +566,7 @@ def build_release(arguments):
             shutil.copy2(public, candidate / "ocote-release-public.pem")
         git_clean("promotion", expected_commit=commit)
         boot.private_directory(output.parent)
-        candidate.rename(output)
+        promote_directory(candidate, output)
         print("Entregable listo:", output)
     except Exception as error:
         failure = {"state": "failed", "promoted": False}

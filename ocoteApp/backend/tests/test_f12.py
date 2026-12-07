@@ -18,6 +18,24 @@ def workbook_bytes(*rows):
     return content.getvalue()
 
 
+def test_report_spool_rejects_growth_and_concurrency_without_leaking_slot():
+    from app.core import tabular
+
+    with tabular.report_output(4) as output:
+        output.write(b"safe")
+        with pytest.raises(CommandError, match="EXPORT_TOO_LARGE"):
+            output.write(b"overflow")
+        assert output.getvalue() == b"safe"
+    assert tabular._render_slots.acquire(blocking=False)
+    assert tabular._render_slots.acquire(blocking=False)
+    try:
+        with pytest.raises(CommandError, match="REPORT_CAPACITY_BUSY"):
+            tabular.pdf_report(["title"], [["synthetic"]], {}, 1024)
+    finally:
+        tabular._render_slots.release()
+        tabular._render_slots.release()
+
+
 @pytest.mark.parametrize("file_format", ["csv", "xlsx"])
 def test_f12_parse_table_round_trip(file_format):
     content = (b"title,due_date\r\nOCOTE,2026-12-01\r\n" if file_format == "csv" else

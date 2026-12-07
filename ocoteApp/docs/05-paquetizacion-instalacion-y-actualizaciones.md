@@ -1,5 +1,46 @@
 # OCOTE: paquetizacion, instalacion y actualizaciones
 
+## 22. Oleadas De Endurecimiento rc27 (2026-12-07)
+
+[Acta50](03-estado-actual-y-roadmap.md#50-oleadas-p0-p1-p2-para-rc27-2026-12-07)
+registra fuentes/gates P0->P1->P2 y limites. No nuevo EXE ni permiso de instalar sobre
+operador; perfil y database/data intactos. Protegidos/locks no cambian.
+
+Desktop detecta pending antes de reemplazar payload y ofrece reanudar con operador,
+config original, firma Ed25519, HMAC, instancia, TLS y artefacto exactos. Validacion
+previa no inicia PG; luego runtime temporal, reopen y STOP limpio antes de confirmar
+binding. Sin complete autentico solo diagnostico; no reset de maintenance/pending.
+Fallo temprano verificado sin mutacion conserva reintento existente. Web reabrir usa
+target pendiente validado sin cambiar state/TLS/origen, no supervisor Desktop.
+
+Instalador espera IPC; Python vivo bloquea copia y PG solo fast/wait, sin immediate.
+Presupuesto de disco incluye payload/version/cluster/backups. Solo retira obsoletos
+del inventario anterior verificado y hash igual, nunca desconocidos/datos. Reemplazo
+Inno sigue sin ser transaccion atomica NTFS; corte requiere reparacion validada, no
+rollback de datos silencioso. Promocion de build reintenta5 bloqueos5/32, sin overwrite.
+
+Job KILL_ON_JOB_CLOSE restringido al navegador del perfil UUID: PG/pg_ctl/host/SQL
+quedan fuera. Arranque parcial de PG registra propiedad bajo lock antes de salir por
+error. Perfil Desktop32MB shared_buffers/20 conexiones/2MB work_mem/autovacuum y
+durabilidad on; Web conserva perfil previo. PoolDesktop2/Web3,overflow0,recycle1800s;
+concurrenciaHTTP8/64. Limites SQL existentes intactos. No objetivo RAM acreditado.
+
+Bytecode backend derivado CHECKED_HASH dentro del payload/inventario Desktop, ligado
+a fuente del ZIP firmado; loader mantiene **file**, verifica fuente/cache y no altera
+ZIP Web. Recepcion metadata reutiliza snapshot del mismo proceso sin omitir firma ni
+deep-on-change. Logs tecnicos2MiB/14dias/3 rotaciones; limpieza solo perfiles UUID con
+cierre verificado/recibo, nunca activos o perfil personal. No purga auditoria/evidencia.
+
+Upgrade Desktop tiene presupuesto1800s cooperativo por checkpoints seguros;120s para
+reapertura. No se mata SQL al expirar el global; operacion en curso debe finalizar
+seguramente. Imports/reportes mantienen limites; spool/transporte privado no elimina
+los buffers finales AEAD ni autoriza archivos sin scanner o configuracion explicita.
+ParalelismoPG/imports se difiere por frontera de bootstrap/propiedad, no se debilita.
+
+Gates647 aprobadas/47 omitidas,Angular286/286,production453.40kB/59archivos,Ruff/pip
+aprobados. PG/instalacion/reinicio reales pendientes; pruebas sinteticas no homologan
+cliente ni convierten rc26 en rc27. Comandos de revision/commit/build futuro en acta50.
+
 ## 21. Reapertura Temporal Y Recuperacion rc25 (2026-12-06)
 
 [Acta49](03-estado-actual-y-roadmap.md#49-reopen-rc25-y-recuperacion-pendiente-2026-12-06)

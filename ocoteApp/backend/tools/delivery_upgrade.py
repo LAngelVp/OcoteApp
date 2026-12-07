@@ -7,7 +7,9 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -41,8 +43,28 @@ from app.services.installation import (
 from app.services.platform import seal_path
 from tools.delivery import sha, verify
 
+_operation_deadline = ContextVar("ocote_upgrade_deadline", default=None)
+
+
+@contextmanager
+def operation_budget(seconds):
+    if type(seconds) is not int or not 1 <= seconds <= 3600:
+        raise CommandError(422, "DELIVERY_OPERATION_BUDGET_INVALID")
+    token = _operation_deadline.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _operation_deadline.reset(token)
+
+
+def budget_checkpoint():
+    deadline = _operation_deadline.get()
+    if deadline is not None and time.monotonic() >= deadline:
+        raise CommandError(503, "DELIVERY_OPERATION_BUDGET_EXCEEDED")
+
 
 def quiet(connection):
+    budget_checkpoint()
     if connection.execute(
         "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()"
         " AND pid<>pg_backend_pid() AND backend_type='client backend'",
@@ -176,6 +198,7 @@ def encrypt_backup(dump, root, instance, *, head=HEAD):
 
 
 def pg_run(executable, options, database, extra):
+    budget_checkpoint()
     environment = {name: value for name, value in os.environ.items() if not name.startswith("PG")}
     environment.update(
         PGPASSWORD=options["password"],

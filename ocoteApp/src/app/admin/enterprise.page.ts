@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, computed, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
@@ -19,6 +20,7 @@ const numberField = (key: string, label: string, min: number, max: number): Fiel
 const selectField = (key: string, label: string, values: string[]): Field => ({ key,label,type:'select',required:true,options:values.map(value => ({ value,label:codeLabel(value) })) });
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   imports: [DecimalPipe, MatButtonModule, MatIconModule, MatTabsModule, MatTooltipModule, Feedback, FormNoteComponent, FieldHelpComponent, LogoImage],
   styles: [`:host { display:block; min-width:0; } section { padding:24px 0; border-bottom:1px solid var(--ocote-border); }
     h2 { font-size:1.25rem; } .toolbar,.colors,.officials { display:flex; flex-wrap:wrap; gap:12px; align-items:center; }

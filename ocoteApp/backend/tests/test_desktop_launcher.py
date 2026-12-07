@@ -47,6 +47,266 @@ def bootstrap():
     return module
 
 
+def test_partial_postgres_start_captures_verified_owner_under_start_lock(
+    host, tmp_path, monkeypatch,
+):
+    import json
+
+    from app.services import portable_postgres as portable
+
+    state = tmp_path / "state"
+    data = state / "postgres-data"
+    data.mkdir(parents=True)
+    (data / "PG_VERSION").write_text("18")
+    metadata = {"kind": "local-portable-v1", "host": "127.0.0.1", "major": 18,
+                "data_directory": str(data), "port": 15432}
+    (state / "portable-postgres.json").write_text(json.dumps(metadata))
+    binaries = tmp_path / "binaries"
+    monkeypatch.setattr(portable, "private_root", lambda _path: None)
+    monkeypatch.setattr(portable, "validate_binaries", lambda _path: binaries)
+    monkeypatch.setattr(portable, "verify_version", lambda _path: None)
+    monkeypatch.setattr(portable, "port_available", lambda _port: None)
+    monkeypatch.setattr(portable, "process_matches", lambda *_arguments: True)
+    monkeypatch.setattr(portable, "state_data_directory", lambda *_arguments: data)
+    owner = host.OwnedPostgres()
+
+    def command(_binary, _arguments, _state, *, label, **_options):
+        if label == "pg-status":
+            return 3
+        if label == "pg-runtime-start":
+            assert (state / "postgres-start.lock").exists()
+            (data / "postmaster.pid").write_text("12345\n" + str(data) + "\n100\n15432\n")
+            raise portable.failure("SETUP_LOCAL_PREPARATION_FAILED")
+        assert label == "desktop-safe-stop"
+        assert _arguments[-1] == "stop" and "fast" in _arguments
+
+    monkeypatch.setattr(portable, "native_command", command)
+    with pytest.raises(Exception, match="SETUP_LOCAL_PREPARATION_FAILED"):
+        owner.observe(portable.ensure_started, state, metadata, binaries)
+    assert owner.record is not None
+    assert not (state / "postgres-start.lock").exists()
+    owner.close()
+    assert owner.record is None
+
+
+def test_upgrade_budget_stops_only_at_safe_checkpoint_without_terminating_sql(monkeypatch):
+    from app.core.errors import CommandError
+    from tools import delivery_upgrade
+
+    moment = [0.0]
+    monkeypatch.setattr(delivery_upgrade.time, "monotonic", lambda: moment[0])
+    execute = MagicMock()
+    monkeypatch.setattr(delivery_upgrade.subprocess, "run", execute)
+    with delivery_upgrade.operation_budget(1):
+        delivery_upgrade.budget_checkpoint()
+        moment[0] = 2
+        with pytest.raises(CommandError, match="DELIVERY_OPERATION_BUDGET_EXCEEDED"):
+            delivery_upgrade.pg_run(Path("pg_restore.exe"), {}, "synthetic", [])
+    execute.assert_not_called()
+    delivery_upgrade.budget_checkpoint()
+
+
+def test_installer_disk_budget_and_obsolete_cleanup_are_scoped(
+    installer_maintenance, tmp_path, monkeypatch,
+):
+    from types import SimpleNamespace
+
+    helper = installer_maintenance
+    programs, payload, data = (tmp_path / name for name in ("programs", "payload", "data"))
+    for path in (programs / "desktop", payload, data):
+        path.mkdir(parents=True)
+    obsolete = programs / "desktop/removed.py"
+    obsolete.write_bytes(b"old verified source")
+    (programs / "offline-manifest.json").write_text("{}")
+    (data / "preserved").write_bytes(b"operator data")
+    previous = {"files": {"desktop/removed.py": {"bytes": obsolete.stat().st_size,
+                "sha256": helper.bootstrap.digest(obsolete)}}}
+    following = {"files": {"desktop/new.py": {"bytes": 100, "sha256": "0" * 64}}}
+    monkeypatch.setattr(helper.bootstrap, "verify_bundle", lambda _path: previous)
+    monkeypatch.setattr(helper.bootstrap, "bundle_manifest", lambda _path: following)
+    monkeypatch.setattr(helper.shutil, "disk_usage", lambda _path: SimpleNamespace(free=100))
+    with pytest.raises(helper.DesktopError) as error:
+        helper.check_disk_budget(programs, payload)
+    assert error.value.code == "DESKTOP_DISK_SPACE_REQUIRED"
+    assert obsolete.exists()
+    removed = helper.remove_obsolete_binary_files(programs, payload)
+    assert removed == [str(Path("desktop/removed.py"))]
+    assert not obsolete.exists()
+    assert (data / "preserved").read_bytes() == b"operator data"
+
+
+def test_disk_budget_counts_only_managed_cluster_metadata(installer_maintenance, tmp_path):
+    import json
+
+    base = tmp_path / "profile"
+    data = base / "desktop-installation/state/postgres-data"
+    data.mkdir(parents=True)
+    (data / "synthetic-page").write_bytes(b"not a real database")
+    metadata = data.parent / "portable-postgres.json"
+    metadata.write_text(json.dumps({"data_directory": str(data)}))
+    assert installer_maintenance.managed_cluster_size(base) == len(b"not a real database")
+    metadata.write_text(json.dumps({"data_directory": str(tmp_path)}))
+    with pytest.raises(installer_maintenance.DesktopError):
+        installer_maintenance.managed_cluster_size(base)
+
+
+def test_auxiliary_job_cannot_contain_postgres_or_sql_host(desktop, tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    profile = tmp_path / "OCOTE/desktop/browser-profile" / ("a" * 32)
+    profile.mkdir(parents=True)
+    create = MagicMock()
+    monkeypatch.setattr(desktop.subprocess, "Popen", create)
+    for name in ("postgres.exe", "pg_ctl.exe", "python.exe", "pythonw.exe"):
+        with pytest.raises(desktop.DesktopError) as error:
+            desktop.silent_process([name, "--user-data-dir=" + str(profile)],
+                                   auxiliary_profile=profile)
+        assert error.value.code == "DESKTOP_AUX_JOB_FORBIDDEN"
+    create.assert_not_called()
+    assert os.environ["LOCALAPPDATA"] == str(tmp_path)
+
+
+def test_browser_close_waits_for_job_processes_after_window_disappears(desktop):
+    process = MagicMock()
+    process.desktop_job = MagicMock()
+    process.desktop_job.active.side_effect = [1, 0]
+    browser = desktop.BrowserSession(process, Path("chrome.exe"), Path("synthetic-profile"))
+    browser.visible = MagicMock(return_value=False)
+    desktop.close_browser(browser)
+    assert process.desktop_job.active.call_count == 2
+    process.desktop_job.close.assert_called_once()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native nontransactional Job Object")
+def test_native_job_closes_only_its_benign_suspended_child(desktop):
+    import subprocess
+
+    process = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", "print('AUXILIARY_READY',flush=True);input()"],
+        creationflags=4 | desktop.NO_WINDOW, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True,
+    )
+    job = desktop.AuxiliaryJob()
+    try:
+        job.assign(process)
+        assert process.stdout.readline().strip() == "AUXILIARY_READY"
+        assert job.active() >= 1
+        job.close()
+        process.wait(timeout=5)
+        assert process.poll() is not None
+    finally:
+        job.close()
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)
+        process.stdin.close()
+        process.stdout.close()
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_official_resume_uses_original_config_without_upgrade_and_keeps_pending_on_failure(
+    managed_transition, desktop, monkeypatch, failure,
+):
+    import json
+    import subprocess
+
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    state.mkdir()
+    (state / "sealed.json").write_text('{"state":"sealed","instance":"synthetic"}')
+    (state / "maintenance.json").write_text('{"state":"maintenance"}')
+    evidence = base / "desktop-installation/upgrade-synthetic"
+    evidence.mkdir()
+    (evidence / "complete.json").write_text('{"state":"verified_pending_reopening"}')
+    temporary = base / "desktop-installation/upgrade-config-synthetic.json"
+    values = desktop.load_config(config).document()
+    values["local"].update(
+        python_executable=str(current / "python/python.exe"),
+        artifact=str(current / "delivery/release.zip"),
+        signature=str(current / "delivery/release.zip.sig"),
+        public_key=str(base / "desktop-installation/signing-public.pem"),
+    )
+    managed.bootstrap.atomic_json(temporary, values)
+    pending = base / "desktop-installation/desktop-update.pending.json"
+    managed.bootstrap.atomic_json(pending, {"version": "1.2.0rc5", "config": str(temporary),
+                                           "evidence": str(evidence)})
+    session = MagicMock()
+    monkeypatch.setitem(sys.modules, "launcher", desktop)
+    monkeypatch.setattr(desktop, "RuntimeSession", lambda *_args: session)
+    commands = []
+
+    def run(arguments, **_options):
+        commands.append(arguments)
+        assert "--upgrade" not in arguments
+        if "--validate-reopen" in arguments:
+            return subprocess.CompletedProcess(arguments, 1 if failure else 0, json.dumps({
+                "event": "error", "code": "DESKTOP_REOPEN_RECEIPT_AUTH_REJECTED",
+            }), "")
+        (state / "maintenance.json").unlink()
+        managed.bootstrap.atomic_json(evidence / "reopen.json", {
+            "state": "reopened", "instance": "synthetic",
+            "artifact_sha256": managed.bootstrap.digest(current / "delivery/release.zip"),
+        })
+        return subprocess.CompletedProcess(arguments, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    plan = managed.pending_reopening(base)
+    if failure:
+        with pytest.raises(managed.DesktopError):
+            managed.resume_reopening(plan, "synthetic")
+        assert pending.exists() and (state / "maintenance.json").exists()
+        session.start.assert_not_called()
+    else:
+        assert managed.resume_reopening(plan, "synthetic") == evidence / "reopen.json"
+        assert not pending.exists()
+        binding = base / "desktop-installation/desktop-binding.json"
+        assert json.loads(binding.read_text())["version"] == "1.2.0rc5"
+        session.close.assert_called_once()
+
+
+@pytest.mark.parametrize("role", ["RUNTIME", "MIGRATOR", "RESTORE_ADMIN"])
+def test_desktop_resource_profile_is_bounded_and_web_is_unchanged(role):
+    from app.core.config import Settings
+    from app.core.errors import CommandError
+    from app.services import portable_postgres as portable
+
+    baseline = portable.startup_options(15432)
+    assert "shared_buffers" not in baseline
+    with portable.desktop_profile():
+        options = portable.startup_options(15432)
+        for value in ("shared_buffers=32MB", "work_mem=2MB", "max_connections=20",
+                      "fsync=on", "full_page_writes=on", "autovacuum=on"):
+            assert value in options
+    assert portable.startup_options(15432) == baseline
+    with pytest.raises(CommandError):
+        with portable.desktop_profile({"max_connections": 1000}):
+            pytest.fail("unbounded profile")
+    values = Settings.channel_defaults({"runtime_channel": "desktop"})
+    assert values["db_pool_size"] == 2 and values["http_concurrency"] == 8
+    assert Settings.model_fields["db_pool_recycle"].default == 1800
+
+
+def test_closed_browser_profile_cleanup_is_uuid_scoped_and_requires_no_process(
+    desktop, tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    profile = tmp_path / "OCOTE/desktop/browser-profile" / ("a" * 32)
+    profile.mkdir(parents=True)
+    (profile / "cache").write_bytes(b"temporary browser cache")
+    personal = tmp_path / "personal-chrome"
+    personal.mkdir()
+    (personal / "data").write_bytes(b"personal data")
+    monkeypatch.setattr(desktop, "profile_processes", lambda *_arguments: [123])
+    with pytest.raises(desktop.DesktopError):
+        desktop.close_profile(Path("chrome.exe"), profile)
+    assert profile.exists()
+    monkeypatch.setattr(desktop, "profile_processes", lambda *_arguments: [])
+    desktop.close_profile(Path("chrome.exe"), profile)
+    assert not profile.exists()
+    desktop.close_profile(Path("chrome.exe"), personal)
+    assert (personal / "data").read_bytes() == b"personal data"
+
+
 @pytest.mark.parametrize("role", ["RUNTIME", "MIGRATOR", "RESTORE_ADMIN"])
 def test_desktop_update_authentication_has_safe_role_cause(role, monkeypatch):
     import psycopg
@@ -2002,7 +2262,11 @@ def test_desktop_setup_reuses_pairing_dispatch_and_human_admin_flow(host, tmp_pa
     constructor = MagicMock(return_value=setup)
     runtime = FastAPI()
     monkeypatch.setattr(installation, "Setup", constructor)
-    monkeypatch.setattr(delivery_runtime, "runtime_app", lambda _state: runtime)
+    def desktop_runtime(_state, *, channel):
+        assert channel == "desktop"
+        return runtime
+
+    monkeypatch.setattr(delivery_runtime, "runtime_app", desktop_runtime)
     monkeypatch.setattr(
         delivery_runtime,
         "read_bootstrap",
@@ -3168,11 +3432,16 @@ def test_installer_stops_verified_pg_with_fast_15s(
         (release / "postgres/bin/pg_ctl.exe").unlink()
         (support / "postgres/bin").mkdir(parents=True)
         (support / "postgres/bin/pg_ctl.exe").write_bytes(b"synthetic fallback; never execute")
-    installer_maintenance.stop_owned_postgres(base, programs, support)
-    mode = "immediate" if fast_timeout else "fast"
+    if fast_timeout:
+        with pytest.raises(installer_maintenance.DesktopError) as error:
+            installer_maintenance.stop_owned_postgres(base, programs, support)
+        assert error.value.code == "PG_STOP_PENDING"
+    else:
+        installer_maintenance.stop_owned_postgres(base, programs, support)
     assert command.call_args.args[0][1:] == [
-        "-D", str(data), "-m", mode, "-w", "-t", "15", "stop",
+        "-D", str(data), "-m", "fast", "-w", "-t", "15", "stop",
     ]
+    assert command.call_count == 1
     expected = (support if temporary_binary else release) / "postgres/bin/pg_ctl.exe"
     assert command.call_args.args[0][0] == str(expected)
     assert (data / "postmaster.pid").is_file()
@@ -3339,7 +3608,7 @@ def test_installer_does_not_force_a_remaining_python(installer_maintenance, tmp_
     with pytest.raises(installer_maintenance.DesktopError) as error:
         installer_maintenance.stop_running(tmp_path / "OCOTE", tmp_path / "Programs")
     assert error.value.code == "PROCESS_STOP_PENDING"
-    pg_stop.assert_called_once()
+    pg_stop.assert_not_called()
 
 
 @pytest.mark.parametrize("clean", [False, True])

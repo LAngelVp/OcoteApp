@@ -1,5 +1,37 @@
 # OCOTE Escritorio Para Windows
 
+## Preparacion rc27 (2026-12-07)
+
+[Acta50: P0/P1/P2 y gates](../docs/03-estado-actual-y-roadmap.md#50-oleadas-p0-p1-p2-para-rc27-2026-12-07)
+y [contrato22](../docs/05-paquetizacion-instalacion-y-actualizaciones.md#22-oleadas-de-endurecimiento-rc27-2026-12-07).
+Fuentes listas para revision; no EXE construido/instalado en esta pasada.
+
+Reanudacion oficial de reopen usa recibo HMAC/config/artefacto originales y operador,
+sin passwords SQL; rechazo conserva mantenimiento. Instalador atiende pending antes
+de copiar, espera IPC y no fuerza runtime/PG para liberar binarios. Obsoletos solo del
+inventario verificado, presupuesto real de disco y promociones con reintento acotado.
+Job exclusivo de Chrome/Edge UUID; nunca host/PG/pg_ctl/migraciones/backups SQL.
+
+PerfilPG Desktop explicito y durable, pool2/overflow0/recycle1800s/concurrencia8;
+Web independiente. Caches CHECKED_HASH backend source-bound en payload, no ZIPWeb.
+Rotacion solo launcher.log/desktop-upgrade.log; perfiles UUID solo tras procesos0,
+sin borrar perfiles antiguos no acreditados ni datos personales del navegador.
+Upgrade tiene limite cooperativo entre etapas seguras, no kill al vencer durante SQL.
+
+Backend por lotes, reportes con spool privado/transporte64KiB,Angular39/39OnPush y
+Kanban virtual/Timeline lazy. Gates647/47 omitidas,Angular286,produccion453.40kB/59,
+Ruff/pip aprobados. No pruebaPG real/PC recien encendida ni garantia40-80MB de RAM.
+
+Tras revisar/commitear en feature/desktop-app con checkout limpio y version nueva:
+
+```bash
+bash packaging/build-desktop.sh v1.2.0-rc27
+```
+
+No reutilizar rc26/renombrar EXE ni generar claves. Tareas OCOTE rc27 permiten repetir
+backend offline, Ruff/dependencias, build production y visual sintetico. La instalacion
+real requiere revision posterior; no se toco el perfil del operador durante estos gates.
+
 ## Reopen rc25 (2026-12-06)
 
 Se corrige la ruta de cache del runtime temporal: depende del config, no del log.

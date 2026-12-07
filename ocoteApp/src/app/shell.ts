@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, inject, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -10,6 +11,7 @@ import { LogoImage } from './shared/logo-image';
 import { problem, Problem } from './core/problem';
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
     imports: [RouterLink, RouterLinkActive, RouterOutlet, MatButtonModule, MatIconModule, MatTooltipModule, Feedback, LogoImage],
     host: { class: 'app-shell', '[class.nav-compact]': 'navCollapsed()' },
     template: `<a class="skip-link" href="#contenido">Saltar al contenido</a>
@@ -67,6 +69,7 @@ export class Shell {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
     imports: [RouterLink, MatButtonModule], template: `<section class="empty-state"><h1>Acceso no disponible</h1><p>Esta ruta no esta disponible para tu cuenta.</p><a mat-stroked-button routerLink="/tareas">Volver a tareas</a></section>`
 })
 export class UnavailablePage {}

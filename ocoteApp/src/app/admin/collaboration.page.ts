@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
@@ -18,6 +19,7 @@ const pick = (key: string, label: string, values: string[], value?: unknown): Fi
 const number = (key: string, label: string, min: number, max: number, value?: unknown): Field => ({ key, label, type: 'number', required: true, min, max, value });
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   imports: [MatButtonModule, MatIconModule, MatTabsModule, MatTooltipModule, Feedback, RecordDetails],
   styles: [`:host{display:block;min-width:0}section{padding:24px 0;border-bottom:1px solid var(--ocote-border)}h2{font-size:1.25rem}.toolbar,.line{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.line{padding:12px 0;border-bottom:1px solid var(--ocote-border)}.line p{margin:0;overflow-wrap:anywhere;min-width:0}.actions{display:flex;gap:4px;flex-wrap:wrap}details{max-width:100%;margin:12px 0}.empty{padding:24px 0;color:var(--ocote-text-secondary)}`],
   template: `<header class="page-heading"><div><p class="eyebrow">{{ admin() ? 'ADMINISTRACION' : 'PLANIFICACION' }}</p><h1>Colaboracion y plantillas</h1></div><button mat-icon-button aria-label="Recargar colaboracion" matTooltip="Recargar" (click)="load()" [disabled]="loading()"><mat-icon>refresh</mat-icon></button></header><ocote-feedback [issue]="issue()" />@if (notice()) { <p role="status">{{ notice() }}</p> }@if (loading()) { <p role="status">Cargando configuracion...</p> }

@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, effect, inject, input, OnDestroy, output, signal, untracked } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
@@ -20,6 +21,7 @@ export function externalLinkHref(row: Row): string | null {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   selector: 'ocote-external-links', imports: [MatButtonModule, MatIconModule, MatTooltipModule, Pager, Feedback],
   styles: [`:host{display:block;min-width:0}.toolbar,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.line{padding:16px 0;border-bottom:1px solid var(--ocote-border)}.line>div{min-width:0;overflow-wrap:anywhere}.meta{color:var(--ocote-text-secondary);font-size:.875rem}.actions{display:flex;gap:4px;flex-wrap:wrap}`],
   template: `@if (available()) { <section class="detail-section" aria-labelledby="external-links-title"><header class="toolbar"><h2 id="external-links-title">Trazabilidad Git</h2>@if (writable()) { <button mat-stroked-button (click)="create()" [disabled]="loading()"><mat-icon>add_link</mat-icon>Enlace verificado</button> }</header>
