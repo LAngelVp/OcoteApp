@@ -1,5 +1,33 @@
 # OCOTE: paquetizacion, instalacion y actualizaciones
 
+## 21. Reapertura Temporal Y Recuperacion rc25 (2026-12-06)
+
+[Acta49](03-estado-actual-y-roadmap.md#49-reopen-rc25-y-recuperacion-pendiente-2026-12-06)
+registra inspeccion estrictamente de solo lectura, causa, inventario y plan. El host
+temporal liga cache a config.parent/desktop/verification, nunca al directorio del log.
+Config de upgrade bajo desktop-installation usa desktop-installation/desktop/verification;
+el config normal bajo OCOTE sigue usando OCOTE/desktop/verification. La misma regla
+se valida en el CLI antes de run/STOP; --reopen con JSON/EOF tiene su rama separada.
+
+Fallo de cierre no sustituye la causa primaria: failure.json conserva code/phase y
+cleanup_code seguro; launcher.log recibe DESKTOP_REOPEN:causa. Rechazos de ruta,
+manifiesto/estado/recibo/HMAC/TLS/salud y timeout/salida/cierre tienen codigos propios,
+sin secretos. Mantenimiento/pending no se retiran por corregir solo el codigo.
+
+Instancia observada: complete rc25 verificado-pendiente segun recibo, sealed0012,
+mantenimiento activo, pending rc25 y binding rc23. Reabrir exige el mismo ZIP/manifiesto
+rc25 y recibo autenticado; rc26 no puede satisfacer sus hashes. No instalar otro payload
+primero, repetir upgrade ni borrar marcas. El helper corregido se usa externamente
+en una recuperacion autorizada separada, primero runtime en mantenimiento/pipe abierto,
+despues reopen con solo operador, STOP/cierre verificado y confirmacion del mismo intento.
+Solo tras eso procede la actualizacion normal a rc26 con nueva evidencia y backups.
+
+La orquestacion de reanudacion debe validar pendientes/recibos y usar las primitivas
+existentes de reapertura/commit; no es un bypass ni un comando automatico incorporado
+al instalador por esta correccion. No se autoriza operacion del perfil por este documento.
+Gates250/2 omitidas, Ruff aprobados; proceso/DPAPI/TLS/HMAC nativos con SQL sintetico,
+sin nuevo EXE/SQL real/keygen/commit. Firma y mecanismos Web/tools.delivery intactos.
+
 ## 20. Apertura Desktop Y Recepcion Local (2026-12-06)
 
 [Acta48](03-estado-actual-y-roadmap.md#48-arranque-desktop-cancelable-y-recepcion-rapida-2026-12-06)

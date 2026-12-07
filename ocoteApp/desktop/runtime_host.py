@@ -578,6 +578,25 @@ def update_failure(error, *, reopening=False):
     elif (getattr(error, "sqlstate", None) == "28P01"
           or "password authentication failed" in str(error).lower()):
         code = "DESKTOP_SQL_AUTH_REJECTED"
+    elif reopening:
+        causes = {
+            "Upgrade receipt authentication failed": "DESKTOP_REOPEN_RECEIPT_AUTH_REJECTED",
+            "Upgrade is not verified for this maintenance state": "DESKTOP_REOPEN_RECEIPT_REJECTED",
+            "Expected runtime is not healthy; maintenance retained":
+                "DESKTOP_REOPEN_HEALTH_REJECTED",
+            "Operating state changed during health verification": "DESKTOP_REOPEN_STATE_CHANGED",
+            "Reopening receipt already exists": "DESKTOP_REOPEN_ALREADY_RECORDED",
+            "Reopening instance or origin differs from sealed bootstrap":
+                "DESKTOP_REOPEN_IDENTITY_REJECTED",
+            "Strict TLS verification required": "DESKTOP_REOPEN_TLS_REJECTED",
+        }
+        code = causes.get(str(error), "DESKTOP_REOPEN_FAILED")
+        if isinstance(error, FileNotFoundError):
+            code = "DESKTOP_REOPEN_INPUT_MISSING"
+        elif isinstance(error, PermissionError):
+            code = "DESKTOP_REOPEN_ACCESS_REJECTED"
+        elif isinstance(error, ssl.SSLError):
+            code = "DESKTOP_REOPEN_TLS_REJECTED"
     result = {"event": "error", "code": code,
               "stage": "DESKTOP_REOPEN" if reopening else "DESKTOP_UPGRADE"}
     database = getattr(error, "restore_database", None)
@@ -585,6 +604,31 @@ def update_failure(error, *, reopening=False):
             and len(database) == 49 and all(char in "0123456789abcdef" for char in database[17:])):
         result["restore_database"] = database
     return result
+
+
+def runtime_failure(error):
+    allowed = {
+        "PORT_OCCUPIED", "PACKAGE_REQUIRED", "CONFIG_INVALID", "RELEASE_REJECTED",
+        "STATE_REJECTED", "SETUP_SEAL_FAILED", "SETUP_LOCAL_PORT_IN_USE",
+        "SETUP_LOCAL_RECOVERY_REQUIRED", "SETUP_LOCAL_IDENTITY_REJECTED",
+        "POSTGRES_IDENTITY_CHANGED", "DESKTOP_VERIFICATION_PATH",
+    }
+    stages = {
+        "APP_MANIFEST": "DESKTOP_APP_MANIFEST_REJECTED",
+        "RUNTIME_INVENTORY": "DESKTOP_RUNTIME_INVENTORY_REJECTED",
+        "STATE_CLASSIFICATION": "DESKTOP_RUNTIME_STATE_REJECTED",
+        "TLS_VERIFY": "DESKTOP_RUNTIME_TLS_REJECTED",
+        "CONFIG_INVALID": "DESKTOP_RUNTIME_CONFIG_REJECTED",
+        "PRIVATE_DATA_ACL": "DESKTOP_RUNTIME_ACL_REJECTED",
+    }
+    stage = getattr(error, "stage", "RUNTIME_START")
+    stage = stage if stage in stages else "RUNTIME_START"
+    code = getattr(error, "code", None)
+    if code not in allowed:
+        code = stages.get(stage, "DESKTOP_RUNTIME_FAILED")
+        if isinstance(error, ImportError):
+            code = "DESKTOP_RUNTIME_IMPORT_FAILED"
+    return {"event": "error", "code": code, "stage": stage}
 
 
 if __name__ == "__main__":
@@ -609,27 +653,15 @@ if __name__ == "__main__":
                 if (arguments.verification_cache is not None
                         and arguments.verification_cache.absolute()
                         != arguments.config.absolute().parent / "desktop/verification"):
-                    raise ValueError("DESKTOP_VERIFICATION_PATH")
+                    raise DesktopError(
+                        "DESKTOP_VERIFICATION_PATH",
+                        "La recepcion de verificacion no corresponde a la configuracion.",
+                    )
                 run(config, arguments.check_running, arguments.maintenance_runtime,
                     cache_directory=arguments.verification_cache, exit_before_runtime=True)
     except Exception as error:
         if arguments.upgrade or arguments.reopen:
             print(json.dumps(update_failure(error, reopening=arguments.reopen)), flush=True)
             raise SystemExit(1) from None
-        code = getattr(error, "code", "DESKTOP_RUNTIME_FAILED")
-        allowed = {
-            "PORT_OCCUPIED",
-            "PACKAGE_REQUIRED",
-            "CONFIG_INVALID",
-            "RELEASE_REJECTED",
-            "STATE_REJECTED",
-            "SETUP_SEAL_FAILED",
-            "SETUP_LOCAL_PORT_IN_USE",
-            "SETUP_LOCAL_RECOVERY_REQUIRED",
-            "SETUP_LOCAL_IDENTITY_REJECTED",
-            "POSTGRES_IDENTITY_CHANGED",
-        }
-        code = code if code in allowed else "DESKTOP_RUNTIME_FAILED"
-        print(json.dumps({"event": "error", "code": code,
-                  "stage": getattr(error, "stage", "RUNTIME_START")}), flush=True)
+        print(json.dumps(runtime_failure(error)), flush=True)
         raise SystemExit(1) from None

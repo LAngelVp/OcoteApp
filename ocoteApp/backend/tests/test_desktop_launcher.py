@@ -129,6 +129,262 @@ def test_desktop_update_host_cause_excludes_exception_content(host):
     assert "never-log-secret" not in str(result)
 
 
+def test_reopen_cache_is_bound_to_config_not_upgrade_log(desktop, tmp_path):
+    config = desktop.Configuration.parse(local_values(tmp_path))
+    home = tmp_path / "desktop-installation"
+    path = home / "upgrade-config-synthetic.json"
+    session = desktop.RuntimeSession(config, path, home / "desktop-upgrade.log")
+    command = session.command()
+    assert command[command.index("--verification-cache") + 1] == str(
+        home / "desktop/verification",
+    )
+    ordinary = desktop.RuntimeSession(
+        config, tmp_path / "desktop-config.json", tmp_path / "desktop/launcher.log",
+    ).command()
+    assert ordinary[ordinary.index("--verification-cache") + 1] == str(
+        tmp_path / "desktop/verification",
+    )
+
+
+def test_reopen_failure_keeps_runtime_cause_when_cleanup_also_fails(
+    managed_transition, desktop, monkeypatch,
+):
+    import json
+    import subprocess
+
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    state.mkdir()
+    (state / "sealed.json").write_text('{"state":"sealed","instance":"synthetic"}')
+    plan = managed.plan_transition(current, base, config)
+
+    class Session:
+        def __init__(self, *_arguments):
+            pass
+
+        def start(self, **_options):
+            raise desktop.DesktopError("DESKTOP_VERIFICATION_PATH", "never-log-secret")
+
+        def close(self):
+            raise desktop.DesktopError("STOP_FAILED", "never-log-secret")
+
+    def upgrade(command, **_options):
+        evidence = Path(command[command.index("--evidence") + 1])
+        managed.bootstrap.private_directory(evidence)
+        (evidence / "complete.json").write_text('{"state":"verified_pending_reopening"}')
+        (state / "maintenance.json").write_text('{"state":"maintenance"}')
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setitem(sys.modules, "launcher", desktop)
+    monkeypatch.setattr(desktop, "RuntimeSession", Session)
+    monkeypatch.setattr(subprocess, "run", upgrade)
+    with pytest.raises(managed.DesktopError) as error:
+        managed.perform_upgrade(plan, {"operator": "synthetic"})
+    assert error.value.code == "DESKTOP_VERIFICATION_PATH"
+    assert error.value.stage == "DESKTOP_REOPEN"
+    receipt, = (base / "desktop-installation").glob("upgrade-*/failure.json")
+    value = json.loads(receipt.read_text())
+    assert value["code"] == "DESKTOP_VERIFICATION_PATH"
+    assert value["cleanup_code"] == "DESKTOP_REOPEN_STOP_FAILED"
+    assert value["phase"] == "reopen"
+    assert "never-log-secret" not in receipt.read_text()
+    log = base / "desktop/launcher.log"
+    assert "DESKTOP_UNAVAILABLE:DESKTOP_REOPEN:DESKTOP_VERIFICATION_PATH" in log.read_text()
+    assert "never-log-secret" not in log.read_text()
+    assert (state / "maintenance.json").exists()
+    assert (base / "desktop-installation/desktop-update.pending.json").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native DPAPI, host CLI and TLS reopen")
+@pytest.mark.parametrize("failure", [None, "cache-path", "receipt-mac"])
+def test_reopen_real_host_dpapi_early_stop_and_authenticated_receipt(
+    managed_transition, desktop, monkeypatch, tmp_path, failure,
+):
+    import hashlib
+    import hmac
+    import json
+    import shutil
+    import socket
+    import subprocess
+    import textwrap
+    from uuid import UUID, uuid4
+
+    from app.core.vault import OSSealedFile
+
+    managed, previous, current, base, config_path, state, tls = managed_transition
+    boot = managed.bootstrap
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "isolated-os-profile"))
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    values = desktop.load_config(config_path).document()
+    values["url"] = "https://localhost:" + str(port)
+    boot.atomic_json(config_path, values)
+    managed.remember_binding(previous, base, config_path)
+    shutil.rmtree(tls)
+    boot.prepare_tls(tls)
+    boot.private_directory(state)
+    identity, request_id, release_id = (str(uuid4()) for _entry in range(3))
+    boot.atomic_json(state / "sealed.json", {
+        "state": "sealed", "instance": identity, "head": "20261130_0012",
+    })
+    root_key = b"synthetic-instance-key-for-test!!"
+    OSSealedFile(state / "master.dpapi", UUID(identity)).create(root_key)
+    OSSealedFile(state / "bootstrap.dpapi", UUID(identity)).create(
+        boot.canonical({
+            "state": "sealed", "instance": identity, "auth_origin": values["url"],
+            "health_token": "synthetic-health", "connection": {"runtime_password": "synthetic"},
+        }),
+    )
+    preserved = state / "preserved-data"
+    preserved.write_bytes(b"synthetic parameters and plans; never SQL")
+    plan = managed.plan_transition(current, base, config_path)
+    config = managed.candidate_configuration(plan)
+    root = Path(config.local["release_directory"])
+    import zipfile
+
+    with zipfile.ZipFile(config.local["artifact"]) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        for name in manifest["files"]:
+            (root / name).write_bytes(archive.read(name))
+    manifest_hash = hashlib.sha256(boot.canonical(manifest)).hexdigest()
+    (root / "manifest.json").write_bytes(boot.canonical(manifest))
+    (root / "backend").mkdir()
+    (current / "desktop").mkdir()
+    for name in ("sbom.cdx.json", "runtime-inventory.json"):
+        (current / name).write_text("{}")
+    boot.atomic_json(current / "offline-manifest.json", {
+        "format": "ocote-desktop-offline-v1", "python_version": "3.13.12",
+        "files": boot.tree_files(current),
+    })
+    (current / "desktop/offline-anchor.sha256").write_text(
+        boot.digest(current / "offline-manifest.json"),
+    )
+    driver = tmp_path / "synthetic-reopen-driver.py"
+    repository = Path(__file__).resolve().parents[2]
+    driver.write_text(textwrap.dedent(f"""
+        import hashlib, json, runpy, sys
+        from pathlib import Path
+        sys.path[:0] = [{str(repository / 'desktop')!r}, {str(repository / 'backend')!r}]
+        import bootstrap
+        from fastapi import FastAPI
+        from fastapi.responses import JSONResponse
+        from tools import delivery, delivery_desktop, delivery_operations
+        from tools.delivery_runtime import read_bootstrap
+
+        def signature(artifact, signed, public):
+            manifest, identity = bootstrap.verify_artifact(artifact, signed, public)
+            return {{"zip_sha256": bootstrap.digest(artifact), "manifest_sha256": identity}}
+
+        delivery_desktop.verify_signature = signature
+        delivery_operations.verify_signature = signature
+        delivery_operations.seal_path = lambda identity: Path({str(state / 'master.dpapi')!r})
+        delivery_desktop.verify_directory = lambda root: bootstrap.tree_files(root)
+
+        def start_server(arguments, *, verified_manifest):
+            manifest_path = Path({str(root / 'manifest.json')!r})
+            config = bootstrap.canonical(json.loads(manifest_path.read_text()))
+            identity = verified_manifest.check(Path({str(root)!r}))
+            assert identity == hashlib.sha256(config).hexdigest()
+            sealed = read_bootstrap(arguments.state)
+            app = FastAPI()
+            @app.get("/api/v1/health/live")
+            def live():
+                return {{"status": "alive"}}
+            @app.get("/api/v1/health/ready")
+            def ready():
+                return JSONResponse({{"status": "ready"}}, headers={{
+                    "X-OCOTE-Instance": sealed["instance"], "X-OCOTE-Head": "20261130_0012",
+                    "X-OCOTE-Manifest": identity,
+                }})
+            import uvicorn
+            uvicorn.run(app, host="127.0.0.1", port=arguments.port, access_log=False,
+                        ssl_certfile=str(arguments.tls_cert), ssl_keyfile=str(arguments.tls_key))
+
+        delivery.start_server = start_server
+        runpy.run_path({str(repository / 'desktop/runtime_host.py')!r}, run_name="__main__")
+    """))
+    actual_run, actual_popen = subprocess.run, desktop.silent_process
+    sessions = []
+
+    def spawn(command, **options):
+        arguments = list(command[4:])
+        if failure == "cache-path":
+            arguments[arguments.index("--verification-cache") + 1] = str(state / "wrong-cache")
+        process = actual_popen([sys.executable, "-I", "-B", str(driver), *arguments], **options)
+        sessions.append(process)
+        return process
+
+    def run(command, **options):
+        evidence = Path(command[command.index("--evidence") + 1])
+        if "--upgrade" not in command:
+            assert json.loads(options["input"]) == {"operator": "synthetic"}
+            return actual_run([sys.executable, "-I", "-B", str(driver), *command[4:]], **options)
+        boot.private_directory(evidence)
+        marker = {"state": "maintenance", "instance": identity, "head": "20261130_0012",
+                  "release": release_id, "request_id": request_id}
+        boot.atomic_json(state / "maintenance.json", marker)
+        receipt = {"state": "verified_pending_reopening", "instance": identity,
+                   "head": "20261130_0012", "source_revision": "20261130_0012",
+                   "release": release_id, "request_id": request_id,
+                   "artifact_sha256": boot.digest(config.local["artifact"]),
+                   "manifest_sha256": manifest_hash,
+                   "maintenance_sha256": boot.digest(state / "maintenance.json"),
+                   "backup": {"head": "20261130_0012", "verified_at": "synthetic",
+                              "restore_input": "authenticated-decryption-of-encrypted-backup"}}
+        receipt["receipt_mac"] = hmac.digest(root_key, boot.canonical(receipt), "sha256").hex()
+        if failure == "receipt-mac":
+            receipt["receipt_mac"] = "0" * 64
+        boot.atomic_json(evidence / "complete.json", receipt)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setitem(sys.modules, "launcher", desktop)
+    monkeypatch.setattr(desktop, "silent_process", spawn)
+    monkeypatch.setattr(subprocess, "run", run)
+    original_config = config_path.read_bytes()
+    credentials = {"operator": "synthetic"}
+    if failure:
+        with pytest.raises(managed.DesktopError) as error:
+            managed.perform_upgrade(plan, credentials)
+        expected = ("DESKTOP_VERIFICATION_PATH" if failure == "cache-path"
+                    else "DESKTOP_REOPEN_RECEIPT_AUTH_REJECTED")
+        assert error.value.code == expected
+        receipt, = (base / "desktop-installation").glob("upgrade-*/failure.json")
+        assert json.loads(receipt.read_text())["code"] == expected
+        assert expected in (base / "desktop/launcher.log").read_text()
+        assert (state / "maintenance.json").exists()
+        assert (base / "desktop-installation/desktop-update.pending.json").exists()
+    else:
+        reopened = managed.perform_upgrade(plan, credentials)
+        assert json.loads(reopened.read_text())["state"] == "reopened"
+        assert not (state / "maintenance.json").exists()
+        assert not (base / "desktop-installation/desktop-update.pending.json").exists()
+        cache = base / "desktop-installation/desktop/verification"
+        assert len(list(cache.glob("*.json"))) == 2
+        boot.OpeningVerification(current, cache_directory=cache)
+    assert config_path.read_bytes() == original_config
+    assert preserved.read_bytes() == b"synthetic parameters and plans; never SQL"
+    assert credentials == {}
+    assert len(sessions) == 1 and sessions[0].poll() is not None
+    if failure != "cache-path":
+        assert sessions[0].returncode == 0
+        log = base / "desktop-installation/desktop-upgrade.log"
+        assert '"phase": "complete"' in log.read_text()
+
+
+@pytest.mark.parametrize("stage,code", [
+    ("APP_MANIFEST", "DESKTOP_APP_MANIFEST_REJECTED"),
+    ("RUNTIME_INVENTORY", "DESKTOP_RUNTIME_INVENTORY_REJECTED"),
+    ("STATE_CLASSIFICATION", "DESKTOP_RUNTIME_STATE_REJECTED"),
+    ("TLS_VERIFY", "DESKTOP_RUNTIME_TLS_REJECTED"),
+])
+def test_reopen_runtime_failure_classifies_stage_without_private_message(host, stage, code):
+    error = ValueError("never-log-secret")
+    error.stage = stage
+    result = host.runtime_failure(error)
+    assert result == {"event": "error", "code": code, "stage": stage}
+    assert "never-log-secret" not in str(result)
+
+
 @pytest.mark.parametrize("maintenance", [False, True])
 def test_desktop_update_failure_receipt_and_safe_retry(
     managed_transition, desktop, monkeypatch, maintenance,

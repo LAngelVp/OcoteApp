@@ -306,7 +306,7 @@ class RuntimeSession:
             "--config",
             str(self.config_path),
             "--verification-cache",
-            str(self.log_path.parent / "verification"),
+            str(self.config_path.absolute().parent / "desktop/verification"),
         ]
         return command + (["--check-running"] if check else []) + (
             ["--maintenance-runtime"] if self.allow_maintenance else []
@@ -375,6 +375,8 @@ class RuntimeSession:
                 self.lifecycle.transition("RUNNING")
                 return "started"
             if self.process.poll() is not None:
+                if self.reader is not None:
+                    self.reader.join(timeout=0.5)
                 if self.failure is not None:
                     raise self.failure
                 raise DesktopError(
@@ -428,6 +430,7 @@ class RuntimeSession:
                     + code
                     + "). Revisa el log privado y la instalacion firmada.",
                 )
+                self.failure.stage = message.get("stage", "RUNTIME_START")
                 if self.log is not None:
                     stage = message.get("stage", "RUNTIME_START")
                     if stage not in {

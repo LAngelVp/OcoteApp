@@ -1,5 +1,20 @@
 # OCOTE Escritorio Para Windows
 
+## Reopen rc25 (2026-12-06)
+
+Se corrige la ruta de cache del runtime temporal: depende del config, no del log.
+Fallo primario y fallo de cierre quedan separados en diagnosticos seguros. Regresion
+con proceso CLI/DPAPI/firma/TLS/HMAC reales y SQL simulado:250 pruebas/2 omitidas,
+Ruff aprobado. No nuevo EXE ni modificacion de la instalacion actual.
+
+Si un intento rc25 ya tiene complete.json pero conserva mantenimiento/pending, no
+instalar rc26 primero ni borrar marcas. [Estado y plan del intento observado](../docs/03-estado-actual-y-roadmap.md#49-reopen-rc25-y-recuperacion-pendiente-2026-12-06)
+y [contrato de recuperacion](../docs/05-paquetizacion-instalacion-y-actualizaciones.md#21-reapertura-temporal-y-recuperacion-rc25-2026-12-06).
+Primero debe completarse una reapertura autenticada del mismo artefacto rc25 con el
+helper corregido externo y autorizacion propia; luego procede actualizar a rc26.
+La ruta normal de actualizar no reanuda automaticamente ese pending. No Setup/reset,
+regeneracion de secretos, fuerza de procesos o retirada manual de mantenimiento.
+
 ## Arranque Y Cancelacion (2026-12-06)
 
 Fuentes corregidas tras diagnostico de arranque frio y ventana cerrada sin proceso

@@ -280,6 +280,13 @@ def candidate_configuration(plan):
 
 
 UPDATE_MESSAGES = {
+    "DESKTOP_VERIFICATION_PATH": "La recepcion no corresponde a la configuracion temporal.",
+    "DESKTOP_REOPEN_RUNTIME_TIMEOUT": "El runtime de reapertura no quedo listo a tiempo.",
+    "DESKTOP_REOPEN_RUNTIME_EXITED": "El runtime de reapertura termino antes de quedar listo.",
+    "DESKTOP_REOPEN_STOP_FAILED": "El cierre del runtime de reapertura termino con error.",
+    "DESKTOP_REOPEN_STOP_PENDING": "El cierre seguro del runtime de reapertura sigue pendiente.",
+    "DESKTOP_REOPEN_RECEIPT_AUTH_REJECTED": "El recibo no paso la autenticacion de la instancia.",
+    "DESKTOP_REOPEN_HEALTH_REJECTED": "El runtime no confirma salud e identidad para reabrir.",
     "DESKTOP_RUNTIME_AUTH_REJECTED": "Contrasena SQL de ocote_runtime incorrecta.",
     "DESKTOP_MIGRATOR_AUTH_REJECTED": "Contrasena SQL de ocote_migrador incorrecta.",
     "DESKTOP_RESTORE_ADMIN_AUTH_REJECTED": "Contrasena del administrador SQL incorrecta.",
@@ -315,6 +322,17 @@ def update_code(error):
     code = getattr(error, "code", None)
     if code is None:
         code = str(error)
+    runtime_codes = {
+        "START_TIMEOUT": "DESKTOP_REOPEN_RUNTIME_TIMEOUT",
+        "RUNTIME_FAILED": "DESKTOP_REOPEN_RUNTIME_EXITED",
+        "STOP_FAILED": "DESKTOP_REOPEN_STOP_FAILED",
+        "STOP_PENDING": "DESKTOP_REOPEN_STOP_PENDING",
+        "PORT_OCCUPIED": "DESKTOP_REOPEN_PORT_OCCUPIED",
+        "PACKAGE_REQUIRED": "DESKTOP_REOPEN_PACKAGE_MISSING",
+        "START_CANCELLED": "DESKTOP_REOPEN_CANCELLED",
+    }
+    if isinstance(code, str) and code in runtime_codes:
+        return runtime_codes[code]
     if (isinstance(code, str) and len(code) <= 80 and code.isascii()
             and code.startswith(("DESKTOP_", "DELIVERY_", "SETUP_", "POSTGRES_"))
             and all(character == "_" or "A" <= character <= "Z" for character in code)):
@@ -334,6 +352,7 @@ def perform_upgrade(plan, credentials):
     document = {"version": plan["version"], "config": str(path), "evidence": str(evidence)}
     phase, owned_marker = "prepare", False
     completed = None
+    cleanup_error = None
     try:
         if pending.exists():
             raise DesktopError("PARTIAL_INSTALL_BLOCKED", "Existe otra actualizacion pendiente.")
@@ -359,6 +378,7 @@ def perform_upgrade(plan, credentials):
             )
         phase = "reopen"
         session = RuntimeSession(config, path, home / "desktop-upgrade.log")
+        reopen_error = None
         try:
             session.start(allow_maintenance=True)
             completed = subprocess.run(
@@ -372,8 +392,16 @@ def perform_upgrade(plan, credentials):
             if completed.returncode:
                 code = subprocess_cause(completed)
                 raise DesktopError(code, UPDATE_MESSAGES.get(code, "Reapertura rechazada."))
+        except Exception as error:
+            reopen_error = error
+            raise
         finally:
-            session.close()
+            try:
+                session.close()
+            except Exception as error:
+                if reopen_error is None:
+                    raise
+                cleanup_error = error
         reopened = evidence / "reopen.json"
         if not reopened.is_file():
             raise DesktopError("DESKTOP_UPDATE_RECEIPT_MISSING", "Falta el recibo de reapertura.")
@@ -383,6 +411,8 @@ def perform_upgrade(plan, credentials):
         code = update_code(error)
         if isinstance(error, OSError):
             code = "DESKTOP_UPDATE_PROCESS_UNAVAILABLE"
+        if phase == "reopen" and code == "DESKTOP_UPDATE_FAILED":
+            code = "DESKTOP_REOPEN_FAILED"
         early_causes = {
             "DESKTOP_RUNTIME_AUTH_REJECTED", "DESKTOP_MIGRATOR_AUTH_REJECTED",
             "DESKTOP_RESTORE_ADMIN_AUTH_REJECTED", "DESKTOP_SQL_AUTH_REJECTED",
@@ -401,6 +431,18 @@ def perform_upgrade(plan, credentials):
             "version": plan["version"], "source_untouched": untouched, "retryable": retryable,
             "exception_type": type(error).__name__,
         }
+        if cleanup_error is not None:
+            diagnostic["cleanup_code"] = update_code(cleanup_error)
+        log_stage = "DESKTOP_REOPEN" if phase == "reopen" else "DESKTOP_UPGRADE"
+        try:
+            log_path = bootstrap.private_directory(plan["base"] / "desktop") / "launcher.log"
+            if log_path.exists():
+                bootstrap.ensure_private(log_path)
+            with log_path.open("a", encoding="utf-8") as log:
+                bootstrap.normalize_private(log_path)
+                log.write("DESKTOP_UNAVAILABLE:" + log_stage + ":" + code + "\n")
+        except (OSError, ValueError):
+            diagnostic["launcher_log_unavailable"] = True
         if completed is not None:
             for line in (completed.stdout or "").splitlines():
                 try:

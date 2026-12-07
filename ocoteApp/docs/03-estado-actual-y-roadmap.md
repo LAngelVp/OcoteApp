@@ -1,5 +1,180 @@
 # OCOTE: estado actual y roadmap
 
+## 49. Reopen rc25 Y Recuperacion Pendiente (2026-12-06)
+
+El titular reporta fallo de reapertura tras actualizar conservando datos y exige
+LOCALAPPDATA/OCOTE estrictamente de solo lectura. Solo se enumeraron metadatos y
+campos publicos de recibos/logs; no se leyeron bootstrap/master DPAPI, claves,
+contrasenas, backups cifrados ni paginas PGDATA. Ningun SQL, servicio, instalador,
+build, keygen o commit ejecutado. Los tests usan estado/credenciales sinteticos en
+temporales y los hijos nativos reciben otro LOCALAPPDATA. Al finalizar,39 elementos
+inmediatos del intento/state conservan nombres, tamanos, creacion y mtime.
+
+### Causa Exacta
+
+HEAD df8797f introduce --verification-cache en RuntimeSession.command calculado desde
+log_path.parent/verification. La sesion temporal de perform_upgrade usa el config
+desktop-installation/upgrade-config-2912f2e8a6594149b9aa0a56aa6ed744.json y el log
+desktop-installation/desktop-upgrade.log. Enviaba desktop-installation/verification,
+pero el CLI exige config.parent/desktop/verification, es decir
+desktop-installation/desktop/verification. Rechazo antes de run/APP_MANIFEST: no
+se habia activado el lector temprano STOP ni verificado una recepcion DPAPI. El
+subproceso --reopen con JSON/EOF usa update_from_stdin, no el lector runtime STOP.
+No fueron esos mecanismos ni los imports diferidos la causa del intento observado.
+
+El log de upgrade registra HOST_SPAWN a2026-12-07T05:04:28.341523Z y luego
+DESKTOP_UNAVAILABLE:RUNTIME_START:DESKTOP_RUNTIME_FAILED, sin APP_MANIFEST nuevo;
+failure se escribe a05:04:28.712Z. El ValueError DESKTOP_VERIFICATION_PATH no tenia
+atributo code y se reducia a DESKTOP_RUNTIME_FAILED. El finally session.close lanzaba
+STOP_FAILED por retorno1 y sustituia el fallo primario; update_code no reconoce ese
+nombre sin prefijo y producia DESKTOP_UPDATE_FAILED. Las pruebas anteriores sustituian
+RuntimeSession por un doble y no ejercitaban su comando/CLI con config temporal.
+
+### Estado Observado
+
+Intento exacto desktop-installation/upgrade-e2f37ea5ec5d46ee87225dc0aa37ca48:
+complete.json declara verified_pending_reopening, source_revision/head0012,
+backup head0012/verified_at2026-12-07T05:04:24.227583Z y restore_input
+authenticated-decryption-of-encrypted-backup. No existe reopen.json. failure indica
+phase=reopen/source_untouched=false/retryable=false: no corresponde repetir upgrade.
+No se autentico su HMAC porque requeriria leer la raiz sellada prohibida en esta pasada.
+El estado se describe segun recibos, no como nueva verificacion SQL/datos/restore.
+
+sealed.json conserva instancia1e12ffc0-c54f-4fcd-9fbd-51fb26ed4fe7/head20261130_0012.
+maintenance.json esta activo con la misma instancia/head y request_id
+ea79bf53-1b8a-4827-a2df-491c95509590 del complete. desktop-update.pending.json conserva
+version1.2.0rc25/config2912/evidenciae2f3. desktop-binding.json sigue1.2.0rc23: no
+se completo la revinculacion de escritorio. El log PG no contiene ERROR/FATAL/PANIC;
+ultimo database system is shut down a2026-12-06 23:04:27.531 hora del log y no existe
+postgres-data/postmaster.pid. El titular informa cero procesos Python/PG; no se
+iniciaron procesos reales del perfil para comprobarlo. UTC de archivos cruza al07;
+se conservan las fechas originales, no se cambian por la fecha local de la solicitud.
+
+Artefacto pendiente: ZIP SHA256
+1b5793c559b11ff21707d8954b799a9bf3c02e58e84a877faa07c76b496b346e;
+manifest SHA256752547fdd702407cad94fe1e1d3f8820f72b9b9c89931c672216573cba3c8086.
+El ZIP rc26 no puede satisfacer el recibo rc25. El paquete verificado del intento
+se conserva; no se reemplaza ni se altera para fingir compatibilidad de hashes.
+
+### Inventario De Solo Lectura
+
+Archivos del intento, todos regulares; tamanos en bytes, fechas UTC. Creacion coincide
+con mtime salvo before.dump.enc (05:04:19.096Z) y verified-artifact.zip (05:04:26.144Z).
+No se leyo contenido de master.dpapi ni del respaldo cifrado.
+
+| Nombre                |    Bytes | mtime UTC 2026-12-07 |
+| --------------------- | -------: | -------------------- |
+| before-manifest.json  |      426 | 05:04:24.347Z        |
+| before.dump.enc       |   548235 | 05:04:19.098Z        |
+| before.dump.json      |      535 | 05:04:19.245Z        |
+| complete.json         |     1094 | 05:04:26.132Z        |
+| failure.json          |      259 | 05:04:28.712Z        |
+| master.dpapi          |      262 | 05:04:17.045Z        |
+| verified-artifact.zip | 57525768 | 05:04:26.211Z        |
+
+Entradas inmediatas de state; todos archivos regulares salvo postgres-data, directorio.
+Las entradas internas de PGDATA solo se enumeraron con metadata, sin leer sus bytes.
+
+| Nombre                                                 | Bytes | mtime UTC                |
+| ------------------------------------------------------ | ----: | ------------------------ |
+| bootstrap.dpapi                                        |  3542 | 2026-12-04T17:43:14.267Z |
+| desktop-runtime.log                                    | 49475 | 2026-12-04T19:24:27.987Z |
+| desktop-safe-stop-4c71363ae5074942b0d1a6e6f5b74b05.log |    58 | 2026-12-04T17:52:53.746Z |
+| desktop-safe-stop-7307081fb03a40d6b580a9bd1f1ee19e.log |    58 | 2026-12-04T19:24:28.334Z |
+| desktop-safe-stop-81a9075d740e48bab7297a51142d65d8.log |    58 | 2026-12-07T05:04:27.560Z |
+| desktop-safe-stop-82821adc121b4d93af5ea12a4788f911.log |    58 | 2026-12-04T19:16:45.993Z |
+| desktop-safe-stop-8b91177a5a5241b59cba9c75a2c03464.log |    58 | 2026-12-04T19:17:04.390Z |
+| desktop-safe-stop-ab0ec893f5ec45a885eb4ad7bf717e6c.log |    60 | 2026-12-04T17:48:45.406Z |
+| desktop-safe-stop-da24f6e5d0fc4aa8bab9301bd09d29ed.log |    58 | 2026-12-04T17:55:00.328Z |
+| initdb-8886beaee79b48c1a6604d638f9c5f57.log            |  1133 | 2026-12-04T17:43:00.459Z |
+| installing.json                                        |   156 | 2026-12-04T17:43:07.932Z |
+| maintenance.json                                       |   206 | 2026-12-07T05:04:16.912Z |
+| paired.json                                            |    19 | 2026-12-04T17:41:16.090Z |
+| pg-runtime-start-043424239682466c938e58dc2f9c8483.log  |    54 | 2026-12-04T19:16:34.040Z |
+| pg-runtime-start-46b4eafebd8343c488b7ad2f4cac64a9.log  |    54 | 2026-12-04T17:52:01.334Z |
+| pg-runtime-start-a278d735e5364f6cae348eaf714bafb3.log  |    55 | 2026-12-04T17:53:36.702Z |
+| pg-runtime-start-a2cf3f6f29a040c3995b6f886bd0dd4e.log  |    54 | 2026-12-04T19:16:52.639Z |
+| pg-runtime-start-caf2d3154ac4445fba506c8b1b5733a2.log  |    54 | 2026-12-04T19:17:21.785Z |
+| pg-runtime-start-ccf2e6f5f12c47efb1f5cc1697c96113.log  |    55 | 2026-12-07T05:04:10.091Z |
+| pg-start-2112eb192d9142bd9794bab687f127ed.log          |    54 | 2026-12-04T17:43:02.027Z |
+| pg-status-14af8f873f974d61b59344ca8f050214.log         |    27 | 2026-12-04T19:16:51.468Z |
+| pg-status-1b00e9fa737040debdeaeaeca7ec1829.log         |   440 | 2026-12-04T17:43:15.974Z |
+| pg-status-2196128e57cd473c80104f416f940f64.log         |    27 | 2026-12-04T19:16:32.584Z |
+| pg-status-264f36f20c7f4126a75ce4c40ea43ab2.log         |    27 | 2026-12-04T17:52:00.039Z |
+| pg-status-41dd5a6c555047f29159724b467bf570.log         |    27 | 2026-12-04T19:17:20.444Z |
+| pg-status-9257440b0b464e57bdf96dc3ded59d77.log         |    27 | 2026-12-04T17:53:34.438Z |
+| pg-status-d6577076644146d699bffcc7a1beb4f0.log         |    27 | 2026-12-07T05:04:08.306Z |
+| portable-postgres.json                                 |   184 | 2026-12-04T17:43:04.108Z |
+| postgres-data (directorio)                             |     0 | 2026-12-07T05:04:27.528Z |
+| postgres-server.log                                    |  9988 | 2026-12-07T05:04:27.528Z |
+| prepared.json                                          |   159 | 2026-12-04T17:41:02.827Z |
+| sealed.json                                            |   150 | 2026-12-04T17:43:14.461Z |
+
+desktop-update.pending.json pertenece a desktop-installation, no a state. Solo se
+leyeron sus version/config/evidence publicos; no se leyo el material de conexion.
+
+### Correccion Y Gates
+
+RuntimeSession liga cache a config.parent/desktop/verification, independiente del log.
+CLI conserva codigo DESKTOP_VERIFICATION_PATH y clasifica rechazos de manifiesto,
+inventario/estado/TLS/ACL/imports por etapa sin mensaje privado. El lector une el hilo
+stdout brevemente al detectar salida para no perder el ultimo error emitido.
+perform_upgrade conserva el fallo primario ante fallo de close, agrega cleanup_code
+seguro y escribe la misma causa en failure.json/launcher.log. Errores conocidos de
+recibo/HMAC/salud/TLS y nombres runtime sin prefijo reciben codigos especificos;
+causas desconocidas quedan DESKTOP_REOPEN_FAILED, nunca se imprime excepcion cruda.
+No se cambia bootstrap ni tools.delivery ni sus mecanismos criptograficos.
+
+Regresion nueva usa RuntimeSession/CLI y proceso real con stdin abierto/STOP temprano,
+DPAPI CurrentUser, Ed25519, TLS loopback y delivery_operations.reopen/HMAC reales.
+Solo aplicacion servida/SQL/payload Python son sinteticos; no certifica PG real ni
+instalacion. Casos: reopen completo, ruta cache rechazada antes de APP_MANIFEST y MAC
+alterado con mantenimiento retenido. Cubre tambien fallo de cierre sin ocultar causa,
+estado conservado y ausencia de texto privado en recibo/log. Suite solicitada250
+aprobadas/2 omitidas/1 advertencia en89.19s; omitidas SQL/Inno reales opt-in. Ruff
+backend/desktop/packaging, pip check y git diff --check aprobados. Protegidos y
+backend/tools sin diferencias. Sin EXE rc26 construido ni recuperacion ejecutada.
+
+### Plan Seguro Para La Instancia
+
+Este plan no cambia la autorizacion de solo lectura actual. Operar el perfil requiere
+otra autorizacion explicita del titular. No instalar rc26 primero ni borrar mantenimiento,
+pending, state o PID; no repetir upgrade/restore sobre el intento completo.
+
+1. Construir/verificar rc26 en salida nueva con fuentes corregidas congeladas y firma/proof,
+   sin keygen ni commit. Con Git sucio, solo build --working-tree-pilot autorizado; conservar
+   el paquete rc25 del intento y sus firmas. Aun no ejecutar el EXE rc26 sobre el perfil.
+2. Autorizar una recuperacion controlada de e2f37ea5ec5d46ee87225dc0aa37ca48. Antes de mutar,
+   conservar una copia privada de evidencia/configuracion por el procedimiento aprobado y
+   verificar ausencia de procesos propios/escritores, identidad del cluster y rutas sin
+   enlaces. No abrir Setup ni regenerar raiz/TLS/usuarios. Si hay un proceso, STOP verificado,
+   nunca fuerza/borrado de PID.
+3. Usar el helper corregido de las fuentes exactas aprobadas de rc26 fuera de la carpeta
+   instalada, sobre el config temporal2912 y evidencia e2f3 originales. Verificar firma,
+   hashes rc25/instancia/head y autenticar complete con la raiz sellada solo dentro del
+   proceso autorizado, sin exponer secretos. Si el ZIP instalado ya cambio, detenerse:
+   preparar una distribucion rc25 aislada desde verified-artifact.zip con firma/ancla
+   aprobadas, nunca retocar el recibo para aceptar rc26.
+4. Iniciar RuntimeSession con allow_maintenance=True sobre ese config, cache
+   desktop-installation/desktop/verification y pipe stdin abierto. No usar el icono normal,
+   que falla cerrado por mantenimiento. Esperar salud TLS/instancia/manifiesto correctos.
+5. Invocar runtime_host --config CONFIG2912 --reopen --evidence E2F3; stdin contiene solo
+   JSON con operador humano explicito. No requiere passwords administrativos ni nuevo
+   upgrade. La rama de reopen autentica recibo/mantenimiento, valida salud y archiva
+   maintenance solo al aprobar; debe producir reopen.json. No renombrar maintenance a mano.
+6. Enviar STOP por RuntimeSession y comprobar HTTP -> pool -> PG propio/fast, salida0 y
+   ausencia de procesos/PID. Ante timeout, conservar cierre pendiente/evidencia; no forzar.
+7. Solo con reopen.json autentico y cierre verificado, el orquestador controlado compara
+   pending original (version/config/evidence exactos), lo archiva en
+   E2F3/desktop-update.completed.json y usa plan_transition/commit_transition con ese recibo
+   para confirmar rc25 sin reaplicar SQL. No hacer estos movimientos en Explorer. La ruta
+   normal perform_upgrade no reanuda un pending: esta orquestacion debe prepararse/validarse
+   antes de operar el perfil; no se presenta aqui como comando automatico ya disponible.
+8. Ya fuera de mantenimiento y con binding rc25 coherente, instalar rc26 con Actualizar
+   conservando mis datos. Es otro intento/backup/restore/recibo, no renombrar e2f3 como rc26.
+   Verificar login y cierre/reapertura. Configuracion/TLS/vault/usuarios/datos previos se
+   conservan; cualquier fallo conserva marcas y exige diagnostico, no reset.
+
 ## 48. Arranque Desktop Cancelable Y Recepcion Rapida (2026-12-06)
 
 El titular solicita auditoria integral tras arranque frio superior a60s y pythonw sin
