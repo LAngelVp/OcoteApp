@@ -143,8 +143,13 @@ def plan_transition(bundle, base, config, *, opening=None):
         raise DesktopError("SIGNER_MISMATCH", "La firma no coincide con la clave del equipo.")
     if version < previous_version:
         raise DesktopError("DOWNGRADE_REJECTED", "No se puede abrir una version anterior.")
+    artifact_hash = (
+        opening.manifest["files"]["delivery/release.zip"]["sha256"]
+        if opening is not None and opening.cached
+        else bootstrap.digest(bundle / "delivery/release.zip")
+    )
     if (binding.exists() and version == previous_version
-            and saved.get("artifact_sha256") != bootstrap.digest(bundle / "delivery/release.zip")):
+            and saved.get("artifact_sha256") != artifact_hash):
         raise DesktopError("SAME_VERSION_REJECTED", "Misma version con artefacto diferente.")
     bundle_manifest = (
         opening.bundle(bundle) if opening is not None else bootstrap.verify_bundle(bundle)
@@ -169,8 +174,7 @@ def plan_transition(bundle, base, config, *, opening=None):
             "bytes": len(bootstrap.canonical(manifest)),
             "sha256": hashlib.sha256(bootstrap.canonical(manifest)).hexdigest(),
         }}
-        if bootstrap.tree_files(release) != expected_files:
-            raise DesktopError("MANAGED_PATH_REJECTED", "El release anterior no esta intacto.")
+        bootstrap.verified_tree(release, expected_files, None)
     if not legacy_unchanged and (
         not isinstance(signed_version, str) or Version(signed_version) != version
     ):

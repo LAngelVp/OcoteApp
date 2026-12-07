@@ -1,5 +1,8 @@
 if __name__ == "__main__":
     try:
+        import time
+
+        started = time.monotonic()
         import sys
         import os
         from pathlib import Path
@@ -8,12 +11,14 @@ if __name__ == "__main__":
         os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
         directory = Path(__file__).resolve().parent
         sys.path.insert(0, str(directory))
-        from bootstrap import verify_launcher
+        from bootstrap import startup_log, verify_launcher
 
+        startup_log("LAUNCHER_BOOT", started, occurred=started)
         verify_launcher(directory.parent)
+        startup_log("ENTRY_VERIFIED", started)
         from launcher import main
 
-        main()
+        main(started=started)
     except Exception:
         import ctypes
 

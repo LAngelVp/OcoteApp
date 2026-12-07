@@ -8,14 +8,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import jwt
-from authlib.oidc.core import CodeIDToken
 from cryptography import x509
-from ldap3 import NONE, SIMPLE, SUBTREE, Connection, Server, Tls
-from ldap3.core.tls import check_hostname
-from ldap3.utils.conv import escape_filter_chars
-from lxml import etree
-from onelogin.saml2.auth import OneLogin_Saml2_Auth
-from onelogin.saml2.utils import OneLogin_Saml2_Utils
 
 from app.core.errors import CommandError
 from app.core.object_storage import checked_addresses
@@ -83,6 +76,8 @@ def oidc_identity(
     encoded, jwks, *, issuer, client_id, nonce, access_token=None, attribute_names=(),
 ):
     try:
+        from authlib.oidc.core import CodeIDToken
+
         if not isinstance(encoded, str) or not 1 <= len(encoded) <= 16384:
             raise ValueError("Invalid token size")
         identity_text(nonce, 256)
@@ -151,6 +146,10 @@ def saml_identity(
     attribute_names=(),
 ):
     try:
+        from lxml import etree
+        from onelogin.saml2.auth import OneLogin_Saml2_Auth
+        from onelogin.saml2.utils import OneLogin_Saml2_Utils
+
         if not correlated(relay_state, expected_relay):
             raise ValueError("Invalid correlation")
         identity_text(request_id, 256)
@@ -226,6 +225,8 @@ def saml_identity(
 
 
 def ldap_user_filter(attribute, username):
+    from ldap3.utils.conv import escape_filter_chars
+
     if attribute not in {"uid", "sAMAccountName", "userPrincipalName"}:
         raise CommandError(422, "LDAP_ATTRIBUTE_NOT_ALLOWED")
     try:
@@ -241,6 +242,9 @@ def ldap_identity(
 
     connection = None
     try:
+        from ldap3 import NONE, SIMPLE, SUBTREE, Connection, Server, Tls
+        from ldap3.core.tls import check_hostname
+
         config = LDAPConfig.model_validate(config)
         if not config.audience_approved or not all(
             isinstance(value, str) and 1 <= len(value) <= 16384

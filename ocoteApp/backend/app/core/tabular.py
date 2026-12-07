@@ -11,16 +11,6 @@ from xml.sax.saxutils import escape
 
 from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import iterparse
-from openpyxl import Workbook, load_workbook
-from openpyxl.cell import WriteOnlyCell
-from openpyxl.utils.cell import column_index_from_string, coordinate_from_string
-from reportlab import rl_config
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.styles import ParagraphStyle
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
 from app.core.errors import CommandError
 from app.services.exports import neutralize
@@ -71,6 +61,8 @@ def plain_cell(value):
 
 
 def inspect_xlsx(content, limits):
+    from openpyxl.utils.cell import column_index_from_string, coordinate_from_string
+
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
         entries = archive.infolist()
         names = [entry.filename for entry in entries]
@@ -134,6 +126,8 @@ def parse_table(content, file_format, limits):
                 raise CommandError(422, "IMPORT_CELL_INVALID")
             iterator = csv.reader(io.StringIO(text, newline=""), strict=True)
         elif file_format == "xlsx":
+            from openpyxl import load_workbook
+
             inspect_xlsx(content, limits)
             workbook = load_workbook(
                 io.BytesIO(content), read_only=True, data_only=False, keep_links=False,
@@ -173,6 +167,9 @@ def parse_table(content, file_format, limits):
 
 
 def xlsx_report(columns, rows, context, maximum):
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+
     workbook = Workbook(write_only=True)
     sheet = workbook.create_sheet("OCOTE")
 
@@ -207,6 +204,14 @@ def xlsx_report(columns, rows, context, maximum):
 
 def pdf_report(columns, rows, context, maximum):
     from pathlib import Path
+
+    from reportlab import rl_config
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
 
     name = "OCOTE-Vera"
     if name not in pdfmetrics.getRegisteredFontNames():

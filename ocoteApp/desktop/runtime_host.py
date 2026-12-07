@@ -59,7 +59,28 @@ def plain_path(path):
     return all(not part.is_symlink() and not part.is_junction() for part in (path, *path.parents))
 
 
-def verify_release(config):
+def verify_release(config, *, cache_directory=None):
+    if cache_directory is not None:
+        from bootstrap import OpeningVerification, verified_tree
+
+        local = config.local
+        root = Path(local["release_directory"])
+        bundle = Path(local["python_executable"]).parent.parent
+        if any(Path(local[name]) != bundle / "delivery" / file for name, file in (
+            ("artifact", "release.zip"), ("signature", "release.zip.sig"),
+        )):
+            return verify_release(config)
+        opening = OpeningVerification(bundle, cache_directory=cache_directory)
+        manifest, identity = opening.artifact(
+            local["artifact"], local["signature"], local["public_key"],
+        )
+        encoded = canonical(manifest)
+        if (root / "manifest.json").read_bytes() != encoded:
+            raise ValueError("Extracted manifest differs")
+        verified_tree(root, {**manifest["files"], "manifest.json": {
+            "bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest(),
+        }}, cache_directory)
+        return root, identity
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -312,10 +333,51 @@ def setup_application(root, state, origin, monitor):
     return app, setup
 
 
-def run(config, check_running=False, allow_maintenance=False):
-    from bootstrap import startup_check
+def run(config, check_running=False, allow_maintenance=False, *, cache_directory=None,
+        exit_before_runtime=False):
+    from bootstrap import cancellable_inventory, startup_check
 
     startup_started = time.monotonic()
+    stop = threading.Event()
+    startup_lock = threading.Lock()
+    runtime_entered = False
+    server_holder = []
+    applications = []
+    http_done = threading.Event()
+    stop_started = []
+    timings = {}
+    setup = None
+
+    def control():
+        for line in sys.stdin:
+            if line.strip() == "STOP":
+                break
+            if line.strip() == "RENEW_SETUP" and setup is not None and not stop.is_set():
+                try:
+                    print(json.dumps(pairing_event(setup, renew=True)), flush=True)
+                except Exception as error:
+                    code = getattr(error, "code", "SETUP_RECOVERY_REQUIRED")
+                    if code not in {"SETUP_BUSY", "SETUP_RECOVERY_REQUIRED"}:
+                        code = "SETUP_RECOVERY_REQUIRED"
+                    print(json.dumps({"event": "setup_renewal_rejected", "code": code}), flush=True)
+        stop_started.append(time.monotonic())
+        with startup_lock:
+            stop.set()
+            if exit_before_runtime and not runtime_entered:
+                os._exit(0)
+        if server_holder:
+            server_holder[0].should_exit = True
+        lifecycle_event("server_stopping")
+
+        def force_http_exit():
+            if not http_done.wait(2) and server_holder:
+                server_holder[0].force_exit = True
+                lifecycle_event("http_forced", timeout_stage="http_stop")
+
+        threading.Thread(target=force_http_exit, daemon=True).start()
+
+    if not check_running and exit_before_runtime:
+        threading.Thread(target=control, daemon=True).start()
 
     def startup_event(stage, code=None):
         print(json.dumps({
@@ -324,7 +386,11 @@ def run(config, check_running=False, allow_maintenance=False):
         }), flush=True)
 
     startup_event("APP_MANIFEST")
-    root, manifest_hash = startup_check("APP_MANIFEST", lambda: verify_release(config))
+    with cancellable_inventory(stop):
+        root, manifest_hash = startup_check("APP_MANIFEST", lambda: (
+            verify_release(config, cache_directory=cache_directory)
+            if cache_directory is not None else verify_release(config)
+        ))
     from bootstrap import VerifiedDistribution
 
     verified = VerifiedDistribution(root, manifest_hash)
@@ -357,40 +423,8 @@ def run(config, check_running=False, allow_maintenance=False):
 
     if port_open(config.port):
         raise DesktopError("PORT_OCCUPIED", "El puerto HTTP esta ocupado; no se inicio OCOTE.")
-    stop = threading.Event()
-    server_holder = []
-    applications = []
-    http_done = threading.Event()
-    stop_started = []
-    timings = {}
     owned = OwnedPostgres()
     original_run = uvicorn.run
-    setup = None
-
-    def control():
-        for line in sys.stdin:
-            if line.strip() == "STOP":
-                break
-            if line.strip() == "RENEW_SETUP" and setup is not None and not stop.is_set():
-                try:
-                    print(json.dumps(pairing_event(setup, renew=True)), flush=True)
-                except Exception as error:
-                    code = getattr(error, "code", "SETUP_RECOVERY_REQUIRED")
-                    if code not in {"SETUP_BUSY", "SETUP_RECOVERY_REQUIRED"}:
-                        code = "SETUP_RECOVERY_REQUIRED"
-                    print(json.dumps({"event": "setup_renewal_rejected", "code": code}), flush=True)
-        stop_started.append(time.monotonic())
-        stop.set()
-        if server_holder:
-            server_holder[0].should_exit = True
-        lifecycle_event("server_stopping")
-
-        def force_http_exit():
-            if not http_done.wait(2) and server_holder:
-                server_holder[0].force_exit = True
-                lifecycle_event("http_forced", timeout_stage="http_stop")
-
-        threading.Thread(target=force_http_exit, daemon=True).start()
 
     def serve(app, **options):
         options.update(timeout_graceful_shutdown=2, timeout_keep_alive=2)
@@ -442,8 +476,13 @@ def run(config, check_running=False, allow_maintenance=False):
             lifecycle_event("http_stopped", **timings)
 
     uvicorn.run = serve
-    threading.Thread(target=control, daemon=True).start()
+    if not exit_before_runtime:
+        threading.Thread(target=control, daemon=True).start()
     try:
+        with startup_lock:
+            if stop.is_set():
+                return
+            runtime_entered = True
         startup_event("RUNTIME_BUILD")
         with observe_postgres(owned, portable_postgres):
             if phase in {"NEW", "PREPARED"}:
@@ -553,6 +592,7 @@ if __name__ == "__main__":
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--check-running", action="store_true")
     parser.add_argument("--maintenance-runtime", action="store_true")
+    parser.add_argument("--verification-cache", type=Path)
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--upgrade", action="store_true")
     operation.add_argument("--reopen", action="store_true")
@@ -566,7 +606,12 @@ if __name__ == "__main__":
                     raise ValueError("New evidence directory required")
                 update_from_stdin(config, arguments.evidence, arguments.reopen)
             else:
-                run(config, arguments.check_running, arguments.maintenance_runtime)
+                if (arguments.verification_cache is not None
+                        and arguments.verification_cache.absolute()
+                        != arguments.config.absolute().parent / "desktop/verification"):
+                    raise ValueError("DESKTOP_VERIFICATION_PATH")
+                run(config, arguments.check_running, arguments.maintenance_runtime,
+                    cache_directory=arguments.verification_cache, exit_before_runtime=True)
     except Exception as error:
         if arguments.upgrade or arguments.reopen:
             print(json.dumps(update_failure(error, reopening=arguments.reopen)), flush=True)

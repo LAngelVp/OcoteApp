@@ -1,5 +1,122 @@
 # OCOTE: estado actual y roadmap
 
+## 48. Arranque Desktop Cancelable Y Recepcion Rapida (2026-12-06)
+
+El titular solicita auditoria integral tras arranque frio superior a60s y pythonw sin
+ventana al cancelar. Diagnostico entregado antes de editar; cambios solo en fuentes,
+tests y documentos. No commit/keygen/build/EXE/instalacion/SQL/servicios ni modificacion
+del perfil del operador. rc23 y sus firmas/proof permanecen inmutables: no contienen
+estas correcciones. Una entrega posterior requiere otra version y autorizacion.
+
+### Diagnostico Previo Medido
+
+Medicion real sobre archivos instalados, sin iniciar PG/HTTP: verify_launcher58.18ms;
+importar/crear/destruir Tk1480.39ms; verify_bundle28089.69ms, de los cuales python/
+27873.91ms, desktop/17ms y delivery/137.41ms; verify_artifact3267.11ms;
+snapshot metadata1178.82ms/12403 entradas; ACL existentes9.27-11.21ms;
+installation_state5.10ms; validate_tls563.06ms; IPC autenticado30.54ms/STARTING.
+verify_release52611.39ms, arbol extraido52374.93ms. Import app.main del backend
+instalado en proceso nuevo14970.47ms; cargaba Authlib/LDAP/SAML y motores PDF/XLSX.
+Tiempos inclusivos: no sumar funciones con sus subtareas.
+
+Ultima sesion real del log, hasta READY10663ms: APP_MANIFEST0,
+RUNTIME_IMPORTS1603, STATE_CLASSIFICATION5709, RUNTIME_BUILD5939,
+HTTP_START9729, READY10663. Deltas: manifiesto1603ms, imports4106ms,
+estado/DPAPI230ms, runtime-build3790ms y HTTP/readiness934ms. Ese registro no separa
+ensure_started/pg_ctl/runtime_app: atribuirles tiempos exclusivos seria inventarlos.
+La sesion cerro HTTP2144ms/pool1ms/PG351ms. No se repitio contra la BD del operador.
+
+No se reinicio el equipo ni se vacio cache del SO: procesos nuevos no equivalen a
+disco frio. No existe instrumentacion del intervalo >60s reportado anterior a
+APP_MANIFEST; no se puede reconstruir su desglose exacto retrospectivamente.
+Las mediciones anteriores son muestras de esta maquina, no percentiles ni SLA.
+
+### Causa Y Correccion Del Ciclo
+
+Durante preflight el splash no tenia WM_DELETE_WINDOW: Tk podia destruir el Toplevel
+sin cancelar el trabajador ni wait_variable del root oculto. El poll intentaba usar
+el splash destruido y podia abortar antes de consumir resultado/error: proceso sin
+ventana, cola pendiente y mutex/IPC retenidos hasta finally. Tras preflight, la X era
+explicitamente un no-op. acquire convertia cualquier fallo IPC en STARTING y ReopenWait
+consideraba STARTING/RUNNING enfocados sin comprobar respuesta del hilo UI ni ventana.
+Ese camino explica el bloqueo; no se inspecciono ni termino el PID reportado.
+
+X ahora establece el mismo threading.Event del preflight y RuntimeSession; no destruye
+la ventana antes del cierre. Inventario/SHA256/ZIP comprueban cancelacion por entrada
+y bloque; la espera UI se cancela y join del trabajador daemon se limita a1s antes de
+salir del proceso sin host. Cancelacion antes del spawn bloquea tambien hijos tardios.
+El host CLI lee STOP antes del manifiesto/imports; puede terminar su propio Python con
+codigo0 exclusivamente antes de entrar en RUNTIME_BUILD, cuando aun no puede haber PG.
+Un lock sincroniza esa frontera. Despues conserva STOP/HTTP -> dispose -> pg_ctl fast
+del PG propio con identidad verificada, nunca fuerza postgres.exe ni borra PID.
+
+IPC PROBE tiene conexion200ms/respuesta500ms y exige confirmacion del hilo Tk en350ms
+con ventana visible. RUNNING sano se enfoca sin reiniciar servicios; STARTING sin
+ventana/no respuesta ofrece solicitar STOP autenticado y reintentar. Si no responde,
+avisa recuperacion pendiente/soporte, no libera un mutex vivo por asumirlo huerfano.
+Un registro antiguo sin mutex vivo se reemplaza solo tras adquirir la reserva Win32.
+CLOSING/STOP_PENDING mantiene espera visible hasta12s; no duplica runtime. close une
+el hilo IPC y libera socket/registro/handle. Cierre pendiente conserva ventana visible.
+El presupuesto <2s se prueba para cancelacion pre-runtime, no se promete sobre PG activo
+o I/O nativo no interrumpible; fast/wait sigue pudiendo tardar10s y debe conservarse.
+
+### Verificacion Y Rendimiento
+
+Recepcion DPAPI CurrentUser privada en desktop/verification, ligada a ruta absoluta,
+inventario autentico y metadata por entrada (size/mtime_ns/ctime_ns/ino/tipo/atributos).
+Cache ausente/invalida/cambio obliga hashing profundo y comparacion antes de promover
+otra recepcion atomica. Ed25519/manifest del ZIP se verifica en cada apertura; el SHA
+del ZIP procede del inventario previamente verificado, no de una huella CLI suelta.
+El host hace su comprobacion independiente antes de importar backend. Verificador
+tradicional/upgrade/CLI independientes conservan hashing completo.
+
+Alcance del bundle igual al anterior: python/desktop/delivery y manifiestos/SBOM/
+inventario; archivos raiz del desinstalador no son runtime ni se importan. Extras dentro
+del runtime, enlaces/junctions, colisiones y cambios rechazan. Metadata de directorios
+conserva identidad/tipo/atributos, no size/mtime: Windows puede terminar de reflejar
+creaciones entre barridos sin que haya cambios de archivos. Cada componente de ruta
+se valida al recorrerlo, sin repetir validacion de todos sus ancestros por archivo.
+
+Garantia reducida explicita: la ruta rapida autentica el manifiesto firmado y detecta
+cambios ordinarios de metadata; no prueba otra vez todos los bytes ni protege contra
+un atacante con la misma cuenta que restaure metadata/controle DPAPI/Python/ancla.
+El ancla offline/CPython/desktop sigue confiando en la procedencia del EXE como antes;
+no se inventa una firma Ed25519 nueva del offline-manifest. Primera apertura o cambio
+todavia requiere verificacion profunda, cancelable. No se ejecuta validacion diferida
+en segundo plano ni se deja un verificador residente al cerrar.
+
+Muestra final real, cache DPAPI temporal externa y archivos instalados intactos:
+primera activate_bundle28298.57ms/verify_release6376.83ms; recepcion ordinaria:
+activate_bundle1807.01 y2187.18ms, firma incluida; verify_release1747.47 y1915.44ms.
+Comparacion separada de app.main con mismo Python3.13.12 y bibliotecas instaladas:
+backend anterior8663.76ms frente a fuentes actuales4354.06ms en procesos nuevos.
+No se suman estos resultados como tiempo completo al login ni como arranque frio.
+
+Imports opcionales Authlib/LDAP/SAML/OpenPyXL/ReportLab pasan a su protocolo/formato;
+app.main conserva todos los routers/contratos. El warning Authlib no se oculta: queda
+diferido hasta OIDC. prepare_payload mantiene CHECKED_HASH/inventario completo y ancla,
+agrega politica de apertura descriptiva; no cambia el ZIP/contrato de tools.delivery.
+No se paraleliza PG con imports: read_bootstrap sigue acoplado a delivery_runtime;
+se prioriza validar estado/cancelacion antes de arrancar PG sin reescribir Web.
+
+### Gates Y Limites
+
+Suite solicitada Desktop/packaging241 aprobadas/2 omitidas/1 advertencia en97.29s,
+sin PGPASSWORD y OCOTE_RUN_PG_TESTS=0. Omitidas: SQL portable e Inno reales opt-in.
+F11/F12 completas223 aprobadas/12 advertencias en17.89s; protocolos OIDC/SAML/LDAP,
+imports CSV/XLSX y PDF intactos. Ruff backend/desktop/packaging, pip check y
+git diff --check aprobados; sin diferencias en rutas protegidas ni backend/tools.
+Pruebas nuevas: X/preflight/liberacion; proceso Python
+real cancelado durante verificacion en <2s; mutex/IPC nativos abrir-enfocar(<1s)-cerrar-
+reabrir sin residuos; ausencia de ventana no silenciosa; DPAPI/deep-on-change/firma por
+apertura; alcance Inno; proceso nuevo sin motores opcionales al importar app.main.
+
+X/foco del splash usan event loop simulado; foco nativo de Chromium y ciclo completo con
+PG real no se acreditan por estos tests. Meta de pocos segundos tras reinicio sigue
+pendiente de piloto frio con nueva entrega autorizada. Mediciones no modificaron
+configuracion/TLS/checkpoints ni arrancaron PG/HTTP; recibos temporales retirados.
+Scripts/migraciones/logos/locks y backend/tools intactos. Excepciones no renovadas.
+
 ## 47. Ciclo Desktop Y Actualizaciones Sucesivas (2026-12-04)
 
 **Entrega local final rc23 construida y verificada:**

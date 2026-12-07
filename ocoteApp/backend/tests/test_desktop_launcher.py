@@ -560,6 +560,234 @@ def test_inventory_cancellation_is_local_and_does_not_modify_files(bootstrap, tm
     assert file.read_bytes() == b"unchanged"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Native DPAPI verification receipt")
+def test_verified_tree_deep_once_and_change_or_forgery_never_bypasses_hashes(
+    bootstrap, tmp_path, monkeypatch,
+):
+    root = tmp_path / "runtime"
+    root.mkdir()
+    file = root / "one.py"
+    file.write_bytes(b"trusted")
+    expected = bootstrap.tree_files(root)
+    cache = tmp_path / "cache"
+    original = bootstrap.tree_files
+    scans = []
+
+    def scan(path, **options):
+        scans.append(options.get("metadata_only", False))
+        return original(path, **options)
+
+    monkeypatch.setattr(bootstrap, "tree_files", scan)
+    bootstrap.verified_tree(root, expected, cache)
+    assert scans.count(False) == 1
+    scans.clear()
+    bootstrap.verified_tree(root, expected, cache)
+    assert scans == [True]
+    receipt = next(cache.glob("*.json"))
+    receipt.write_text('{"sealed":"Zm9yZ2Vk"}')
+    scans.clear()
+    bootstrap.verified_tree(root, expected, cache)
+    assert scans.count(False) == 1
+    file.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="PACKAGE_INTEGRITY"):
+        bootstrap.verified_tree(root, expected, cache)
+    file.write_bytes(b"trusted")
+    (root / "extra.py").write_bytes(b"untrusted")
+    with pytest.raises(ValueError, match="PACKAGE_INTEGRITY"):
+        bootstrap.verified_tree(root, expected, cache)
+
+
+@pytest.mark.parametrize("state", ["STARTING", "RUNNING", "UNRESPONSIVE"])
+def test_second_open_without_visible_window_requires_safe_recovery(desktop, state):
+    import time
+
+    instance = MagicMock(remote_state=state, remote_visible=False, recovering=False)
+    instance.acquire.return_value = False
+    started = time.monotonic()
+    with pytest.raises(desktop.DesktopError) as error:
+        desktop.ReopenWait(instance).check()
+    assert error.value.code == "INSTANCE_UNRESPONSIVE"
+    assert time.monotonic() - started < 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native DPAPI installed bundle receipt")
+def test_fast_bundle_keeps_installer_outside_scope_but_rejects_extra_runtime_file(
+    bootstrap, tmp_path,
+):
+    root = tmp_path / "installed"
+    root.mkdir()
+    for name in ("python", "desktop", "delivery"):
+        (root / name).mkdir()
+        (root / name / "one.txt").write_bytes(b"trusted")
+    for name in ("sbom.cdx.json", "runtime-inventory.json"):
+        (root / name).write_text("{}")
+    bootstrap.atomic_json(root / "offline-manifest.json", {
+        "format": "ocote-desktop-offline-v1", "files": bootstrap.tree_files(root),
+    })
+    (root / "desktop/offline-anchor.sha256").write_text(
+        bootstrap.digest(root / "offline-manifest.json"),
+    )
+    (root / "unins000.exe").write_bytes(b"installer-owned; not runtime")
+    expected = bootstrap.verify_bundle(root)
+    cache = tmp_path / "cache"
+    assert bootstrap.OpeningVerification(root, cache_directory=cache).manifest == expected
+    assert bootstrap.OpeningVerification(root, cache_directory=cache).manifest == expected
+    (root / "python/extra.py").write_bytes(b"untrusted")
+    with pytest.raises(ValueError, match="PACKAGE_INTEGRITY"):
+        bootstrap.OpeningVerification(root, cache_directory=cache)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native DPAPI signed bundle receipt")
+def test_fast_openings_verify_ed25519_each_time_and_reject_changed_signature(
+    bootstrap, signed_delivery, tmp_path, monkeypatch,
+):
+    import shutil
+
+    root = tmp_path / "installed"
+    for name in ("python", "desktop", "delivery"):
+        (root / name).mkdir(parents=True)
+    names = ("release.zip", "release.zip.sig", "public.pem")
+    for source, name in zip(signed_delivery(), names, strict=True):
+        shutil.copyfile(source, root / "delivery" / name)
+    for name in ("sbom.cdx.json", "runtime-inventory.json"):
+        (root / name).write_text("{}")
+    bootstrap.atomic_json(root / "offline-manifest.json", {
+        "format": "ocote-desktop-offline-v1", "files": bootstrap.tree_files(root),
+    })
+    (root / "desktop/offline-anchor.sha256").write_text(
+        bootstrap.digest(root / "offline-manifest.json"),
+    )
+    verify = MagicMock(wraps=bootstrap.verify_artifact)
+    monkeypatch.setattr(bootstrap, "verify_artifact", verify)
+    cache = tmp_path / "cache"
+    arguments = [root / "delivery" / name for name in (
+        "release.zip", "release.zip.sig", "public.pem",
+    )]
+    for _opening in range(2):
+        receipt = bootstrap.OpeningVerification(root, cache_directory=cache)
+        receipt.artifact(*arguments)
+    assert verify.call_count == 2
+    arguments[1].write_bytes(b"changed signature")
+    with pytest.raises(ValueError, match="PACKAGE_INTEGRITY"):
+        bootstrap.OpeningVerification(root, cache_directory=cache)
+
+
+def test_instance_ui_probe_is_acknowledged_only_by_visible_window(desktop, tmp_path):
+    import threading
+    import time
+
+    instance = desktop.SingleInstance(tmp_path / "instance.json")
+    signal, answer = threading.Event(), []
+    instance.requests.put((signal, answer))
+    focus, stop = MagicMock(return_value=True), MagicMock()
+    started = time.monotonic()
+    desktop.service_instance(instance, focus, stop)
+    assert signal.is_set() and answer == [True]
+    assert time.monotonic() - started < 1
+    focus.assert_called_once()
+    stop.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native mutex and loopback IPC")
+def test_native_open_focus_close_reopen_leaves_no_mutex_or_ipc(desktop, tmp_path):
+    import threading
+    import time
+
+    record = tmp_path / "instance.json"
+    record.write_text('{"port":12345,"token":"orphaned-record"}')
+    first, second = desktop.SingleInstance(record), desktop.SingleInstance(record)
+    ui_stop = threading.Event()
+    stopped = []
+    assert first.acquire()
+    first.state_provider = lambda: "RUNNING"
+
+    def ui():
+        while not ui_stop.wait(0.01):
+            desktop.service_instance(first, lambda: True, lambda: stopped.append(True))
+
+    worker = threading.Thread(target=ui, daemon=True)
+    worker.start()
+    try:
+        started = time.monotonic()
+        assert not second.acquire()
+        assert second.remote_visible and second.remote_state == "RUNNING"
+        assert time.monotonic() - started < 1
+        assert not stopped
+    finally:
+        second.close()
+        ui_stop.set()
+        worker.join(timeout=1)
+        first.close()
+    assert not record.exists() and first.handle is None and not first.worker.is_alive()
+    reopened = desktop.SingleInstance(record)
+    try:
+        assert reopened.acquire()
+    finally:
+        reopened.close()
+    assert not record.exists() and reopened.handle is None and not reopened.worker.is_alive()
+
+
+def test_login_import_does_not_load_optional_sso_or_report_engines():
+    import json
+    import os
+    import subprocess
+
+    backend = Path(__file__).resolve().parents[1]
+    code = (
+        "import sys,json; sys.path.insert(0,sys.argv[1]); import app.main; "
+        "print(json.dumps([name for name in sys.modules "
+        "if name.split('.')[0] in {'authlib','ldap3','onelogin','openpyxl','reportlab'}]))"
+    )
+    environment = {name: value for name, value in os.environ.items()
+                   if not name.upper().startswith(("PG", "PYTHON"))}
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", code, str(backend)],
+        env=environment, capture_output=True, text=True, check=True, timeout=30,
+    )
+    assert json.loads(result.stdout) == []
+
+
+def test_host_stop_during_manifest_verification_exits_own_python_under_two_seconds(tmp_path):
+    import subprocess
+    import threading
+    import time
+
+    directory = Path(__file__).resolve().parents[2] / "desktop"
+    code = (
+        "import sys,threading; sys.path.insert(0,sys.argv[1]); import runtime_host as host; "
+        "host.verify_release=lambda config: "
+        "(print('VERIFYING',flush=True),threading.Event().wait(30)); "
+        "host.run(None,exit_before_runtime=True)"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", code, str(directory)], stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        verifying = threading.Event()
+
+        def read():
+            for line in process.stdout:
+                if line.strip() == "VERIFYING":
+                    verifying.set()
+
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        assert verifying.wait(10)
+        started = time.monotonic()
+        process.stdin.write("STOP\n")
+        process.stdin.flush()
+        assert process.wait(timeout=2) == 0
+        reader.join(timeout=1)
+        assert time.monotonic() - started < 2
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            stream.close()
+
+
 def test_inventory_rejects_nested_git(bootstrap, tmp_path):
     root = tmp_path / "inventory"
     (root / "nested/.git").mkdir(parents=True)
@@ -656,6 +884,62 @@ def test_preflight_services_focus_and_stop_without_blocking_ui(desktop, monkeypa
             None if outcome == "cancel" else "configured"
         )
     splash.lift.assert_called()
+
+
+def test_splash_x_cancels_inventory_and_releases_instance(desktop, monkeypatch, tmp_path):
+    import queue
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    import bootstrap as runtime_bootstrap
+
+    callbacks = queue.SimpleQueue()
+    cancelled = threading.Event()
+    entered = threading.Event()
+    done = SimpleNamespace(value=False, set=lambda value: setattr(done, "value", value))
+    root, splash = MagicMock(), MagicMock()
+    instance = desktop.SingleInstance(tmp_path / "instance.json")
+    instance.server = MagicMock()
+    instance.handle = 123
+    kernel = MagicMock()
+    monkeypatch.setattr(desktop.ctypes, "WinDLL", lambda *_args, **_kwargs: kernel)
+    monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(BooleanVar=lambda *_a, **_k: done))
+    root.after.side_effect = lambda _delay, action: callbacks.put(action)
+    handlers = {}
+    splash.protocol.side_effect = lambda name, action: handlers.update({name: action})
+
+    def operation(_on_ui):
+        entered.set()
+        while not cancelled.wait(0.01):
+            runtime_bootstrap.check_cancelled()
+        runtime_bootstrap.check_cancelled()
+
+    def wait(_variable):
+        assert entered.wait(1)
+        handlers["WM_DELETE_WINDOW"]()
+        started = time.monotonic()
+        while not done.value and time.monotonic() - started < 1:
+            if not callbacks.empty():
+                callbacks.get()()
+            cancelled.wait(0.001)
+        assert done.value
+
+    root.wait_variable.side_effect = wait
+    started = time.monotonic()
+    try:
+        assert desktop.run_preflight(
+            root, instance, splash, operation, cancelled=cancelled,
+        ) is None
+    finally:
+        instance.close()
+    assert time.monotonic() - started < 2
+    assert cancelled.is_set()
+    assert instance.stopping.is_set()
+    assert instance.handle is None
+    instance.server.close.assert_called_once()
+    kernel.CloseHandle.assert_called_once_with(123)
+    splash.destroy.assert_not_called()
 
 
 def test_bootstrap_classifies_new_state_without_creating_it(bootstrap, tmp_path):
@@ -1803,7 +2087,7 @@ def test_reopen_reports_pending_only_after_twelve_seconds(desktop):
 
 @pytest.mark.parametrize("state", ["STARTING", "RUNNING"])
 def test_reopen_running_instance_only_focuses(desktop, state):
-    instance = MagicMock(remote_state=state)
+    instance = MagicMock(remote_state=state, remote_visible=True)
     instance.acquire.return_value = False
     assert desktop.ReopenWait(instance).check() == "focused"
     instance.acquire.assert_called_once()
@@ -1841,7 +2125,7 @@ def test_secondary_open_never_creates_closing_dialog(desktop, monkeypatch, state
     monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(
         Toplevel=window, messagebox=messages, ttk=MagicMock(),
     ))
-    instance = MagicMock(remote_state=state)
+    instance = MagicMock(remote_state=state, remote_visible=True)
     instance.acquire.return_value = False
     assert desktop.wait_for_instance(MagicMock(), instance) is False
     window.assert_not_called()
@@ -3430,7 +3714,7 @@ def test_instance_ipc_reads_authenticated_status_without_starting_runtime(
     instance = desktop.SingleInstance(record)
     instance.focus_existing()
     assert instance.remote_state == state
-    connection.sendall.assert_called_once_with(b"synthetic-private-token\n")
+    connection.sendall.assert_called_once_with(b"synthetic-private-token PROBE\n")
 
 
 @pytest.mark.parametrize("slow_reply", [False, True])

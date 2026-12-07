@@ -6,8 +6,6 @@ from datetime import timedelta
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from onelogin.saml2.auth import OneLogin_Saml2_Auth
-from onelogin.saml2.utils import OneLogin_Saml2_Utils
 from sqlalchemy import func, select
 
 from app.core.errors import CommandError
@@ -143,6 +141,8 @@ def callback_url(tokens, integration_id):
 
 
 def saml_settings(config, credential, tokens, integration_id):
+    from onelogin.saml2.utils import OneLogin_Saml2_Utils
+
     callback = callback_url(tokens, integration_id)
     return {
         "strict": True,
@@ -232,6 +232,8 @@ def start(db, tokens, request, integration_id, body, actor=None, *, probe=None):
             verifier=verifier,
         )
     elif config.provider == "saml":
+        from onelogin.saml2.auth import OneLogin_Saml2_Auth
+
         authentication = OneLogin_Saml2_Auth(
             saml_request(tokens, record.id),
             old_settings=saml_settings(config, credential, tokens, record.id),

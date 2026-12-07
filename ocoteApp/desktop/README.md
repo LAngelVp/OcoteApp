@@ -1,5 +1,33 @@
 # OCOTE Escritorio Para Windows
 
+## Arranque Y Cancelacion (2026-12-06)
+
+Fuentes corregidas tras diagnostico de arranque frio y ventana cerrada sin proceso
+terminado; [mediciones y limites](../docs/03-estado-actual-y-roadmap.md#48-arranque-desktop-cancelable-y-recepcion-rapida-2026-12-06)
+y [contrato de recepcion](../docs/05-paquetizacion-instalacion-y-actualizaciones.md#20-apertura-desktop-y-recepcion-local-2026-12-06).
+No nuevo EXE ni modificacion de rc23; el icono instalado necesita otra entrega autorizada.
+
+X en STARTING cancela inventario/esperas o solicita STOP al host propio, mantiene
+ventana hasta cierre seguro y libera IPC/mutex al terminar. IPC exige ventana visible
+confirmada por Tk; instancia sin ventana/no respuesta ofrece cierre seguro y soporte,
+no se acepta STARTING como foco exitoso ni se fuerza postgres.exe/borran PID. Cierre
+normal conserva HTTP -> pool -> pg_ctl fast propio. <2s se acredita antes del runtime,
+no para un PG activo lento; cierre pendiente sigue visible y no finge salida sana.
+
+Recepcion DPAPI privada en LOCALAPPDATA/OCOTE/desktop/verification evita hashing completo
+en aperturas estables: metadata del arbol + Ed25519/manifiesto por apertura, con deep
+obligatorio ante falta/corrupcion/cambio. No equivale a verificar otra vez todos los bytes
+ni defiende ataques de la misma cuenta que restauren metadata/controle el verificador.
+Primera recepcion sigue costando verificacion profunda; no se distribuye cache DPAPI
+del desarrollador. Verificadores standalone/upgrade mantienen comprobaciones completas.
+
+Log desde LAUNCHER_BOOT/ENTRY_VERIFIED/TK_READY hasta BOOTSTRAP_END/HOST_SPAWN, UTC/PID/
+launcher_elapsed_ms y etapas del host. Ultimas muestras, sin PG: activate_bundle1.8-2.2s,
+verify_release1.7-1.9s; imports app.main4.35s frente8.66s con mismo Python instalado.
+No son tiempo completo de login ni benchmark de PC recien encendida. Pruebas
+Desktop/packaging241/2 omitidas y F11/F12 completas223 aprobadas; GUI Chromium/PG real y
+arranque tras reinicio siguen pendientes. Sin commit/keygen/build/instalacion/SQL.
+
 ## Ciclo Desktop Vigente (2026-12-04)
 
 ### Candidato Y Alcance Actual

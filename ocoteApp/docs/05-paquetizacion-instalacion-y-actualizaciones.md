@@ -1,5 +1,43 @@
 # OCOTE: paquetizacion, instalacion y actualizaciones
 
+## 20. Apertura Desktop Y Recepcion Local (2026-12-06)
+
+[Acta48](03-estado-actual-y-roadmap.md#48-arranque-desktop-cancelable-y-recepcion-rapida-2026-12-06)
+registra diagnostico previo, mediciones y gates. Es cambio de fuentes sin nuevo EXE:
+rc23/firma/proof no se alteran y no incluyen esta correccion. No autoriza instalacion,
+SQL, keygen, publicacion o commit; Web/tools.delivery conserva su contrato independiente.
+
+Una apertura estable puede reutilizar recepcion de verificacion profunda protegida por
+DPAPI CurrentUser/DACL privada en desktop/verification. Vincula ruta/inventario/metadata
+de todas las entradas del runtime. Falta/corrupcion/cambio exige verificacion profunda
+cancelable antes de crear otra recepcion; no acepta un hash externo como autoridad.
+Cada apertura verifica Ed25519 del manifiesto del ZIP con la publica autorizada y el
+hash del artefacto procedente del inventario previamente verificado. El host verifica
+independientemente el bundle y release antes de cargar backend. Setup/upgrade y los
+verificadores sin recepcion conservan hashing profundo. No descarga ni residente AV.
+
+Esta politica no acredita hashing actual de cada byte: detecta cambios ordinarios de
+size/mtime_ns/ctime_ns/identidad/tipo/atributos, no un ataque del mismo usuario capaz de
+restaurar metadata o controlar DPAPI/Python/ancla. CPython/bootstrap siguen formando
+parte de la raiz confiable del EXE; el ancla offline no se presenta como firma nueva.
+Primera apertura o cambio no tiene la latencia de una recepcion ya establecida. El
+payload describe la politica dentro del manifiesto/ancla; no puede llevar una recepcion
+DPAPI portable creada en el equipo del desarrollador para otro usuario/host.
+
+X durante STARTING cancela el preflight y solicita STOP al host propio, sin destruir
+antes el splash. Antes de entrar a runtime-build no existe PG iniciado por ese host y
+puede salir codigo0 inmediatamente. Despues siempre HTTP -> pool -> PG propio/fast;
+un timeout conserva cierre pendiente visible, no fuerza PG para cumplir <2s. El mutex
+vivo no se borra por un IPC roto: se ofrece STOP autenticado/espera o soporte. Solo
+reserva Win32 adquirida permite sustituir un registro huerfano. PROBE necesita respuesta
+del hilo UI y ventana visible; RUNNING sano enfoca/reutiliza y CLOSING espera sin duplicar.
+
+launcher.log registra LAUNCHER_BOOT desde la primera instruccion del pyw, ENTRY_VERIFIED,
+TK_READY/PRIVATE_ACL/IPC_ACQUIRED/BUNDLE_VERIFY/SIGNATURE_VERIFIED/BOOTSTRAP_END/HOST_SPAWN,
+con timestamp UTC, PID y launcher_elapsed_ms; etapas del host conservan elapsed_ms
+relativo al host. No registra secretos. Un proceso nuevo no equivale a disco frio;
+piloto tras reinicio, foco Chromium y latencia con PG real requieren nueva validacion.
+
 ## 19. Ciclo Desktop Y Reemplazo Gestionado (2026-12-04)
 
 Gate local final aprobado en [acta47](03-estado-actual-y-roadmap.md#47-ciclo-desktop-y-actualizaciones-sucesivas-2026-12-04):

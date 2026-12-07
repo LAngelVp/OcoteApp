@@ -334,6 +334,10 @@ def prepare(
                 "files": inventory,
                 "python_version": native["python_version"],
                 "runtime_input_sha256": runtime_inventory_sha256,
+                "opening_policy": {
+                    "format": "ocote-verified-tree-v1", "receipt": "DPAPI-CurrentUser",
+                    "ordinary": "signed-manifest-and-metadata", "on_change": "deep",
+                },
             },
         )
         (desktop / "offline-anchor.sha256").write_text(
