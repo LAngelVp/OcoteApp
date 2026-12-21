@@ -25,6 +25,7 @@ const names: Record<string, string> = {
   annual_plan: 'Plan', objective: 'Objetivo', priority: 'Prioridad', status: 'Estado',
   start_date: 'Fecha de inicio', due_date: 'Compromiso vigente', original_due_date: 'Compromiso original',
   completed_at: 'Fecha de cierre', progress_percent: 'Avance (%)', pending_closure: 'Pendiente de cierre',
+  cancelled_at:'Fecha de anulacion',cancelled_by:'Anulado por',cancel_reason:'Motivo de anulacion',
   punctuality_status: 'Puntualidad vigente', baseline_punctuality_status: 'Puntualidad original',
   is_overdue: 'Vencida', due_date_delta_days: 'Cambio de compromiso (d\u00edas)',
   delay_days: 'Retraso vigente (d\u00edas)', baseline_delay_days: 'Retraso original (d\u00edas)',
@@ -43,6 +44,7 @@ const values: Record<string, string> = {
   tasks: 'Tareas', subtasks: 'Subtareas', annual_plans: 'Planes', objectives: 'Objetivos',
   administration_changed: 'Cambio administrativo', task_created: 'Tarea creada',
   task_updated: 'Tarea actualizada', stage_changed: 'Cambio de etapa',
+  task_cancelled:'Tarea anulada',subtask_cancelled:'Subtarea anulada',
 };
 const rules = new Set(['is_initial', 'requires_reason', 'requires_evidence', 'allowed_roles']);
 const trace = new Set(['id', 'version', 'created_at', 'updated_at', 'updated_by', 'actor_id', 'entity_id', 'request_id', 'result_code', 'source_revision', 'target_revision']);

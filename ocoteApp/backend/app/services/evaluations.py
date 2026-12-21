@@ -81,6 +81,24 @@ def replace_items(db, record, rows):
     db.flush()
 
 
+def remove_cancelled_task(db, task, user, request):
+    records = list(db.scalars(select(Evaluation).join(EvaluationItem).where(
+        EvaluationItem.task_id == task.id, Evaluation.status == "draft"
+    ).with_for_update(of=Evaluation)))
+    for record in records:
+        before = operation.state(record)
+        rows = [item.snapshot_data for item in db.scalars(select(EvaluationItem).where(
+            EvaluationItem.evaluation_id == record.id, EvaluationItem.task_id != task.id
+        ).order_by(EvaluationItem.task_id))]
+        replace_items(db, record, rows)
+        record.metrics = {**record.metrics, **analytics.summarize(rows)}
+        record.snapshot_at = operation.instant(db)
+        operation.bump(db, record)
+        operation.administrative_event(db, request, user, record, before,
+                                       "evaluation_task_cancelled", task.cancel_reason)
+    db.flush()
+
+
 def create(db, user, body, request):
     operation.permit(user, "admin", "gerente")
     operation.configuration(db)

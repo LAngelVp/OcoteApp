@@ -132,7 +132,8 @@ def timeline(
                     AnnualPlan.id.in_(objectives.with_only_columns(Objective.annual_plan_id))
                 )
     elif kind == "subtask":
-        model, query = Subtask, select(Subtask).where(Subtask.task_id.in_(task_ids))
+        model, query = Subtask, select(Subtask).where(
+            Subtask.task_id.in_(task_ids), Subtask.cancelled_at.is_(None))
     else:
         model, query = Task, task_selection
     rows, following = page(db, query, model, limit, cursor)

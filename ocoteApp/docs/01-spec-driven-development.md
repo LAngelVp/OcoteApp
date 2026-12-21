@@ -1,5 +1,48 @@
 # OCOTE: especificacion funcional y visual
 
+### Anulacion Canonica0013 Y Subtareas Del Colaborador (2026-12-21)
+
+Contrato autorizado [acta53](03-estado-actual-y-roadmap.md#53-anulacion-canonica0013-y-subtareas-propias-2026-12-21),
+sin renumerar RF/RN/D/F. Codigo head20261221_0013, down_revision20261130_0012;
+no aplicada al origen ni validada con SQL real en esta pasada. Sustituye la parada
+documental de acta52 solo en el alcance expresamente autorizado.
+
+Planes, objetivos, tareas y subtareas incorporan cancelled_at/cancelled_by/cancel_reason.
+Los tres campos son nulos o una anulacion completa con motivo de10..2000 caracteres,
+actor y timestamp. No se modifica status ni se concede DELETE. Originales, trabajo
+completado, anulaciones terminales, historia y evaluaciones finales siguen inmutables.
+
+| Recurso | Permiso para anular | Guardas |
+| --- | --- | --- |
+| Plan | admin/gerente |409 con objetivos no anulados, plan cerrado o cualquier evaluacion vinculada. |
+| Objetivo | admin/gerente |409 con tareas no anuladas, padre cerrado/anulado o evaluacion del mismo plan/departamento. department_id cambia solo sin ninguna tarea, incluidas anuladas; annual_plan_id no cambia. |
+| Tarea | admin/lider del departamento |409 completada, padre cerrado/anulado o item de evaluacion final; gerente/colaborador403. |
+| Subtarea | admin/lider del departamento y colaborador en tarea propia |409 completada, padre cerrado/anulado/evaluado o version distinta. Colaborador sobre tarea de tercero403. |
+
+Colaborador puede crear, completar y anular subtareas pendientes en sus tareas
+asignadas abiertas. No adquiere permiso para crear/editar/anular planes, objetivos o
+tareas, reasignar ni cambiar compromiso. La edicion de subtarea sigue admin/lider;
+el compromiso vigente, admin/gerente. No se cambian datos de apertura de impedimentos.
+
+POST /api/v1/{annual-plans|objectives|tasks|subtasks}/{id}/cancellation exige motivo y
+expected_version; subtarea tambien expected_task_version. Guarda anulacion/version,
+audit_events y task_cancelled/subtask_cancelled en una transaccion. SQL exige auditoria
+e historial diferidos, sin UPDATE/DELETE de historia ni cascadas destructivas.
+
+Consultas activas excluyen anulados y sus ancestros: listas, selectores, Timeline,
+Kanban, busqueda y Analitica. RN-03 excluye subtareas anuladas de todo COUNT, tambien
+pending_closure;1/3=33.33% pasa a1/2=50% al anular una pendiente. Finales conservan
+sus snapshots. Anular una tarea retira solo su item de borradores vinculados y recompone
+metricas/version con auditoria, sin regenerar otros snapshots ni ampliar permisos de
+recalculo del Lider. Anular subtarea evaluada queda bloqueado.
+
+Angular ofrece Editar/Eliminar en filas y Detalle, motivo/confirmacion explicita y
+conservacion409 hasta descarte/recarga. Departamento del objetivo muestra bloqueo
+explicativo si hay tareas historicas. Desactivar/Archivar secundarios reutiliza
+comandos existentes y reautenticacion donde aplica, nunca purga versiones o ejecuciones.
+Validacion visual completa1280/360 y AA pendiente por decision expresa del titular;
+las pruebas de codigo no sustituyen esa comprobacion.
+
 ### Descripcion Enriquecida Y Evidencias De Tareas (2026-12-21)
 
 Incremento [acta51](03-estado-actual-y-roadmap.md#51-evidencias-y-descripcion-enriquecida-de-tareas-2026-12-21),

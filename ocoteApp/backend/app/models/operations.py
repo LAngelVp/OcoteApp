@@ -8,7 +8,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.identity import Base, Identity, Mutable
 
 
-class AnnualPlan(Mutable, Base):
+class Cancellable:
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancelled_by: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    cancel_reason: Mapped[str | None] = mapped_column(Text)
+
+
+class AnnualPlan(Cancellable, Mutable, Base):
     __tablename__ = "annual_plans"
     template_version_id: Mapped[UUID | None] = mapped_column(ForeignKey("template_versions.id"))
     title: Mapped[str] = mapped_column(String(200))
@@ -21,7 +27,7 @@ class AnnualPlan(Mutable, Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class Objective(Mutable, Base):
+class Objective(Cancellable, Mutable, Base):
     __tablename__ = "objectives"
     template_version_id: Mapped[UUID | None] = mapped_column(ForeignKey("template_versions.id"))
     annual_plan_id: Mapped[UUID] = mapped_column(ForeignKey("annual_plans.id", ondelete="RESTRICT"))
@@ -34,7 +40,7 @@ class Objective(Mutable, Base):
     created_by: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
 
 
-class Task(Mutable, Base):
+class Task(Cancellable, Mutable, Base):
     __tablename__ = "tasks"
     template_version_id: Mapped[UUID | None] = mapped_column(ForeignKey("template_versions.id"))
     objective_id: Mapped[UUID] = mapped_column(ForeignKey("objectives.id", ondelete="RESTRICT"))
@@ -50,7 +56,7 @@ class Task(Mutable, Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class Subtask(Mutable, Base):
+class Subtask(Cancellable, Mutable, Base):
     __tablename__ = "subtasks"
     task_id: Mapped[UUID] = mapped_column(ForeignKey("tasks.id", ondelete="RESTRICT"))
     title: Mapped[str] = mapped_column(String(200))

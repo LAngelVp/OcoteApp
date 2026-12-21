@@ -9,6 +9,7 @@ from app.models.identity import Priority
 from app.models.operations import AnnualPlan, DueDateRequest, Objective, Subtask, Task, TaskHistory
 from app.schemas.operations import (
     Assignment,
+    Cancellation,
     ChildVersion,
     DateRequest,
     Decision,
@@ -21,6 +22,7 @@ from app.schemas.operations import (
     ScheduleChange,
     StageChange,
     StatusChange,
+    SubtaskCancellation,
     SubtaskCreate,
     SubtaskDateRequest,
     SubtaskDueChange,
@@ -41,6 +43,20 @@ def page(db, query, model, limit, cursor):
         query = query.where(model.id > cursor)
     rows = list(db.scalars(query.order_by(model.id).limit(limit + 1)))
     return rows[:limit], rows[limit - 1].id if len(rows) > limit else None
+
+
+def cancellation_route(path, model, schema=Cancellation):
+    def execute(identity: UUID, body: schema, request: Request, user: CurrentUser, db: Database):
+        return service.cancel_record(db, user, model, identity, body, request)
+
+    router.add_api_route(path + "/{identity}/cancellation", execute, methods=["POST"],
+                         name=model.__tablename__ + "_cancel")
+
+
+cancellation_route("/annual-plans", AnnualPlan)
+cancellation_route("/objectives", Objective)
+cancellation_route("/tasks", Task)
+cancellation_route("/subtasks", Subtask, SubtaskCancellation)
 
 
 @router.get("/annual-plans")
@@ -196,7 +212,8 @@ def tasks(
                 func.count(Subtask.id),
                 func.count(Subtask.id).filter(Subtask.status == "completed"),
             )
-            .where(Subtask.task_id.in_([record.id for record in rows]))
+                 .where(Subtask.task_id.in_([record.id for record in rows]),
+                     Subtask.cancelled_at.is_(None))
             .group_by(Subtask.task_id)
         )
     }
@@ -247,7 +264,8 @@ def subtasks(
 ):
     service.visible(db, Task, identity, user)
     rows, following = page(
-        db, select(Subtask).where(Subtask.task_id == identity), Subtask, limit, cursor
+        db, select(Subtask).where(Subtask.task_id == identity, Subtask.cancelled_at.is_(None)),
+        Subtask, limit, cursor
     )
     moment, zone = service.instant(db), service.timezone(db)
     return {
@@ -266,7 +284,7 @@ def create_subtask(
 @router.get("/subtasks/{identity}")
 def subtask(identity: UUID, user: CurrentUser, db: Database):
     record = db.get(Subtask, identity)
-    if record is None:
+    if record is None or record.cancelled_at is not None:
         raise CommandError(404, "RESOURCE_NOT_FOUND")
     service.visible(db, Task, record.task_id, user)
     return service.subtask_view(db, record)

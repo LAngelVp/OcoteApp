@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
+import { Cancellation, canCancel } from './cancellation';
 import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
@@ -40,19 +41,22 @@ import { RichText } from '../shared/rich-text';
         <ocote-rich-text [value]="row['description']" /><div class="progress-line"><progress max="100" [value]="row['progress_percent']" aria-label="Avance de tarea"></progress><strong>{{ progress(row['progress_percent']) }}</strong>@if (row['pending_closure']) { <span class="status warn">Pendiente de cierre</span> }</div>
         @if (!row['completed_at']) { <div class="toolbar">
           @if (session.has('tasks:manage')) { <button mat-stroked-button (click)="editTask(row)"><mat-icon>edit</mat-icon>Editar</button><button mat-stroked-button (click)="assign(row)"><mat-icon>person</mat-icon>Reasignar</button><button mat-stroked-button (click)="schedule(row)"><mat-icon>event</mat-icon>Cambiar inicio</button> }
+          @if (canRemove(row)) { <button mat-stroked-button (click)="remove(row)"><mat-icon>delete_outline</mat-icon>Eliminar</button> }
           @if (session.has('tasks:transition')) { <button mat-flat-button (click)="transition(row)"><mat-icon>sync_alt</mat-icon>Cambiar etapa</button> }
           @if (session.has('dates:decide')) { <button mat-stroked-button (click)="due(row)"><mat-icon>edit_calendar</mat-icon>Cambiar compromiso</button> }
           @if (session.has('date-requests:create')) { <button mat-stroked-button (click)="requestDate(row)"><mat-icon>event_repeat</mat-icon>Solicitar fecha</button> }
         </div> }
       </section>
-      <section class="detail-section"><header class="page-heading"><h2>Subtareas</h2>@if (session.has('tasks:manage') && !row['completed_at']) { <button mat-stroked-button (click)="addChild(row)"><mat-icon>add</mat-icon>Subtarea</button> }</header>
+      <section class="detail-section"><header class="page-heading"><h2>Subtareas</h2>@if (canAddChild(row)) { <button mat-stroked-button (click)="addChild(row)"><mat-icon>add</mat-icon>Crear subtarea</button> }</header>
         @if (!children().length) { <p class="muted">Sin subtareas.</p> } @else { <div class="table-wrap" role="region" aria-label="Subtareas" tabindex="0"><table class="data-table"><thead><tr><th scope="col">Titulo</th><th scope="col">Inicio</th><th scope="col">Original</th><th scope="col">Vigente</th><th scope="col">Estado y puntualidad</th><th scope="col">Acciones</th></tr></thead><tbody>
           @for (child of children(); track child['id']) { <tr><td>{{ child['title'] }}</td><td>{{ child['start_date'] }}</td><td>{{ child['original_due_date'] }}</td><td>{{ child['due_date'] }}</td><td>{{ label(child['status']) }}<small>{{ label(child['punctuality_status']) }}</small></td>
             <td>@if (!row['completed_at'] && child['status'] !== 'completed') { <div class="actions">
               @if (session.has('tasks:transition')) { <button mat-icon-button aria-label="Completar subtarea" matTooltip="Completar subtarea" (click)="completeChild(row, child)"><mat-icon>check_circle</mat-icon></button> }
+              @if (session.has('tasks:manage')) { <button mat-icon-button aria-label="Editar subtarea" matTooltip="Editar subtarea" (click)="editChild(row,child)"><mat-icon>edit</mat-icon></button> }
+              @if (canRemove(child,row)) { <button mat-icon-button aria-label="Eliminar subtarea" matTooltip="Eliminar subtarea" (click)="remove(child,row)"><mat-icon>delete_outline</mat-icon></button> }
               @if (session.has('tasks:manage') || session.has('dates:decide') || session.has('date-requests:create')) {
                 <button mat-icon-button [matMenuTriggerFor]="menu" aria-label="Acciones de subtarea" matTooltip="Acciones"><mat-icon>more_vert</mat-icon></button><mat-menu #menu="matMenu">
-                @if (session.has('tasks:manage')) { <button mat-menu-item (click)="editChild(row, child)"><mat-icon>edit</mat-icon>Editar titulo</button><button mat-menu-item (click)="schedule(child, row)"><mat-icon>event</mat-icon>Cambiar inicio</button> }
+                @if (session.has('tasks:manage')) { <button mat-menu-item (click)="schedule(child, row)"><mat-icon>event</mat-icon>Cambiar inicio</button> }
                 @if (session.has('dates:decide')) { <button mat-menu-item (click)="due(child, row)"><mat-icon>edit_calendar</mat-icon>Cambiar compromiso</button> }
                 @if (session.has('date-requests:create')) { <button mat-menu-item (click)="requestDate(child, row)"><mat-icon>event_repeat</mat-icon>Solicitar fecha</button> }
               </mat-menu> }
@@ -85,8 +89,10 @@ export class TaskDetailPage implements OnInit {
   readonly supportFields = [['id', 'Identificador del evento'], ['task_id', 'Identificador de tarea'], ['subtask_id', 'Identificador de subtarea'], ['request_id', 'Referencia de solicitud'], ['actor_id', 'Identificador de persona'], ['actor_service_id', 'Identificador de cuenta de servicio'], ['event_type', 'Codigo del evento']];
   private readonly api = inject(Api);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly destroy = inject(DestroyRef);
   private readonly dialog = inject(MatDialog);
+  private readonly cancellation = inject(Cancellation);
   private readonly transitions = inject(Transition);
   readonly session = inject(Session);
   readonly task = signal<Row | null>(null);
@@ -109,6 +115,15 @@ export class TaskDetailPage implements OnInit {
   private assignees: Row[] = [];
   private identity = '';
   private epoch = 0;
+  canRemove(row: Row, parent?: Row): boolean { return canCancel(this.session, parent ? 'subtask' : 'task', row, parent); }
+  canAddChild(row: Row): boolean { return !row['completed_at'] && !row['cancelled_at'] && (this.session.has('tasks:manage') || this.session.user()?.role === 'colaborador' && row['assignee_id'] === this.session.user()?.id); }
+  async remove(row: Row, parent?: Row): Promise<void> {
+    try {
+      const result = await this.cancellation.open(parent ? 'subtask' : 'task',row,parent);
+      if (result === true && !parent) await this.router.navigate(['/tareas']);
+      else if (result) await this.load();
+    } catch (error) { this.issue.set(problem(error)); }
+  }
   stageName(row: Row): string { return text(this.workflow.stages.find(stage => stage['id'] === row['stage_id']) ?? {}, 'name'); }
   stageKind(row: Row): string { return text(this.workflow.stages.find(stage => stage['id'] === row['stage_id']) ?? {}, 'kind'); }
   assigneeName(row: Row): string { return text(this.assignees.find(user => user['id'] === row['assignee_id']) ?? {}, 'display_name') || (row['assignee_id'] === this.session.user()?.id ? this.session.user()!.display_name : 'Responsable no disponible'); }

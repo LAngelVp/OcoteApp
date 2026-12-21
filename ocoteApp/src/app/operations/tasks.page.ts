@@ -13,7 +13,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSelectModule } from '@angular/material/select';
 import { firstValueFrom } from 'rxjs';
-import { Api, Page, Row, text } from '../core/api';
+import { Api, Page, Row, text, version } from '../core/api';
 import { Session } from '../core/session';
 import { Problem, problem } from '../core/problem';
 import { Editor, Field, options } from '../shared/editor';
@@ -26,6 +26,7 @@ import {
   metadataPayload,
 } from './collaboration';
 import { Search } from './search';
+import { Cancellation, canCancel } from './cancellation';
 
 export const titleField = (row?: Row): Field => ({
   key: 'title',
@@ -179,6 +180,7 @@ export async function executionCatalogs(api: Api, role: string) {
               <th scope="col">Compromiso vigente</th>
               <th scope="col">Puntualidad</th>
               <th scope="col">Avance</th>
+              <th scope="col">Acciones</th>
             </tr>
           </thead>
           <tbody>
@@ -215,6 +217,10 @@ export async function executionCatalogs(api: Api, role: string) {
                     <small>Pendiente de cierre</small>
                   }
                 </td>
+                <td><div class="actions">@if (canRemove(row)) {
+                  <button mat-icon-button aria-label="Editar tarea" matTooltip="Editar tarea" (click)="edit(row)"><mat-icon>edit</mat-icon></button>
+                  <button mat-icon-button aria-label="Eliminar tarea" matTooltip="Eliminar tarea" (click)="remove(row)"><mat-icon>delete_outline</mat-icon></button>
+                }</div></td>
               </tr>
             }
           </tbody>
@@ -231,6 +237,7 @@ export async function executionCatalogs(api: Api, role: string) {
 export class TasksPage implements OnInit {
   private readonly api = inject(Api);
   private readonly dialog = inject(MatDialog);
+  private readonly cancellation = inject(Cancellation);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   readonly session = inject(Session);
@@ -246,6 +253,22 @@ export class TasksPage implements OnInit {
   readonly progress = progress;
   readonly query: Record<string, string> = {};
   readonly encodeFilters = JSON.stringify;
+  canRemove(row: Row): boolean { return canCancel(this.session,'task',row); }
+  async remove(row: Row): Promise<void> {
+    try { if (await this.cancellation.open('task',row)) await this.load(); }
+    catch (error) { this.issue.set(problem(error)); }
+  }
+  async edit(row: Row): Promise<void> {
+    if (!this.canRemove(row)) return;
+    try {
+      const priorities = options(await this.api.all('/catalogs/priorities'));
+      const result = await firstValueFrom(this.dialog.open(Editor,{width:'640px',maxWidth:'96vw',data:{
+        title:'Editar tarea',fields:[titleField(row),descriptionField(row),{key:'priority_id',label:'Prioridad',type:'select',required:true,value:row['priority_id'],options:priorities}],
+        submit:(values:Row) => this.api.command('/tasks/' + text(row,'id'),{...values,expected_version:version(row)},'PATCH'),
+      }}).afterClosed());
+      if (result) await this.load();
+    } catch (error) { this.issue.set(problem(error)); }
+  }
   private stages: Row[] = [];
   private assignees: Row[] = [];
   private epoch = 0;

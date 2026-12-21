@@ -5,6 +5,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from app.services.installation import HEAD
+
 
 @pytest.fixture(scope="module")
 def desktop():
@@ -485,7 +487,7 @@ def test_reopen_real_host_dpapi_early_stop_and_authenticated_receipt(
     boot.private_directory(state)
     identity, request_id, release_id = (str(uuid4()) for _entry in range(3))
     boot.atomic_json(state / "sealed.json", {
-        "state": "sealed", "instance": identity, "head": "20261130_0012",
+        "state": "sealed", "instance": identity, "head": HEAD,
     })
     root_key = b"synthetic-instance-key-for-test!!"
     OSSealedFile(state / "master.dpapi", UUID(identity)).create(root_key)
@@ -553,7 +555,7 @@ def test_reopen_real_host_dpapi_early_stop_and_authenticated_receipt(
             @app.get("/api/v1/health/ready")
             def ready():
                 return JSONResponse({{"status": "ready"}}, headers={{
-                    "X-OCOTE-Instance": sealed["instance"], "X-OCOTE-Head": "20261130_0012",
+                    "X-OCOTE-Instance": sealed["instance"], "X-OCOTE-Head": {HEAD!r},
                     "X-OCOTE-Manifest": identity,
                 }})
             import uvicorn
@@ -580,16 +582,16 @@ def test_reopen_real_host_dpapi_early_stop_and_authenticated_receipt(
             assert json.loads(options["input"]) == {"operator": "synthetic"}
             return actual_run([sys.executable, "-I", "-B", str(driver), *command[4:]], **options)
         boot.private_directory(evidence)
-        marker = {"state": "maintenance", "instance": identity, "head": "20261130_0012",
+        marker = {"state": "maintenance", "instance": identity, "head": HEAD,
                   "release": release_id, "request_id": request_id}
         boot.atomic_json(state / "maintenance.json", marker)
         receipt = {"state": "verified_pending_reopening", "instance": identity,
-                   "head": "20261130_0012", "source_revision": "20261130_0012",
+               "head": HEAD, "source_revision": HEAD,
                    "release": release_id, "request_id": request_id,
                    "artifact_sha256": boot.digest(config.local["artifact"]),
                    "manifest_sha256": manifest_hash,
                    "maintenance_sha256": boot.digest(state / "maintenance.json"),
-                   "backup": {"head": "20261130_0012", "verified_at": "synthetic",
+                   "backup": {"head": HEAD, "verified_at": "synthetic",
                               "restore_input": "authenticated-decryption-of-encrypted-backup"}}
         receipt["receipt_mac"] = hmac.digest(root_key, boot.canonical(receipt), "sha256").hex()
         if failure == "receipt-mac":
@@ -1550,7 +1552,7 @@ def signed_delivery(bootstrap, tmp_path):
         files = {name: content, **(extra_files or {})}
         manifest = {
             "application": "OCOTE",
-            "head": "20261130_0012",
+            "head": HEAD,
             "application_version": application_version,
             "format": 1,
             "python": python_version,
@@ -2065,9 +2067,9 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
     request_id = str(uuid4())
     instance = str(setup.identity)
     checkpoint = {"state": "installing", "instance": instance,
-                  "request_id": request_id, "target": "20261130_0012"}
+              "request_id": request_id, "target": HEAD}
     seal = {"state": "sealed", "instance": instance,
-            "request_id": request_id, "head": "20261130_0012"}
+            "request_id": request_id, "head": HEAD}
     (state / "installing.json").write_bytes(bootstrap.canonical(checkpoint))
     OSSealedFile(state / "bootstrap.dpapi", setup.identity).create(bootstrap.canonical({
         "state": "sealed", "instance": instance, "auth_origin": values.origin,

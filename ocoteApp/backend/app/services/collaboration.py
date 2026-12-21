@@ -430,6 +430,7 @@ def completion_allowed(db, task):
             TaskDependency.successor_task_id == task.id,
             TaskDependency.active,
             Task.completed_at.is_(None),
+            Task.cancelled_at.is_(None),
         )
         .limit(1)
     ):

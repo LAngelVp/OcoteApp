@@ -27,6 +27,7 @@ def collect(db, user, filters, *, maximum=MAX_COHORT):
             func.count(Subtask.id).label("total"),
             func.count(Subtask.id).filter(Subtask.status == "completed").label("done"),
         )
+        .where(Subtask.cancelled_at.is_(None))
         .group_by(Subtask.task_id)
         .subquery()
     )

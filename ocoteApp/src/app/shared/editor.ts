@@ -22,6 +22,7 @@ export interface Field {
   key: string; label: string; type?: 'rich' | 'text' | 'textarea' | 'secret' | 'date' | 'datetime-local' | 'time' | 'number' | 'decimal' | 'password' | 'email' | 'select' | 'multi' | 'check';
   required?: boolean; min?: number; max?: number; pattern?: string; options?: Option[]; value?: unknown; hint?: string;
   preserveWhitespace?: boolean; help?: string;
+  disabled?: boolean;
   requiredWhen?: { key: string; values: string[] };
 }
 export interface EditorAction { label: string; icon: string; run: () => Promise<Row | undefined>; }
@@ -125,7 +126,8 @@ export class Editor {
         return /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= '0001-01-01' && Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0,10) === value ? null : { civilDate: true };
       });
       const value = field.key === 'reason' ? null : field.value ?? (field.type === 'check' ? false : field.type === 'multi' ? [] : null);
-      this.form.addControl(field.key, new FormControl(field.type === 'number' ? integerValue(value) : field.type === 'decimal' ? decimalValue(value) : value, validators));
+      const initial = field.type === 'number' ? integerValue(value) : field.type === 'decimal' ? decimalValue(value) : value;
+      this.form.addControl(field.key, new FormControl({value:initial,disabled:!!field.disabled}, validators));
     }
     this.form.addValidators(group => {
       const start = group.get('start_date')?.value, due = group.get('due_date')?.value;

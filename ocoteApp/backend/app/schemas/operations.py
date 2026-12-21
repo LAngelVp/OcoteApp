@@ -53,6 +53,14 @@ class EvidenceChange(Versioned):
     description: Annotated[str, Field(max_length=2000)] = ""
 
 
+class Cancellation(Versioned):
+    reason: Reason
+
+
+class SubtaskCancellation(Cancellation):
+    expected_task_version: Version
+
+
 class PlanUpdate(Versioned):
     title: Title
 
@@ -74,6 +82,13 @@ class ObjectiveCreate(PlanCreate):
 
 class ObjectiveUpdate(PlanUpdate):
     description: Description
+    department_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def valid_department(self):
+        if "department_id" in self.model_fields_set and self.department_id is None:
+            raise ValueError("Department cannot be null")
+        return self
 
 
 class TaskCreate(MetadataValues):

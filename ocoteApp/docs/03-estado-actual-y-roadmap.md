@@ -1,5 +1,189 @@
 # OCOTE: estado actual y roadmap
 
+## 53. Anulacion Canonica0013 Y Subtareas Propias (2026-12-21)
+
+El titular autoriza migracion aditiva0013, baja logica del nucleo, departamento de
+objetivo sin tareas, creacion/anulacion de subtareas propias por colaborador y accesos
+directos Angular. Sustituye la parada de acta52; actas previas se conservan. Solo
+implementacion y gates offline: no SQL, PG1, ocoteAppDatabase, EXE productivo, servicios ni commit.
+Revision nueva20261221_0013/down_revision20261130_0012;0001-0012, scripts, logos y
+locks protegidos intactos; ningun DELETE concedido a ocote_runtime.
+
+Contrato en [SDD](01-spec-driven-development.md#anulacion-canonica0013-y-subtareas-del-colaborador-2026-12-21)
+y [arquitectura](02-arquitectura.md#nucleo0013-estado-de-anulacion-y-proyecciones-activas-2026-12-21).
+Tres campos canonicos de baja con CHECK, indices, actor/motivo10..2000 y auditoria
+diferida; originales, terminales, historia y finales inmutables. Departamento cambia
+solo sin tareas incluso historicas; impedimentos solo resolubles. Subtareas propias
+pueden crearse/completarse/anularse por colaborador, nunca editar/anular tarea padre.
+
+Cambios principales: modelos/servicios/schemas y routers de operaciones; conteos de
+Analitica y Timeline; retirada atomica de item de tarea anulada de borradores; listas,
+Detalle y selectores activos sin anuladas/ancestros. RN-03 y pending_closure excluyen
+anuladas. Backend audita e incrementa version de recurso/padre/draft segun corresponda.
+Angular incluye botones en filas/Detalle, departamento con bloqueo explicativo,
+confirmaciones con motivo/409 y desactivaciones directas de Plantillas/Etiquetas/Campos/
+Festivos/Recurrencia; historial y campos de anulacion en espanol.
+
+Verificador de paquete/head actualizado a trece revisiones; tests historicos0012
+anclados a revision exacta. Primer PG0 completo detecto supuestos de head0012 y se
+corrigieron; compatibilidad simulada0011/0012/0013->0013 y no-op aprobada. No se
+modifican artefactos ni helpers historicos, ni se ejecuta empaquetado productivo.
+Dos fixtures Desktop de paquete/recibo vigente se alinearon a HEAD; no se relajan
+firma, HMAC, TLS ni mantenimiento. Primera repeticion focal encontro fallo transitorio
+de cierre cooperativo en el negativo de cache; siguiente focal4/4 y PG0 completo pasan.
+La suite existente compila una fixture Inno sintetica en temporales, sin instalacion,
+SQL, runtime distribuible ni entregable cliente; no equivale a nuevo piloto.
+
+Pruebas focales:37 PG0 de anulacion/roles/409/motivo/departamento/RN-03/borradores y12
+Angular de comandos/visibilidad/409/subtareas propias/departamento/secundarios/etiquetas.
+PG1 en tests/test_cancellation_postgres.py preparado, tres casos omitidos con PG0;
+requiere DSN privado explicito y base UUID nueva sin tablas. No ejecutado ni homologado.
+No afirmar revision, salud ni permisos del origen por pruebas offline.
+
+Gates finales offline aprobados: PG01119/114 omitidas/13 advertencias/164.93s;
+Ruff backend limpio y pip check sin requisitos rotos. Tras ajuste de formato E501,
+anulacion focal37/37 nuevamente aprobada. Angular307/307 ChromeHeadless/7.704s;
+produccion Architect success=true/453.44kB iniciales/60 archivos/16.261s, sin desactivar
+typecheck o presupuestos. Advertencias Python de dependencias y ZIP negativo;
+Angular conserva avisos404 de configuration en fixtures, no fallos de la suite.
+AST/cadena Alembic: unica head0013, trece revisiones, un paso0012->0013 y no-op0013;
+sin ejecutar upgrade.23 archivos protegidos, incluidas doce migraciones previas,
+coinciden por hash Git de contenido con HEAD; scripts/logos/locks intactos.
+Documentos: H1 unico, enlaces/anclas locales y contratos historicos preservados;
+git diff --check aprobado.0013 implementada offline, no aplicada ni homologada.
+
+Validacion visual completa pendiente por decision expresa del titular tras tres
+intentos del driver nuevo. Capturas parciales1280 de listado/edicion/anulacion de Plan,
+sin desbordamiento/contraste rechazado en esos estados. No acredita360px ni AA completa.
+Driver f13_visual.cjs conserva los helpers previos y usa API sintetica/perfil temporal/
+preview8475; detenidos tras cada intento, sin cambiar confianza del SO ni operar datos.
+No ejecutarlo nuevamente por esta autorizacion de cierre de gates.
+
+Siguiente puerta: solo tras gates offline completos, nueva autorizacion PG1 en destino
+aislado.0013 no aplicada; aprobacion local no sustituye triggers/RN-03 reales, restore,
+homologacion cliente o revision visual completa. Sin renovacion de excepciones.
+
+## 52. Auditoria De Edicion Y Eliminacion: Parada Antes De0013 (2026-12-21)
+
+Auditoria previa solicitada por el titular sobre el checkout60c3798. Se revisan routers,
+servicios, Angular y las doce revisiones0001-0012 como texto/AST; no se importa ni ejecuta
+upgrade, no se conecta a PostgreSQL ni se comprueban permisos del servidor real.
+El conjunto solicitado no puede completarse con el esquema actual: cambiar departamento
+de objetivo y editar datos de apertura de impedimentos contradice triggers vigentes.
+Se cumple la parada del Paso1: solo esta acta, sin codigo, nuevas pruebas o0013.
+No PG1, SQL, cambios en ocoteAppDatabase, protegidos, dependencias o commits.
+El commit60c3798 es baseline aportada por el titular, no una operacion de esta auditoria.
+
+### Matriz Del Nucleo
+
+Las rutas de API llevan prefijo /api/v1. "Sin migracion" significa capacidad del
+esquema y comandos actuales, no accion nueva implementada o homologada hoy.
+
+| Modulo | Backend y Angular actuales | Faltante o limite | Posible sin0013 |
+| --- | --- | --- | --- |
+| Planes /planes | PATCH /annual-plans/{id}: titulo; POST /period-changes: horizonte/fechas; POST /status-changes: activar/cerrar. Angular ofrece estos comandos en Detalle. | Faltan acciones de edicion en filas y baja en backend/UI. No existe descripcion del plan ni estado de anulacion. Cerrar no equivale a eliminar. | Accesos de edicion en listado y comandos actuales si; agregar descripcion, cancelled/deleted_at o DELETE controlado requiere0013. |
+| Objetivos /objetivos | PATCH /objectives/{id}: titulo/descripcion; POST /period-changes: horizonte/fechas. Edicion en Detalle. | Faltan edicion en filas y baja en ambos. El departamento y plan padre no son editables ni siquiera sin tareas. | Edicion de campos actuales si; cambio de departamento requiere0013; baja canonica necesita un modelo autorizado. |
+| Tareas /tareas y Detalle | PATCH /tasks/{id}: titulo/descripcion enriquecida/prioridad; assignments, schedule-changes, due-date-changes y stage-transitions. Botones en Detalle. | Listado enlaza a Detalle, sin edicion directa; baja ausente en ambos. No hay deleted_at/cancelled. No se modifica trabajo completado. | Edicion y accesos directos si; no DELETE con permisos/triggers actuales. Una baja persistida debe disenar su estado y efecto en lecturas/cohorte. |
+| Subtareas en Detalle | PATCH /subtasks/{id}: titulo; completion, schedule-changes y due-date-changes. Angular los ofrece por botones/menu. | Baja ausente en ambos. status solo pending/completed; completadas no reabren ni cambian. RN-03 cuenta todas las subtareas. | Edicion/fechas/completar si; no DELETE actual. Una baja debe excluir anuladas consistentemente del denominador RN-03 y proteger historia. |
+
+Fuentes: [router de operaciones](../backend/app/routers/operations.py),
+[servicio y RN-03](../backend/app/services/operations.py),
+[schemas](../backend/app/schemas/operations.py),
+[Planificacion Angular](../src/app/operations/planning.page.ts),
+[listado de tareas](../src/app/operations/tasks.page.ts) y
+[Detalle de tareas/subtareas](../src/app/operations/task-detail.page.ts).
+
+RBAC actual: planificacion admin/gerente; edicion, reasignacion e inicio de tarea y
+subtarea admin/lider; compromiso vigente admin/gerente; transicion/completar
+admin/lider/colaborador, siempre con alcance. Lider solicita cambios de compromiso,
+no los aplica directamente. Subtarea usa expected_version y expected_task_version;
+tarea/plan/objetivo usa expected_version. No ampliar roles para agregar un boton.
+
+### Matriz De Otros Modulos
+
+| Modulo | Edicion y baja actuales en backend/UI | Mejora posible sin0013 o bloqueo |
+| --- | --- | --- |
+| Plantillas | PUT /collaboration/templates/{id}; nueva version inmutable del contenido; checkbox is_active en editor. | Accion explicita Desactivar/Archivar y editar/quitar elementos mediante nueva version del payload; nunca borrar template_versions. |
+| Etiquetas | PUT /collaboration/tags/{id}; editar y desactivar is_active en formulario. Valores asignados se retiran por metadata. | Boton explicito Archivar con motivo, conservar scope_kind/department_id y versiones. |
+| Campos personalizados | PUT /collaboration/custom-fields/{id} con preflight; editor active. Opciones editan is_active. Valores se editan/vacian por metadata. | Botones explicitos Desactivar campo/Archivar opcion; conservar key, tipo, alcance, identidad de opcion y preflight. No borrar valores historicos. |
+| Dependencias | PUT /tasks/{id}/dependencies con active=false; Angular Retirar dependencia. | Ya tiene baja logica con motivo/version de tarea, predecesora y plan. No editar extremos: retirarla y crear otra relacion, conservando DAG. |
+| Impedimentos | POST /tasks/{id}/impediments y /impediments/{id}/resolution; Angular abrir/resolver. Sin editor de datos ni eliminacion. | Resolver si; editar responsable/motivo/severidad/tipo/area/apertura requiere0013 por protect_f9_record. Resolver no es una eliminacion y no se debe disfrazar como tal. |
+| Comentarios | PUT /collaboration/{tipo}/{id}/comments/{comentario}; editor y Anular en Angular, annulled_at y revisiones. | Ya permite editar/anular autor o admin con versiones de recurso/comentario; conservar revisiones, padres y terminales. Anulados siguen visibles como tombstone, sin cuerpo activo. |
+| Vistas guardadas | PUT /collaboration/saved-views/{id}; Angular Editar/Archivar, active=false. | Ya soportado para propietario/admin y alcance; no cambiar owner_id/entity_type/scope_kind/department_id. |
+| Recurrencia | PUT /collaboration/recurrence-schedules/{id}; editor enabled. | Boton explicito Deshabilitar; reglas usadas solo permiten enabled/next_due_at/version/updated_at. Cambiar regla usada requiere otra programacion, no reescribir ocurrencias. |
+| Departamentos/usuarios | PATCH /departments/{id} y /users/{id}; edicion y is_active en formulario administrativo. | Accion explicita Desactivar con motivo y guardas actuales; nunca eliminar identidades referenciadas o perder auditoria. |
+| Prioridades/horizontes/etapas/transiciones | PATCH administrativos, editores is_active y grafo. | Desactivar entradas no protegidas; normal, custom, inicial/terminal y grafo valido conservan guardas409. No boton Eliminar indiscriminado. |
+| Parametros/seguridad/modulos/custodia | Edicion administrativa tipada, version y, donde corresponde, reautenticacion. Modulos usan enabled. | Configurar/deshabilitar, no borrar configuracion obligatoria; zona bloqueada desde tareas/evaluaciones y roles/formulas no configurables. |
+| Branding/logos | Configurar y reset con backend/UI; assets privados inmutables. | Reset de configuracion, no DELETE de logos/assets ni cambios en public/logos. |
+| Calendarios/festivos | Editores backend/UI; festivos is_active; calendario no tiene active. | Archivar festivo si; no baja de calendario existente sin nuevo modelo/0013. Conservar reglas/calendarios usados por recurrencia. |
+| Almacenamiento/validadores/conectores | Configurar/probar/activar y desactivar donde ya existe el comando, backend/UI. | Acciones actuales, sin borrar destinos/secretos/historia; mantener Guardar->Probar->Activar y validador unico, sin fallback. |
+| Actores tecnicos | Editores administrativos is_active en colaboracion/integraciones/notificaciones. | Revocacion explicita conservando identidad, permisos tipados y version; no eliminar actores de auditoria. |
+| API keys/SSO/feeds | Rotar/revocar claves, revocar vinculacion externa o feed, backend/UI. | Ya tiene revocacion; no editar el secreto existente ni borrar vinculaciones/eventos historicos. |
+| Enlaces externos | Crear y desactivar /tasks/{id}/external-links/{enlace}/deactivate, backend/UI. | Baja logica existente con version y motivo; identidad externa no editable. |
+| Suscripciones/reglas de notificacion | Editores backend/UI con enabled; conectores tambien desactivan. | Boton explicito Pausar/Deshabilitar mediante comandos actuales; conservar entregas, intentos y deduplicacion. |
+| Notificaciones/preferencias | Marcar leida y editar preferencias, backend/UI. | No DELETE actual ni edicion libre del mensaje entregado; retirar mensaje requeriria nuevo contrato/estado, no confundirse con Marcar leida. |
+| Solicitudes de fecha | Aprobar/rechazar/cancelar, backend/UI; pending -> terminal. | Cancelar pendiente ya existe con motivo/version; nunca modificar decision terminal. |
+| Importaciones/reportes/respaldos | Mapping/dry-run/commit de importacion, generar/consultar reportes, backup/restore verificado. | No CRUD indiscriminado de jobs ni artefactos; no existe baja generica. Extender estados requiere contrato y, cuando afecte CHECK/trigger,0013. |
+| Agente/retencion | Configurar/probar/activar/desactivar agente y editar politicas, backend/UI. | Desactivar agente ya existe; editar retencion no autoriza purga ni eliminar respaldos/evidencia/historia. |
+| Evaluaciones | Recalcular draft/finalizar, backend/UI; no DELETE de evaluacion, ni siquiera draft. | Usar comandos actuales; evaluation_items DELETE solo durante recalculo draft. Finales e items sellados permanecen inmutables. |
+| Auditoria/historia/releases/versiones/intentos | Solo lectura o append-only segun tabla. | Nunca agregar Editar/Eliminar a audit_events/task_history/release_history, template_versions, revisiones de comentarios o intentos inmutables. |
+
+Fuentes operativas adicionales: [router colaboracion](../backend/app/routers/collaboration.py),
+[servicio colaboracion](../backend/app/services/collaboration.py),
+[UI colaboracion operativa](../src/app/operations/collaboration.ts),
+[UI colaboracion administrativa](../src/app/admin/collaboration.page.ts),
+[vistas](../src/app/operations/search.ts), [evidencias](../src/app/operations/evidence.ts).
+Administracion: [router](../backend/app/routers/administration.py),
+[servicio](../backend/app/services/administration.py), [UI](../src/app/admin/admin.page.ts).
+Enterprise/integraciones/notificaciones/bulk se contrastan en sus routers y paginas
+admin correspondientes; las capacidades indicadas no implican proveedores reales homologados.
+
+### Restricciones SQL Exactas Para Autorizar0013
+
+| Superficie | Restriccion actual | Decision requerida antes de0013 |
+| --- | --- | --- |
+| DELETE del nucleo, incluso borradores sin dependencias | 0003 concede SELECT,INSERT,UPDATE, nunca DELETE, a ocote_runtime. protect_f3_core rechaza todo TG_OP='DELETE' con SQLSTATE23514. | Preferir baja logica. Si se autoriza DELETE de borrador: GRANT minimo y trigger condicional, no retirar proteccion global. |
+| Plan eliminado/cancelado | CHECK status IN ('draft','active','closed'), CHECK de activated_at/closed_at y trigger solo draft->active->closed; closed es inmutable. No descripcion/deleted_at. | Definir marcador de baja o cancelled y guardas; si cancelled, ampliar CHECK/transiciones de forma acotada. Descripcion nueva necesita columna. Nunca usar closed como anulacion. |
+| Objetivo cambia departamento | protect_f3_core compara NEW.department_id y NEW.annual_plan_id con OLD y rechaza cualquier diferencia. | Autorizar excepcion exacta, solo recurso elegible/sin vinculados, validar permisos/contexto y no mover tareas o evaluaciones existentes. |
+| Baja de objetivo/tarea/subtarea | No marcador canonico de anulacion en estas tablas. Subtask status IN ('pending','completed') y CHECK completed equivale a completed_at no nulo. | Definir estado persistido y lecturas activas, preservar originales y terminales; ampliar solo CHECK necesarios si se agrega estado. |
+| Evento dedicado de anulacion de tarea/subtarea | 0008 reemplaza el CHECK anterior por ck_f9_history_type con vocabulario cerrado, sin task_deleted/task_cancelled/subtask_deleted/subtask_cancelled. | Ampliar vocabulario en revision nueva si se eligen esos eventos; audit_events tambien tiene CHECK cerrado si se agregan tipos. No reutilizar evidencia/comentario para fingir cancelacion. |
+| DELETE con historia o evaluaciones | FK task_history.task_id y (subtask_id,task_id), due_date_requests, evidence_files, evaluation_items y otras relaciones usan ON DELETE RESTRICT. Cada alta de tarea/subtarea anexa historia. | No cascadas ni borrar historia para liberar FK. Baja logica conserva referencias. GRANT por si solo no resuelve estas FK. |
+| Tareas/subtareas completadas | protect_f3_core rechaza UPDATE si OLD.completed_at IS NOT NULL y cualquier cambio de original_due_date o padre. | Mantener esta proteccion;0013 no autoriza reabrir o borrar cerradas. Servicio de baja debe bloquear tareas en evaluation_items de evaluacion final. |
+| Impedimento editable | IMMUTABLE de0008 contiene task_id,owner_user_id,reason,severity,kind,required_area,opened_at; protect_f9_record lanza F9_IMMUTABLE_IDENTITY/23514. Tambien bloquea terminal closed_at. | Autorizar revision auditada de datos concretos de impedimento abierto; no editar apertura historica ni terminal resuelto. Baja distinta de resolucion necesita estado/contrato propio. |
+| Calendario eliminable | calendar_configs no dispone de active ni marcador de baja; F8 impide DELETE/TRUNCATE y hay referencias de recurrencia. | Si se solicita baja, autorizar estado persistido y politica de referencias; no eliminar calendario usado ni reescribir fechas generadas. |
+| Evaluacion final/registro de historia | protect_f6_evaluation impide DELETE incluso draft y UPDATE final; protect_f6_item protege snapshot final. Otros triggers append-only protegen historia. | Ninguna autorizacion0013 debe eliminar estas invariantes. No convertir evaluation_items DELETE de draft en permiso para borrar tarea/evaluacion. |
+
+DDL rector: [0003 nucleo](../backend/alembic/versions/20261124_0003_operations.py),
+[0004 evidencias](../backend/alembic/versions/20261124_0004_evidence.py),
+[0005 evaluaciones](../backend/alembic/versions/20261125_0005_evaluations.py),
+[0007 enterprise](../backend/alembic/versions/20261125_0007_enterprise.py),
+[0008 colaboracion](../backend/alembic/versions/20261125_0008_collaboration.py) y
+[0012 validador](../backend/alembic/versions/20261130_0012_file_validation.py).
+0008 agrega template_version_id al nucleo, no una baja.0012 solo extiende validacion
+de archivos; ninguna revision posterior a0003 sustituye protect_f3_core o habilita DELETE
+del nucleo. RN-03 se calcula en servicios con COUNT de subtareas, no es una columna o
+trigger de porcentaje: baja logica necesita filtrar anuladas en todos los calculos,
+detalle/listas/Kanban/analitica y proteger snapshots finales, no solo ocultar la fila.
+
+La ausencia de deleted_at no demuestra que PostgreSQL prohiba toda proyeccion JSON de
+historia. Esa alternativa seria un modelo nuevo: no existe para el nucleo y no resuelve
+el bloqueo independiente de departamento de objetivo ni datos de impedimento. No se
+implementa usando audit_events como estado sustituto sin contrato y decision explicitos.
+
+### Verificacion Y Siguiente Decision
+
+Verificacion de esta pasada: inventario estatico de doce revisiones, contraste de rutas
+incluidas las registradas dinamicamente, comandos de servicios, campos de formularios
+y triggers/grants/CHECK/FK. Se valida Markdown/enlaces/anclas/preservacion de acta51,
+AST y git diff --check. No se ejecutan suites PG0/Angular/build/Ruff/pip porque el Paso2
+queda detenido antes de cambios de codigo; los resultados de acta51 son antecedentes,
+no gates nuevos. Sin UI nueva no se acredita contraste AA ni capturas1280/360 de esta pasada.
+
+Decision siguiente: autorizar por separado un corte sin migracion (edicion en filas y
+botones explicitos de archivar/desactivar ya soportados), o definir y autorizar el
+contrato0013 para bajas del nucleo y excepciones de edicion. No crear0013 ni avanzar
+automaticamente en implementacion parcial por esta auditoria.
+
 ## 51. Evidencias Y Descripcion Enriquecida De Tareas (2026-12-21)
 
 Incremento autorizado sobre feature/desktop-app. No se modifica ocoteAppDatabase ni

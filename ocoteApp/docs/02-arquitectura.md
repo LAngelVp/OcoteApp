@@ -1,5 +1,41 @@
 # OCOTE: arquitectura y modelo de datos
 
+### Nucleo0013: Estado De Anulacion Y Proyecciones Activas (2026-12-21)
+
+[Acta53](03-estado-actual-y-roadmap.md#53-anulacion-canonica0013-y-subtareas-propias-2026-12-21)
+gobierna este incremento autorizado. Head de codigo20261221_0013 sobre0012;
+0001-0012 permanecen intactas. No describe una migracion ejecutada en ocoteAppDatabase.
+
+- Mix-in ORM Cancellable y tres columnas aditivas en annual_plans/objectives/tasks/subtasks:
+  cancelled_at TIMESTAMPTZ, cancelled_by UUID FK users RESTRICT, cancel_reason TEXT.
+  CHECK exige tupla nula o completa y motivo10..2000; indices parciales de filas activas.
+- protect_f3_core conserva DELETE prohibido, version+1, originales/creador/padres y
+  trabajo completado inmutables; solo permite departamento de objetivo sin tareas.
+  Registros anulados no admiten nueva mutacion. Guardas nuevas serializan padre,
+  descendientes, evaluaciones y actor; trigger diferido exige audit_events y, para
+  tarea/subtarea, historial dedicado. ck_f13_history_type incluye dos eventos nuevos.
+- scope de operaciones excluye anulacion propia y de ancestros, sin ampliar RBAC.
+  Conteos directos de subtareas en listados/Detalle/Analitica y Timeline excluyen
+  anuladas. Busqueda/indicadores reutilizan alcance canonico. Predecesora anulada
+  no bloquea cierre; impedimentos abiertos conservan su guarda.
+- Comandos de baja adquieren contexto, comprueban expected_version y motivo, anexan
+  auditoria/historial y flush transaccional. Subtarea aumenta tambien version del padre.
+  Tarea anulada retira su item de snapshots draft mediante replace_items ya existente,
+  recompone solo metricas del conjunto retenido y audita version del draft; no cambia
+  finales, periodos, evaluador ni snapshots de otras tareas. Sin DELETE nuevo a runtime.
+- HEAD de instalacion/paquete es0013; verificador exige trece revisiones. Fuentes
+  compatibles0011/0012/0013 no son permiso para ejecutar un upgrade. No generar EXE,
+  aplicar origen ni arrancar runtime nuevo contra0012 sin migracion aprobada.
+- PG1 preparado es opt-in: OCOTE_RUN_PG_TESTS=1 y OCOTE_F13_TEST_DSN explicito de base
+  nueva ocote_f2_test_UUID/loopback/ocote_migrador. Rechaza tablas previas y origen;
+  migra0012->0013/no-op dentro del destino aislado y revierte fixtures. No crea/elimina
+  bases ni obtiene credenciales de chat. Ejecucion y limpieza del destino requieren
+  autorizacion posterior; con PG0 no ejecuta fixtures ni SQL.
+
+Las capas Angular/backend/BD y confianza TLS existentes se preservan. El driver visual
+nuevo solo usa preview8475/perfil temporal/API interceptada y esta pendiente; no es
+un servidor operativo ni acredita AA/360px por las capturas parciales.
+
 ### Arquitectura Vigente Y Fronteras De Confianza (2026-12-01)
 
 En palabras sencillas: Angular21 presenta las pantallas, Python3.13.12 aplica reglas/permisos y PostgreSQL18 guarda los datos. El escritorio abre esa misma aplicacion, no una segunda base ni un backend duplicado. [Acta33](03-estado-actual-y-roadmap.md#33-migracion-controlada-a-python31312-2026-12-01) gobierna el runtime; [entrega17](05-paquetizacion-instalacion-y-actualizaciones.md#17-entrega-vigente-con-python31312-2026-12-01) gobierna empaquetado/rutas actuales. Los bloques fechados anteriores conservan evidencia y contratos de su incremento, con312 sustituido como requisito operativo.
