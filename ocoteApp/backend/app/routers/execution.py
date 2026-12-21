@@ -11,6 +11,7 @@ from app.core.errors import CommandError
 from app.models.identity import WorkflowStage
 from app.models.operations import AnnualPlan, EvidenceFile, Objective, Subtask, Task
 from app.routers.operations import Limit, page
+from app.schemas.operations import EvidenceChange
 from app.services import evidence
 from app.services import operations as service
 from app.services.identity import CurrentUser, Database, audit
@@ -168,7 +169,7 @@ def evidence_list(
     service.visible(db, Task, identity, user)
     rows, following = page(
         db,
-        select(EvidenceFile).where(EvidenceFile.task_id == identity),
+        evidence.active_query(identity),
         EvidenceFile,
         limit,
         cursor,
@@ -192,7 +193,7 @@ def evidence_list(
 
     task = service.visible(db, Task, identity, user)
     return {
-        "items": task_actors(db, task, [evidence.view(row) for row in rows], "uploaded_by"),
+        "items": task_actors(db, task, evidence.list_views(db, rows), "uploaded_by"),
         "next_cursor": following,
         "upload_limit_bytes": service.configuration(db)["evidence_max_bytes"],
         "uploads_configured": configured,
@@ -221,6 +222,40 @@ async def upload(
         name,
         request.headers.get("content-type", "").split(";", 1)[0].strip().lower(),
         request,
+    )
+
+
+@router.post("/evidence/{identity}/metadata")
+def evidence_metadata(identity: UUID, body: EvidenceChange,
+                      request: Request, user: CurrentUser, db: Database):
+    return evidence.change_metadata(db, user, identity, body, request)
+
+
+@router.post("/evidence/{identity}/withdrawals")
+def evidence_withdraw(identity: UUID, body: EvidenceChange,
+                      request: Request, user: CurrentUser, db: Database):
+    return evidence.change_metadata(db, user, identity, body, request, withdraw=True)
+
+
+@router.post("/evidence/{identity}/replacement", status_code=201)
+async def evidence_replace(
+    identity: UUID, request: Request, user: CurrentUser, db: Database,
+    expected_version: Annotated[int, Query(ge=1)],
+    file_name: Annotated[str, Header(alias="X-File-Name", max_length=1024)],
+    reason: Annotated[str, Header(alias="X-Evidence-Reason", min_length=10, max_length=12000)],
+):
+    from pydantic import ValidationError
+
+    name = unquote(file_name, errors="strict").strip()
+    try:
+        validated = EvidenceChange(expected_version=expected_version, reason=unquote(reason))
+    except ValidationError:
+        raise CommandError(422, "EVIDENCE_REASON_INVALID") from None
+    content = await request.body()
+    return await run_in_threadpool(
+        evidence.replace, db, user, identity, expected_version, content, name,
+        request.headers.get("content-type", "").split(";", 1)[0].strip().lower(),
+        validated.reason, request,
     )
 
 

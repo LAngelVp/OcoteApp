@@ -92,6 +92,12 @@ export class Api {
       ),
     );
   }
+  replaceEvidence(task: Row, evidence: Row, file: File, reason: string): Promise<Row> {
+    return firstValueFrom(this.http.post<Row>('/api/v1/evidence/' + encodeURIComponent(text(evidence,'id')) + '/replacement',file,{
+      params:{expected_version:String(version(task))},
+      headers:{'Content-Type':file.type,'X-File-Name':encodeURIComponent(file.name),'X-Evidence-Reason':encodeURIComponent(reason)},
+    }));
+  }
   logo(identity: string): Promise<Blob> {
     return firstValueFrom(
       this.http.get('/api/v1/branding/logo/' + encodeURIComponent(identity), {

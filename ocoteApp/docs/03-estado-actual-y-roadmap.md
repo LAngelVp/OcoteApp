@@ -1,5 +1,54 @@
 # OCOTE: estado actual y roadmap
 
+## 51. Evidencias Y Descripcion Enriquecida De Tareas (2026-12-21)
+
+Incremento autorizado sobre feature/desktop-app. No se modifica ocoteAppDatabase ni
+se ejecutan SQL, migraciones, instalacion, EXE o commits. Scripts, revisiones aplicadas,
+logos y locks protegidos permanecen intactos; no se agregan dependencias externas.
+Acta50 y sus resultados anteriores se conservan como antecedentes independientes.
+
+- Kanban, Detalle y transicion consultan evidencias con limite5, permitido incluso con
+  politica minima, y siguen next_cursor. Se retiran limites fijos25/50/100 de esta
+  superficie. Completar sigue exigiendo evidencia valida segun el servidor.
+- El dialogo de transicion permite cargar evidencia verificada y seleccionarla antes
+  de completar; usa la version de tarea devuelta por la carga, no la version anterior.
+  Tambien ofrece acceso directo a evidencias en Detalle. No se habilita cierre pendiente
+  de evidencia ni se omiten scanner, almacenamiento privado, permisos o CSRF.
+- Descripcion de tarea: editor nativo Angular, documento OCOTE_RICH_V1 con parrafos,
+  encabezados, negrita, cursiva, listas y enlaces HTTPS sin credenciales. Conserva
+  texto plano anterior; nunca interpreta HTML heredado. Pegado solo texto, render
+  estructurado sin innerHTML y validacion servidor de claves, tipos y enlaces.
+  Maximo10000 caracteres serializados,200 bloques y500 segmentos; sin ampliar esquema.
+- Detalle muestra Cargar evidencia, Modificar y Eliminar para roles autorizados y tarea
+  abierta. Modificar permite anotacion o reemplazo escaneado. Eliminar es anulacion
+  logica con motivo: conserva archivo original, almacenamiento e historia inmutables.
+  Evidencia anulada no aparece como activa ni puede descargarse o usarse para cerrar.
+- POST /api/v1/evidence/{id}/metadata y /withdrawals reciben expected_version de tarea,
+  motivo y, para metadata, descripcion de hasta2000 caracteres. POST
+  /api/v1/evidence/{id}/replacement recibe archivo, expected_version y motivo en
+  X-Evidence-Reason. Reemplazo publica nuevo archivo y anula el anterior atomicamente.
+  Cambios anexan task_history y audit_events, incrementan version y conservan409;
+  no agregan DELETE, columnas, vocabulario de eventos SQL ni revision aplicada.
+
+Archivos de implementacion y regresion de esta pasada:
+
+- Angular: operations/transition.ts, evidence.ts, evidence-upload.ts, execution.page.ts,
+  tasks.page.ts, task-detail.page.ts; shared/editor.ts, rich-text.ts, rich-text-editor.ts;
+  core/api.ts y task-evidence.spec.ts, todos bajo src/app/.
+- Backend: app/core/rich_text.py y errors.py; app/schemas/operations.py;
+  app/services/evidence.py; app/routers/execution.py; tests/test_evidence.py y
+  tests/test_operations.py, todos bajo backend/.
+- Contrato vigente en [SDD](01-spec-driven-development.md#descripcion-enriquecida-y-evidencias-de-tareas-2026-12-21).
+
+Gates actuales: Angular ChromeHeadless295/295; PG01080 aprobadas/111 omitidas/13
+advertencias en160.85s; Ruff backend y pip check aprobados. Produccion Architect
+success=true,453.44kB iniciales y59 archivos. Nueve regresiones Angular enfocadas
+incluyen lista reabierta/serializacion, roles accesibles, foco, deshabilitado y DOM360px
+sin desbordamiento horizontal de controles o palabra larga. Hashes de salida y vigencia
+de la produccion anterior verificados; build final posterior a la correccion de listas.
+Las omisiones son casos PostgreSQL/Inno opt-in; no acreditan SQL real, antivirus real,
+homologacion cliente ni AA integral. No se opero la instalacion del usuario.
+
 ## 50. Oleadas P0 P1 P2 Para rc27 (2026-12-07)
 
 Ampliacion autorizada por el titular sobre feature/desktop-app: endurecimiento Desktop,

@@ -1,5 +1,26 @@
 # OCOTE: especificacion funcional y visual
 
+### Descripcion Enriquecida Y Evidencias De Tareas (2026-12-21)
+
+Incremento [acta51](03-estado-actual-y-roadmap.md#51-evidencias-y-descripcion-enriquecida-de-tareas-2026-12-21),
+sin renumerar RF/RN/D/F ni cambiar permisos, finales o revisiones aplicadas.
+Descripcion admite texto plano heredado o documento versionado OCOTE_RICH_V1:
+parrafos, encabezados, listas, negrita, cursiva y enlaces HTTPS sin credenciales.
+El limite existente de10000 caracteres incluye serializacion; maximo200 bloques y500
+segmentos. Editor con API nativa, pegado como texto y render estructurado; nunca HTML
+ejecutable, innerHTML, atributos libres ni URLs javascript/data. Servidor valida el
+documento antes de persistir; objetivos conservan su contrato de texto plano.
+
+Evidencias mantienen almacenamiento privado y validador unico configurado. Kanban,
+Detalle y transicion usan pagina5 y next_cursor. Completar requiere IDs activos de la
+misma tarea; la carga dentro del dialogo devuelve la nueva version para el comando.
+Modificar anota o reemplaza mediante nuevo archivo escaneado. Eliminar anula con
+motivo, sin DELETE ni alterar originales; anuladas dejan de estar disponibles para
+lectura activa, descarga o transicion. Anotacion, anulacion y reemplazo requieren rol
+y alcance servidor, tarea abierta, expected_version de tarea y motivo, con historia,
+auditoria e incremento de version en la misma transaccion.409 conserva y bloquea
+reenvio hasta descarte/recarga. No se modifica una tarea cerrada ni un corte final.
+
 ### Alcance Vigente Y Lectura Del Documento (2026-12-01)
 
 Esta especificacion conserva las reglas de negocio y su historia. Para el entorno y la entrega actuales prevalecen [acta33](03-estado-actual-y-roadmap.md#33-migracion-controlada-a-python31312-2026-12-01), [entrega17](05-paquetizacion-instalacion-y-actualizaciones.md#17-entrega-vigente-con-python31312-2026-12-01) y [AGENTS](../AGENTS.md). Las referencias312 y los pendientes de puntos ya completados en actas anteriores son antecedentes, no ordenes actuales. No se renumeran RF/RN/D/F ni se reabren fases por esta alineacion documental.

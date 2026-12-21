@@ -46,9 +46,10 @@ class JsonLimitMiddleware:
         parts = path.strip("/").split("/")
         upload = (
             scope["method"] == "POST"
-            and len(parts) == 5
-            and parts[:3] == ["api", "v1", "tasks"]
-            and parts[4] == "evidence"
+            and ((len(parts) == 5 and parts[:3] == ["api", "v1", "tasks"]
+                and parts[4] == "evidence")
+                 or (len(parts) == 5 and parts[:3] == ["api", "v1", "evidence"]
+                     and parts[4] == "replacement"))
         )
         callback = scope["method"] == "POST" and sso_callback_path(path)
         content_type = headers.get(b"content-type", b"").split(b";", 1)[0].strip().lower()

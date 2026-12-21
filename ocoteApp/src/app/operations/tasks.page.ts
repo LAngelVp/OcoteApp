@@ -37,7 +37,8 @@ export const titleField = (row?: Row): Field => ({
 export const descriptionField = (row?: Row): Field => ({
   key: 'description',
   label: 'Descripcion',
-  type: 'textarea',
+  type: 'rich',
+  preserveWhitespace: true,
   max: 10000,
   value: row?.['description'] ?? '',
 });

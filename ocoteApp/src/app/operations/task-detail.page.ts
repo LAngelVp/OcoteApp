@@ -21,10 +21,11 @@ import { Evidence } from './evidence';
 import { Transition } from './transition';
 import { Collaboration, CollaborationIndicators } from './collaboration';
 import { ExternalLinks } from './external-links';
+import { RichText } from '../shared/rich-text';
 
 @Component({
   changeDetection: OcoteChangeDetection.OnPush,
-    imports: [RouterLink, MatButtonModule, MatDialogModule, MatIconModule, MatMenuModule, MatTooltipModule, Feedback, Evidence, RecordDetails, Pager, Collaboration, CollaborationIndicators, ExternalLinks],
+    imports: [RichText, RouterLink, MatButtonModule, MatDialogModule, MatIconModule, MatMenuModule, MatTooltipModule, Feedback, Evidence, RecordDetails, Pager, Collaboration, CollaborationIndicators, ExternalLinks],
     template: `<header class="page-heading"><div><p class="eyebrow">EJECUCION</p><h1>{{ task()?.['title'] ?? 'Tarea' }}</h1></div><div class="actions"><a mat-button routerLink="/tareas"><mat-icon>arrow_back</mat-icon>Tareas</a><button mat-icon-button aria-label="Recargar tarea" matTooltip="Recargar" [disabled]="loading()" (click)="load()"><mat-icon>refresh</mat-icon></button></div></header>
     <ocote-feedback [issue]="issue()" />@if (notice()) { <p class="notice" role="status">{{ notice() }}</p> }@if (loading()) { <p role="status">Cargando tarea...</p> }
     @if (task(); as row) {
@@ -36,7 +37,7 @@ import { ExternalLinks } from './external-links';
         <div><dt>Puntualidad vigente</dt><dd class="status" [class.bad]="row['is_overdue'] || row['punctuality_status'] === 'late'">{{ label(row['punctuality_status']) }} · {{ row['delay_days'] }} dias</dd></div>
         <div><dt>Cambio de compromiso</dt><dd>{{ row['due_date_delta_days'] }} dias</dd></div><div><dt>Cierre real</dt><dd>{{ instant(row['completed_at']) }}</dd></div>
         <div><dt>Version</dt><dd>{{ row['version'] }}</dd></div></dl>
-        <p class="description">{{ row['description'] }}</p><div class="progress-line"><progress max="100" [value]="row['progress_percent']" aria-label="Avance de tarea"></progress><strong>{{ progress(row['progress_percent']) }}</strong>@if (row['pending_closure']) { <span class="status warn">Pendiente de cierre</span> }</div>
+        <ocote-rich-text [value]="row['description']" /><div class="progress-line"><progress max="100" [value]="row['progress_percent']" aria-label="Avance de tarea"></progress><strong>{{ progress(row['progress_percent']) }}</strong>@if (row['pending_closure']) { <span class="status warn">Pendiente de cierre</span> }</div>
         @if (!row['completed_at']) { <div class="toolbar">
           @if (session.has('tasks:manage')) { <button mat-stroked-button (click)="editTask(row)"><mat-icon>edit</mat-icon>Editar</button><button mat-stroked-button (click)="assign(row)"><mat-icon>person</mat-icon>Reasignar</button><button mat-stroked-button (click)="schedule(row)"><mat-icon>event</mat-icon>Cambiar inicio</button> }
           @if (session.has('tasks:transition')) { <button mat-flat-button (click)="transition(row)"><mat-icon>sync_alt</mat-icon>Cambiar etapa</button> }
@@ -66,7 +67,7 @@ import { ExternalLinks } from './external-links';
       <section class="detail-section"><header class="page-heading"><h2>Historial</h2><button mat-stroked-button [disabled]="historyBusy()" (click)="loadHistory()"><mat-icon>history</mat-icon>Consultar historial</button></header>
         @if (historyBusy()) { <p role="status">Cargando historial...</p> }
         @if (historyLoaded() && !history().length) { <p class="muted">Sin eventos disponibles.</p> }
-        @for (event of history(); track event['id']) { <article class="detail-section"><h3>{{ eventLabel(event['event_type']) }}</h3><p>{{ instant(event['created_at']) }} · {{ actorName(event) }}</p><p>{{ event['reason'] }}</p>
+        @for (event of history(); track event['id']) { <article class="detail-section"><h3>{{ historyLabel(event) }}</h3><p>{{ instant(event['created_at']) }} · {{ actorName(event) }}</p><p>{{ event['reason'] }}</p>
           <details><summary>Antes y despues</summary><div class="history-snapshots"><section><h4>Antes</h4><ocote-record-details [record]="nested(event, 'before_data')" /></section><section><h4>Despues</h4><ocote-record-details [record]="nested(event, 'after_data')" /></section></div></details><details class="history-support"><summary>Datos para soporte</summary><dl class="facts">@for (field of supportFields; track field[0]) { @if (event[field[0]]; as value) { <div><dt>{{ field[1] }}</dt><dd>{{ value }}</dd></div> } }</dl></details></article> }
         @if (historyNext()) { <button mat-stroked-button [disabled]="historyBusy()" (click)="loadHistory(historyNext()!)">Mas eventos</button> }
       </section>
@@ -76,6 +77,11 @@ import { ExternalLinks } from './external-links';
 export class TaskDetailPage implements OnInit {
   readonly eventLabel = (value: unknown): string => codeLabel(value) === 'Sin clasificar' ? 'Evento de historial no reconocido' : codeLabel(value);
   readonly actorName = (row: Row) => row['actor_service_id'] ? reference(row, 'actor_service_id', 'Cuenta de servicio no disponible') : reference(row, 'actor_id', 'Persona no disponible');
+  historyLabel(event: Row): string {
+    const labels:Record<string,string> = {evidence_withdrawn:'Evidencia anulada',evidence_description_changed:'Descripcion de evidencia modificada'};
+    const command = text(nested(event,'after_data'),'command');
+    return event['event_type'] === 'evidence_added' && labels[command] ? labels[command] : this.eventLabel(event['event_type']);
+  }
   readonly supportFields = [['id', 'Identificador del evento'], ['task_id', 'Identificador de tarea'], ['subtask_id', 'Identificador de subtarea'], ['request_id', 'Referencia de solicitud'], ['actor_id', 'Identificador de persona'], ['actor_service_id', 'Identificador de cuenta de servicio'], ['event_type', 'Codigo del evento']];
   private readonly api = inject(Api);
   private readonly route = inject(ActivatedRoute);

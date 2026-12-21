@@ -573,7 +573,7 @@ export class ExecutionPage implements OnInit, AfterViewInit, OnDestroy {
       if (this.view === 'kanban') {
         const page = await this.api.get<{ columns: Lane[] }>(
           '/kanban',
-          { ...this.query, limit: '25' },
+          { ...this.query, limit: '5' },
           signal,
         );
         if (epoch === this.epoch) this.lanes.set(page.columns);
@@ -619,7 +619,7 @@ export class ExecutionPage implements OnInit, AfterViewInit, OnDestroy {
         ...this.query,
         lane_id: text(lane.stage, 'id'),
         cursor: lane.next_cursor,
-        limit: '25',
+        limit: '5',
       });
       const next = page.columns[0];
       if (epoch === this.epoch && next)

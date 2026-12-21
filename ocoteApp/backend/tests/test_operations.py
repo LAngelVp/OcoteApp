@@ -58,6 +58,29 @@ def test_progress_batch_is_one_scoped_group_query_and_preserves_empty_null():
     db.execute.assert_called_once()
 
 
+def test_rich_description_preserves_plain_text_and_rejects_unknown_marks_and_links():
+    import json
+
+    from app.core.rich_text import PREFIX, validate_description
+
+    plain = "Legacy <script>plain text</script>"
+    assert validate_description(plain) == plain
+    document = {"blocks": [{"kind": "heading", "runs": [{"text": "Safe title", "bold": True}]}]}
+    assert json.loads(validate_description(PREFIX + json.dumps(document))[len(PREFIX):]) == document
+    run = document["blocks"][0]["runs"][0]
+    for href in ("javascript:alert(1)", "data:text/html,<script>x</script>",
+                 "https://user:password@example.invalid", "https://exa\nmple.invalid"):
+        run["href"] = href
+        with pytest.raises(ValueError, match="Invalid safe rich-text"):
+            validate_description(PREFIX + json.dumps(document))
+    run.pop("href")
+    run["onclick"] = "alert(1)"
+    with pytest.raises(ValueError):
+        validate_description(PREFIX + json.dumps(document))
+    with pytest.raises(ValueError):
+        validate_description("x" * 10001)
+
+
 def test_task_indicators_batch_uses_two_queries_and_merges_overlapping_intervals(monkeypatch):
     from unittest.mock import MagicMock
     from uuid import uuid4

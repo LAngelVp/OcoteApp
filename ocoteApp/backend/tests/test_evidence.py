@@ -10,6 +10,133 @@ from app.core.errors import CommandError
 PDF = b"%PDF-1.7\nSynthetic local test only\n%%EOF\n"
 
 
+def evidence_fixture():
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    return SimpleNamespace(id=uuid4(), task_id=uuid4(), uploaded_by=uuid4(),
+                           created_at=datetime.now(UTC), original_name="synthetic.pdf",
+                           media_type="application/pdf", size_bytes=len(PDF), sha256="a" * 64,
+                           scan_engine="clamav", scan_version=version())
+
+
+@pytest.mark.parametrize("withdraw", [False, True])
+def test_evidence_metadata_or_withdrawal_is_append_only_audited_and_versioned(
+    monkeypatch, withdraw,
+):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from app.models.operations import TaskHistory
+    from app.schemas.operations import EvidenceChange
+    from app.services import evidence as service
+
+    record = evidence_fixture()
+    original = dict(vars(record))
+    task = SimpleNamespace(id=record.task_id, version=7, completed_at=None)
+    user = SimpleNamespace(id=record.uploaded_by, role="colaborador")
+    request = SimpleNamespace(state=SimpleNamespace(request_id=str(uuid4())))
+    db = MagicMock()
+    db.get.return_value = record
+    db.scalar.return_value = None
+    monkeypatch.setattr(service.service, "task_context", lambda *_args: (
+        SimpleNamespace(status="active"), None, task, None,
+    ))
+    monkeypatch.setattr(service.service, "instant", lambda _db: datetime.now(UTC))
+    monkeypatch.setattr(service.service, "task_view", lambda *_args: {
+        "id": task.id, "version": task.version,
+    })
+    audited = MagicMock()
+    monkeypatch.setattr(service, "audit", audited)
+    result = service.change_metadata(db, user, record.id, EvidenceChange(
+        expected_version=7, reason="Synthetic justified change", description="Updated description",
+    ), request, withdraw=withdraw)
+    assert task.version == 8 and result["task"]["version"] == 8
+    assert vars(record) == original
+    event = next(call.args[0] for call in db.add.call_args_list
+                 if isinstance(call.args[0], TaskHistory))
+    assert event.event_type == "evidence_added" and event.reason == "Synthetic justified change"
+    command = "evidence_withdrawn" if withdraw else "evidence_description_changed"
+    assert event.after_data["command"] == command
+    audited.assert_called_once()
+    db.delete.assert_not_called()
+    task.version = 8
+    with pytest.raises(CommandError) as error:
+        service.change_record(db, user, record.id, 7)
+    assert error.value.status == 409
+    task.completed_at = datetime.now(UTC)
+    with pytest.raises(CommandError, match="TASK_COMPLETED"):
+        service.change_record(db, user, record.id, 8)
+
+
+def test_evidence_mutations_deny_manager_before_any_lookup():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from app.services import evidence as service
+
+    db = MagicMock()
+    with pytest.raises(CommandError) as error:
+        service.change_record(db, SimpleNamespace(role="gerente"), uuid4(), 1)
+    assert error.value.status == 403
+    db.get.assert_not_called()
+
+
+def test_withdrawn_evidence_is_filtered_by_correlated_task_history_query():
+    from uuid import uuid4
+
+    from sqlalchemy.dialects import postgresql
+
+    from app.services.evidence import active_query
+
+    query = str(active_query(uuid4()).compile(dialect=postgresql.dialect()))
+    assert "NOT (EXISTS" in query and "task_history.task_id = evidence_files.task_id" in query
+
+
+def test_replacement_uses_publish_contract_and_preserves_original(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from app.services import evidence as service
+
+    record = evidence_fixture()
+    original = dict(vars(record))
+    task = SimpleNamespace(id=record.task_id, version=8)
+    db = MagicMock()
+    db.get.return_value = task
+    monkeypatch.setattr(service, "change_record", lambda *_args: (record, task))
+    result = {"evidence": {"id": "synthetic-replacement"}, "task": {"version": 8}}
+    publish = MagicMock(return_value=result)
+    event = MagicMock()
+    monkeypatch.setattr(service, "attach", publish)
+    monkeypatch.setattr(service, "evidence_event", event)
+    user, request = SimpleNamespace(), SimpleNamespace()
+    assert service.replace(db, user, record.id, 7, PDF, "new.pdf", "application/pdf",
+                           "Synthetic replacement reason", request) == result
+    publish.assert_called_once_with(
+        db, user, record.task_id, 7, PDF, "new.pdf", "application/pdf", request,
+    )
+    assert event.call_args.args[5] == "evidence_withdrawn"
+    assert event.call_args.kwargs["replacement_id"] == "synthetic-replacement"
+    assert vars(record) == original
+    db.delete.assert_not_called()
+
+
+def test_replacement_short_decoded_reason_returns_safe_422():
+    import asyncio
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from app.routers.execution import evidence_replace
+
+    with pytest.raises(CommandError) as error:
+        asyncio.run(evidence_replace(uuid4(), SimpleNamespace(), SimpleNamespace(),
+                                    SimpleNamespace(), 7, "file.pdf", "%61%62%63%64"))
+    assert error.value.status == 422 and error.value.code == "EVIDENCE_REASON_INVALID"
+
+
 def test_content_validates_size_extension_mime_signature_and_names():
     evidence.validate_content(PDF, "synthetic.pdf", "application/pdf", 1000)
     for content, name, media, limit, status in [
