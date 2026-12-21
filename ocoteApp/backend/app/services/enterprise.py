@@ -473,6 +473,51 @@ def preview_calendar(db, actor, department_id, start, days, mode):
     }
 
 
+def evidence_policy(db):
+    from app.core.evidence import CATALOG
+
+    records = {row.key: row for row in db.scalars(select(SystemSetting).where(
+        SystemSetting.key.in_(["evidence_allowed_types", "evidence_max_bytes"]),
+    ))}
+    selected, maximum = records.get("evidence_allowed_types"), records.get("evidence_max_bytes")
+    return {"catalog": [{"code": code, "label": label, "media_type": mime,
+                         "extensions": list(extensions)}
+                        for code, (label, mime, extensions) in CATALOG.items()],
+            "allowed_types": selected.value if selected else None,
+            "evidence_max_bytes": maximum.value if maximum else None,
+            "version": selected.version if selected else 0,
+            "size_version": maximum.version if maximum else 0}
+
+
+def save_evidence_policy(db, body, request, actor):
+    from app.services.administration import audit_change, project
+
+    reauthenticate(db, actor, body, request)
+    records = {row.key: row for row in db.scalars(select(SystemSetting).where(
+        SystemSetting.key.in_(["evidence_allowed_types", "evidence_max_bytes"]),
+    ).order_by(SystemSetting.key).with_for_update())}
+    for key, _value, expected in (
+        ("evidence_allowed_types", body.allowed_types, body.expected_version),
+        ("evidence_max_bytes", body.evidence_max_bytes, body.expected_size_version),
+    ):
+        record = records.get(key)
+        if expected != (record.version if record else 0):
+            raise CommandError(409, "VERSION_CONFLICT")
+    for key, value in (("evidence_allowed_types", body.allowed_types),
+                       ("evidence_max_bytes", body.evidence_max_bytes)):
+        record = records.get(key)
+        before = project(record) if record else {}
+        if record is None:
+            record = SystemSetting(id=uuid4(), key=key, value=value, updated_by=actor.id)
+            db.add(record)
+        else:
+            record.value, record.updated_by = value, actor.id
+            touch(record)
+        db.flush()
+        audit_change(db, request, actor, record, before, body.reason)
+    return evidence_policy(db)
+
+
 def configuration(db, actor, *, admin=False):
     flags = {record.code: record for record in db.scalars(select(FeatureFlag))}
     values = {
@@ -484,6 +529,7 @@ def configuration(db, actor, *, admin=False):
         "flags": {code: flags[code].enabled if code in flags else None for code in sorted(MODULES)},
     }
     if admin:
+        values["evidence_policy"] = evidence_policy(db)
         values["security_policy"] = policy_view(policy(db, required=False))
         values["modules"] = [
             {

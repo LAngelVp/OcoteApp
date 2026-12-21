@@ -177,6 +177,10 @@ def evidence_list(
     )
     configured = False
     validation = {}
+    from app.core.evidence import policy_metadata
+
+    settings = service.configuration(db)
+    policy = policy_metadata(settings)
     try:
         _, objective, _, _ = service.task_context(db, user, identity)
         storage = evidence.store(request, db, department_id=objective.department_id)
@@ -187,7 +191,8 @@ def evidence_list(
                 else "clamav")
         validation = {"validation_mode": selected, "validation_label": LABELS[selected],
                   "antimalware_verified": selected != "structural_only"}
-        configured = True
+        policy = policy_metadata(settings, storage)
+        configured = bool(policy["allowed_types"])
     except CommandError:
         pass
     from app.services.read_labels import task_actors
@@ -196,7 +201,7 @@ def evidence_list(
     return {
         "items": task_actors(db, task, evidence.list_views(db, rows), "uploaded_by"),
         "next_cursor": following,
-        "upload_limit_bytes": service.configuration(db)["evidence_max_bytes"],
+        **policy,
         "uploads_configured": configured,
         **validation,
     }

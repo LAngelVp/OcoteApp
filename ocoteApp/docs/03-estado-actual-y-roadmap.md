@@ -1,5 +1,44 @@
 # OCOTE: estado actual y roadmap
 
+## 56. Politica Curada De Evidencias0014 (2026-12-21)
+
+El titular autoriza0014/Fase2 tras parada de analisis: system_settings.key y
+evidence_files.media_type cerrados, allowed_mime externo limitado a tres. Implementacion
+sin SQL/PG1 real/LOCALAPPDATA/commit ni alterar0001-0013/scripts/logos/locks/privilegios.
+No se cambia evidencia historica ni configuracion existente. Nueva base pdf/png/jpeg
+solo si falta evidence_allowed_types; evidence_max_bytes conserva valor previo.
+
+Catalogo ocho formatos; OOXML con ZIP limitado/firma/partes/XML/relaciones y sin macros,
+traversal, symlinks ni ActiveX; TXT/CSV UTF-8 sin NUL. Firmas base y proveedor activo
+intactos. Politica administrativa con contraseña actual/motivo/ambas versiones y
+auditoria; tipos/limite efectivos compartidos entre upload, metadata, detalle y transicion.
+S3/Azure usan catalogo ampliado; vacio cierra cargas. Limite global unico<=10 MiB.
+
+HEAD0014 y verificador de catorce revisiones; soporte de preservacion permite solo
+la fila base nueva autorizada, sin relajar datos/catalogo/ACL/guardas. Tests historicos
+siguen fijando0012/0013 cuando procede y salud exige0014. Ensayo real UUID0013->0014
+en test_delivery_postgres.py: dump cifrado/descifrado autenticado/restore/migracion/no-op
+en ambos destinos/catalogos vivos/seguridad y preservacion de evidence_max_bytes=4096.
+No ejecutado; tres PG1 omitidas en PG0. CLI captura secretos con getpass, nunca argumentos.
+
+Focales:61 backend evidencias/administracion y13 Angular politica/tareas aprobadas;
+incluyen rechazo de relaciones de macros con binarios renombrados.
+Gates finales: Ruff backend/desktop/packaging y pip check aprobados; PG0 afectado470
+aprobadas/9 omitidas/2 advertencias/267.87s. Angular completo311/311/15.099s;
+Architect production success=true/453.44kB/60 archivos/24.916s, sin rebajar presupuestos.
+24 protegidos incluidas0001-0013 coinciden con HEAD por hash de contenido; unica head
+0014/catorce revisiones/un paso0013->0014/no-op0014 verificados sin ejecutar upgrade.
+Cuatro documentos/H1/anclas/contratos anteriores y git diff --check aprobados.
+PG0 no homologa nuevos CHECK, motores,
+proveedores reales ni permite aplicar0014 a la instalacion del operador.
+
+Contrato en [SDD](01-spec-driven-development.md#politica-curada-de-evidencias0014-2026-12-21),
+[arquitectura](02-arquitectura.md#evidencias0014-catalogo-y-limites-efectivos-2026-12-21)
+y [entrega24](05-paquetizacion-instalacion-y-actualizaciones.md#24-politica-de-evidencias0014-y-puerta-pg1-2026-12-21).
+No nuevo ZIP/EXE/instalacion por esta pasada. Siguiente puerta: PG1 real aprobada
+antes de empaquetar salto0014; mantener firma/backup/restore/fencing y no reutilizar
+el recuperador historico rc28 como actualizador generico a0014.
+
 ## 55. Rafagas Estaticas En Arranque Desktop (2026-12-21)
 
 El titular autoriza correccion del limite HTTP y regresion PG0; no modificar

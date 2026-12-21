@@ -11,7 +11,7 @@ import { problem, Problem } from '../core/problem';
 import { Feedback } from '../shared/feedback';
 import { instant, reference } from '../shared/presentation';
 import { Editor, reason } from '../shared/editor';
-import { EvidenceUpload } from './evidence-upload';
+import { EvidenceFormat, evidenceFileAllowed, evidenceHelp, EvidenceUpload } from './evidence-upload';
 
 @Component({
   changeDetection: OcoteChangeDetection.OnPush,
@@ -21,7 +21,7 @@ import { EvidenceUpload } from './evidence-upload';
     <ocote-feedback [issue]="issue()" />@if (busy()) { <p role="status">Procesando archivo...</p> }
     @if (configured()) { <p class="notice" role="status">{{ validationLabel() }}</p> }
     @if (session.has('tasks:transition') && !task()['completed_at']) {
-      @if (configured()) { <div class="toolbar"><label>Archivo (PDF, PNG o JPEG; maximo {{ limit() }} bytes)<input #picker type="file" accept="application/pdf,image/png,image/jpeg" [disabled]="busy() || !!issue()?.conflict" (change)="choose($event)"></label>
+      @if (configured()) { <p>{{help()}}</p><div class="toolbar"><label>Archivo de evidencia<input #picker type="file" [attr.accept]="accept()" [disabled]="busy() || !!issue()?.conflict" (change)="choose($event)"></label>
         <button mat-stroked-button [disabled]="!file() || busy() || !!issue()?.conflict" (click)="upload()"><mat-icon>upload_file</mat-icon>Adjuntar</button></div> }
       @else { <p class="notice" role="status">Almacenamiento y validacion de archivos pendientes de configuracion del operador.</p> }
       @if (invalid()) { <p role="alert">{{ invalid() }}</p> }
@@ -48,6 +48,9 @@ export class Evidence implements OnInit {
   readonly configured = signal(false);
   readonly validationLabel = signal('Validacion no informada');
   readonly limit = signal(0);
+  readonly formats = signal<EvidenceFormat[]>([]);
+  readonly accept = signal('');
+  help():string {return evidenceHelp(this.formats(),this.limit());}
   readonly file = signal<File | null>(null);
   readonly instant = instant;
   canChange(): boolean { return this.session.has('tasks:transition') && !this.task()['completed_at']; }
@@ -57,9 +60,11 @@ export class Evidence implements OnInit {
     this.busy.set(true);
     if (!this.issue()?.conflict) this.issue.set(null);
     try {
-      const page = await this.api.get<Page & { upload_limit_bytes: number; uploads_configured: boolean; validation_label?: string }>('/tasks/' + text(this.task(), 'id') + '/evidence', { limit: '5', ...(cursor ? { cursor } : {}) });
+      const page = await this.api.get<Page & { upload_limit_bytes: number; uploads_configured: boolean; validation_label?: string; allowed_types?:EvidenceFormat[]; accept?:string }>('/tasks/' + text(this.task(), 'id') + '/evidence', { limit: '5', ...(cursor ? { cursor } : {}) });
       this.rows.set(cursor ? [...this.rows(), ...page.items] : page.items); this.next.set(page.next_cursor ?? null);
-      this.limit.set(page.upload_limit_bytes); this.configured.set(page.uploads_configured);
+      this.limit.set(page.upload_limit_bytes); this.formats.set(page.allowed_types ?? []); this.accept.set(page.accept ?? '');
+      this.configured.set(page.uploads_configured && this.formats().length>0 && !!this.accept() && this.limit()>0);
+      if(this.file() && (!evidenceFileAllowed(this.file()!,this.formats()) || this.file()!.size>this.limit()))this.file.set(null);
       this.validationLabel.set(page.validation_label || 'Validacion no informada');
     } catch (error) { if (!this.issue()?.conflict) this.issue.set(problem(error)); } finally { this.busy.set(false); }
   }
@@ -68,7 +73,7 @@ export class Evidence implements OnInit {
     const file = input.files?.[0] ?? null;
     this.invalid.set(''); this.file.set(null);
     if (file && (!file.size || file.size > this.limit())) this.invalid.set('El archivo esta vacio o excede el limite configurado.');
-    else if (file && !({ 'application/pdf': /\.pdf$/i, 'image/png': /\.png$/i, 'image/jpeg': /\.jpe?g$/i }[file.type]?.test(file.name))) this.invalid.set('Tipo y extension no admitidos.');
+    else if (file && !evidenceFileAllowed(file,this.formats())) this.invalid.set('Tipo y extension no admitidos.');
     else this.file.set(file);
     if (!this.file()) input.value = '';
   }
@@ -82,7 +87,7 @@ export class Evidence implements OnInit {
   discard(): void { this.file.set(null); this.issue.set(null); this.refresh.emit(); }
   async openUpload(row?: Row): Promise<Row | undefined> {
     if (!this.canChange() || !this.configured() || this.busy() || this.issue()?.conflict) return;
-    const result = await firstValueFrom(this.dialog.open(EvidenceUpload,{width:'560px',maxWidth:'96vw',data:{task:this.task(),limit:this.limit(),validationLabel:this.validationLabel(),evidence:row}}).afterClosed());
+    const result = await firstValueFrom(this.dialog.open(EvidenceUpload,{width:'560px',maxWidth:'96vw',data:{task:this.task(),limit:this.limit(),validationLabel:this.validationLabel(),formats:this.formats(),accept:this.accept(),evidence:row}}).afterClosed());
     if (result) this.refresh.emit();
     return result;
   }

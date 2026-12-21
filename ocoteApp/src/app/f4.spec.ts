@@ -153,6 +153,8 @@ class BrowserApi {
         next_cursor: null,
         upload_limit_bytes: 1024,
         uploads_configured: true,
+        allowed_types: [{code:'pdf',label:'PDF',media_type:'application/pdf',extensions:['.pdf']}],
+        accept: '.pdf',
       };
     if (path === '/annual-plans/synthetic-plan')
       return {
@@ -2662,6 +2664,8 @@ describe('F4 views, least privilege and command contracts (browser-only syntheti
         next_cursor: null,
         uploads_configured: true,
         upload_limit_bytes: 1024,
+        allowed_types: [{code:'pdf',label:'PDF',media_type:'application/pdf',extensions:['.pdf']}],
+        accept: '.pdf',
         validation_mode: mode,
         validation_label: message,
       });

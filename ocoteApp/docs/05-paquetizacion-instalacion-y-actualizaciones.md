@@ -1,5 +1,38 @@
 # OCOTE: paquetizacion, instalacion y actualizaciones
 
+## 24. Politica De Evidencias0014 Y Puerta PG1 (2026-12-21)
+
+[Acta56](03-estado-actual-y-roadmap.md#56-politica-curada-de-evidencias0014-2026-12-21)
+registra implementacion y gates offline, no aplicacion ni promocion.0014 posterior
+a0013 agrega politica global curada y amplia CHECK de MIME, conservando techo10 MiB,
+datos/evidencia/historia/configuracion y privilegios. Paquete nuevo exige14 revisiones.
+
+Antes de empaquetar el salto0014 debe aprobar el ensayo real PG18.4 en dos UUID aisladas:
+fuente0013/datos validos/tamano4096, pg_dump cifrado, descifrado autenticado, pg_restore
+administrador solo en UUID, migracion0014/no-op, catalogos vivos/ACL/seguridad y datos
+originales preservados. Nueva fila base solo pdf/png/jpeg; snapshot de cada segunda
+corrida identico. finally limpia UUID propias con identidad/owner/sesiones, sin FORCE.
+
+Desde raiz en Git Bash, PostgreSQL18.4 de desarrollo ya activo, roles existentes:
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=1 PYTHONPATH=backend backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery pg1 --schema-step 0013-0014 --pg-bin database/postgres/bin --port 5432
+```
+
+Captura postgres/migrador con getpass sin eco, secretos solo memoria y entorno privado
+acotado de pg_dump/restore. No migra ocoteAppDatabase ni inicia cluster de desarrollo.
+PG0 omite el ensayo; un test omitido no aprueba la puerta. Para reproducir el salto
+historico0012->0013 usar `--schema-step 0012-0013`.
+El recuperador rc28 no constituye una autorizacion ni un actualizador de0014.
+
+Tras futura entrega firmada y upgrade autorizado, Administracion -> Configuracion ->
+Politica de evidencias controla tipos/tamano con reautenticacion/motivo/versiones.
+Parametros conserva evidence_max_bytes; destinos externos solo restringen sus propios
+tipos/limites. Probar/activar almacenamiento y proveedor sigue separado, fail-closed.
+Metadata de tareas muestra interseccion y minimo efectivos, no promete antivirus cuando
+el modo auditado es StructuralOnly. Cambiar tipos no reescribe ni retira archivos previos.
+No SQL/PG1/instalacion/LOCALAPPDATA/commit ni cambios de protegidos en esta pasada.
+
 ## 23. Comparador0013 Y Recuperacion Verificada (2026-12-21)
 
 [Acta54](03-estado-actual-y-roadmap.md#54-comparador0013-y-recuperacion-verificada-rc28-2026-12-21)

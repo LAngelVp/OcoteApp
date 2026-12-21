@@ -1,5 +1,37 @@
 # OCOTE: especificacion funcional y visual
 
+### Politica Curada De Evidencias0014 (2026-12-21)
+
+[Acta56](03-estado-actual-y-roadmap.md#56-politica-curada-de-evidencias0014-2026-12-21)
+autoriza0014 despues de0013, sin alterar RF/RN/D/F, revisiones historicas, evidencias
+o configuraciones anteriores. Base nueva evidence_allowed_types=[pdf,png,jpeg];
+no sobrescribe evidence_max_bytes. Catalogo cerrado: PDF/PNG/JPEG, DOCX/XLSX/PPTX
+sin macros y CSV/TXT UTF-8. Extension/MIME arbitrarios no son configurables; al menos
+un codigo unico activo. Ejecutables/scripts/SVG/HTML/ZIP genericos y macros prohibidos.
+
+Administracion -> Configuracion -> Politica de evidencias edita tipos y el mismo
+evidence_max_bytes de Parametros, con contrasena actual, motivo y ambas versiones.
+Servidor audita ambos ajustes en una transaccion;409 conserva/bloquea hasta descarte.
+Techo10485760 bytes=10 MiB=10.48576 MB. Se muestran bytes/MiB/MB, sin otro ajuste global.
+S3/Azure conservan limites propios y seleccion curada; tipos efectivos son interseccion
+con politica global, tamano efectivo=min(techo,global,destino). Interseccion vacia cierra cargas.
+
+PDF/PNG/JPEG conservan sus firmas actuales. OOXML exige ZIP con firma, hasta1024
+entradas/64 MiB totales/32 MiB por entrada/expansion100:1, sin traversal, enlaces,
+entradas duplicadas, cifrado ni contenido activo/embebido. Comprueba Content_Types,
+relaciones y parte principal word/xl/ppt con namespaces exactos; rechaza vbaProject,
+tipos macroEnabled, ActiveX y formatos activos. Relaciones de macros/objetos activos
+se rechazan incluso con binarios renombrados. TXT/CSV exige UTF-8 sin NUL.
+MIME del navegador no decide formatos nuevos: se deriva canonico del contenido y
+extension curada. Proveedor activo obligatorio; StructuralOnly sigue siendo decision
+auditada sin antivirus, nunca fallback automatico ante error.
+
+GET /tasks/{id}/evidence agrega allowed_types/allowed_extensions/accept y limite
+efectivo. Detalle, dialogo y transicion usan esos metadatos; sin politica valida no
+habilitan carga, y recargar descarta un archivo fuera de la politica vigente.
+Cambiar politica no retira ni reescanea originales historicos.0014 no aplicada en
+esta pasada; PG0 no sustituye la certificacion PG1 real ni homologacion de proveedores.
+
 ### Anulacion Canonica0013 Y Subtareas Del Colaborador (2026-12-21)
 
 Contrato autorizado [acta53](03-estado-actual-y-roadmap.md#53-anulacion-canonica0013-y-subtareas-propias-2026-12-21),

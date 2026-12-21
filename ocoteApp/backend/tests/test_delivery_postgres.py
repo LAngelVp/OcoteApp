@@ -237,6 +237,14 @@ def test_clean_setup_and_preserving_upgrade_uuid_only(tmp_path):
 
 
 def test_real_0012_to_0013_encrypted_restore(tmp_path):
+    schema_restore_rehearsal(tmp_path, "20261130_0012", "20261221_0013")
+
+
+def test_real_0013_to_0014_encrypted_restore(tmp_path):
+    schema_restore_rehearsal(tmp_path, "20261221_0013", "20261221_0014")
+
+
+def schema_restore_rehearsal(tmp_path, source_head, target_head):
     import psycopg
     from alembic.config import Config
     from sqlalchemy import create_engine
@@ -263,30 +271,32 @@ def test_real_0012_to_0013_encrypted_restore(tmp_path):
         assert source_name != destination_name and "ocoteAppDatabase" not in {
             source_name, destination_name,
         }
-        def connect_source():
-            return psycopg.connect(**(migration | {"dbname": source_name}))
+        def migrate_database(name, target):
+            engine = create_engine("postgresql+psycopg://", hide_parameters=True,
+                creator=lambda: psycopg.connect(**(migration | {"dbname": name})))
+            try:
+                with engine.connect() as connection:
+                    config = Config(str(Path(__file__).parents[1] / "alembic.ini"))
+                    config.set_main_option("script_location",
+                                           str(Path(__file__).parents[1] / "alembic"))
+                    config.attributes.update(connection=connection, expected_database=name)
+                    command.upgrade(config, target)
+            finally:
+                engine.dispose()
 
-        engine = create_engine("postgresql+psycopg://", hide_parameters=True,
-                       creator=connect_source)
-        try:
-            with engine.connect() as connection:
-                config = Config(str(Path(__file__).parents[1] / "alembic.ini"))
-                config.set_main_option("script_location",
-                                       str(Path(__file__).parents[1] / "alembic"))
-                config.attributes.update(connection=connection, expected_database=source_name)
-                command.upgrade(config, "20261130_0012")
-        finally:
-            engine.dispose()
+        migrate_database(source_name, source_head)
         with psycopg.connect(**(migration | {"dbname": source_name}), autocommit=True) as source:
             source.execute("INSERT INTO departments(id,code,name) VALUES(%s,%s,%s)",
                            (uuid4(), "pg1_delivery", "Synthetic encrypted restore regression"))
+            source.execute("INSERT INTO system_settings(id,key,value) VALUES(%s,%s,%s::jsonb)",
+                           (uuid4(), "evidence_max_bytes", "4096"))
             baseline = comparator.snapshot(source)
             dump = tmp_path / "before.dump"
             delivery_upgrade.pg_run(binaries / "pg_dump.exe", migration, source_name,
                                     ["--format=custom", "--file=" + str(dump)])
             root_key, instance = os.urandom(32), uuid4()
             encrypted = delivery_upgrade.encrypt_backup(dump, root_key, instance,
-                                                        head="20261130_0012")
+                                                        head=source_head)
             dump.unlink()
             with delivery_upgrade.restore_payload(encrypted, root_key, instance) as authenticated:
                 delivery_upgrade.pg_run(binaries / "pg_restore.exe", admin, destination_name,
@@ -295,32 +305,37 @@ def test_real_0012_to_0013_encrypted_restore(tmp_path):
             with psycopg.connect(**(migration | {"dbname": destination_name}),
                                  autocommit=True) as restored:
                 assert restored.execute("SELECT version_num FROM alembic_version").fetchall() == [
-                    ("20261130_0012",),
+                    (source_head,),
                 ]
                 delivered = comparator.snapshot(restored)
                 delivery_upgrade.compare_release_snapshot(comparator, baseline, delivered,
-                    source, restored, "20261130_0012")
+                    source, restored, source_head)
                 assert comparator.security_catalog(source) == comparator.security_catalog(restored)
-                delivery_upgrade.migrate(migration | {"dbname": destination_name})
+                migrate_database(destination_name, target_head)
                 expected = comparator.snapshot(restored)
                 security = comparator.security_catalog(restored)
                 comparator.preserved(baseline, expected)
-                delivery_upgrade.migrate(migration | {"dbname": destination_name})
+                migrate_database(destination_name, target_head)
                 assert comparator.snapshot(restored) == expected
                 assert comparator.security_catalog(restored) == security
-                delivery_upgrade.migrate(migration | {"dbname": source_name})
+                migrate_database(source_name, target_head)
                 current = comparator.snapshot(source)
                 comparator.preserved(baseline, current)
-                delivery_upgrade.compare_release_snapshot(comparator, expected, current,
-                    restored, source, "20261221_0013")
+                delivery_upgrade.compare_release_snapshot(comparator,
+                    expected | {"rows": current["rows"]}, current, restored, source, target_head)
                 assert comparator.security_catalog(source) == security
-                delivery_upgrade.migrate(migration | {"dbname": source_name})
+                migrate_database(source_name, target_head)
                 assert comparator.snapshot(source) == current
                 assert comparator.security_catalog(source) == security
                 assert source.execute("SELECT version_num FROM alembic_version").fetchall() == [
-                    ("20261221_0013",),
+                    (target_head,),
                 ]
                 assert source.execute("SELECT count(*) FROM departments").fetchone() == (1,)
+                assert source.execute("SELECT value FROM system_settings WHERE key=%s",
+                                      ("evidence_max_bytes",)).fetchone() == (4096,)
+                if target_head == "20261221_0014":
+                    assert source.execute("SELECT value FROM system_settings WHERE key=%s",
+                        ("evidence_allowed_types",)).fetchone() == (["pdf", "png", "jpeg"],)
                 assert not source.execute(
                     "SELECT has_table_privilege('ocote_runtime','tasks','DELETE')",
                 ).fetchone()[0]

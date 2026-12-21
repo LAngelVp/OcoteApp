@@ -15,6 +15,7 @@ import { RICH_PREFIX, RichText, safeLink } from './shared/rich-text';
 import { RichTextEditor } from './shared/rich-text-editor';
 
 const task: Row = {id:'task',title:'Synthetic task',stage_id:'open',version:7,completed_at:null};
+const formats=[{code:'pdf',label:'PDF',media_type:'application/pdf',extensions:['.pdf']}];
 describe('Task rich text and evidence contracts without real backend', () => {
   it('replacement uses task version and encoded auditable reason on the actual HttpClient', async () => {
     TestBed.configureTestingModule({providers:[provideHttpClient(),provideHttpClientTesting()]});
@@ -48,7 +49,7 @@ describe('Task rich text and evidence contracts without real backend', () => {
     let data!: EditData;
     const api = {get:async (path:string) => path === '/catalogs/workflow'
       ? {stages:[{id:'done',name:'Completado',requires_evidence:true}],transitions:[{from_stage_id:'open',to_stage_id:'done'}]}
-      : {items:[],uploads_configured:true,upload_limit_bytes:1024,validation_label:'Verificado'},command:jasmine.createSpy('command').and.resolveTo({})};
+      : {items:[],uploads_configured:true,upload_limit_bytes:1024,allowed_types:formats,accept:'.pdf',validation_label:'Verificado'},command:jasmine.createSpy('command').and.resolveTo({})};
     const dialog = {open:(component:unknown,options:{data:EditData}) => {
       if (component===EvidenceUpload) return {afterClosed:()=>of({evidence:{id:'new',original_name:'New.pdf'},task:{...task,version:8}})};
       data=options.data;return {afterClosed:()=>of(false)};
@@ -137,7 +138,7 @@ describe('Task rich text and evidence contracts without real backend', () => {
   });
   it('detail exposes auditable metadata/removal and replacement without stale submit', async () => {
     let data!: EditData;
-    const api={get:async ()=>({items:[{id:'file',original_name:'One.pdf'}],upload_limit_bytes:1024,uploads_configured:true}),command:jasmine.createSpy('command').and.resolveTo({})};
+    const api={get:async ()=>({items:[{id:'file',original_name:'One.pdf'}],upload_limit_bytes:1024,uploads_configured:true,allowed_types:formats,accept:'.pdf'}),command:jasmine.createSpy('command').and.resolveTo({})};
     const dialog={open:(_component:unknown,options:{data:EditData})=>{data=options.data;return {afterClosed:()=>of(false)};}};
     await TestBed.configureTestingModule({imports:[Evidence],providers:[provideNoopAnimations(),{provide:Api,useValue:api},{provide:MatDialog,useValue:dialog},{provide:Session,useValue:{has:()=>true,user:signal(null)}}]}).compileComponents();
     const fixture=TestBed.createComponent(Evidence);fixture.componentRef.setInput('task',task);fixture.detectChanges();await fixture.whenStable();fixture.detectChanges();
@@ -155,7 +156,7 @@ describe('Task rich text and evidence contracts without real backend', () => {
     const uploaded={evidence:{id:'new'},task:{...task,version:8}};
     const api={upload:jasmine.createSpy('upload').and.resolveTo(uploaded)};
     const ref={close:jasmine.createSpy('close'),disableClose:false};
-    await TestBed.configureTestingModule({imports:[EvidenceUpload],providers:[provideNoopAnimations(),{provide:Api,useValue:api},{provide:MatDialogRef,useValue:ref},{provide:MAT_DIALOG_DATA,useValue:{task,limit:1024,validationLabel:'Configured scanner'}}]}).compileComponents();
+    await TestBed.configureTestingModule({imports:[EvidenceUpload],providers:[provideNoopAnimations(),{provide:Api,useValue:api},{provide:MatDialogRef,useValue:ref},{provide:MAT_DIALOG_DATA,useValue:{task,limit:1024,validationLabel:'Configured scanner',formats,accept:'.pdf'}}]}).compileComponents();
     const fixture=TestBed.createComponent(EvidenceUpload);fixture.detectChanges();
     const file=new File(['%PDF synthetic'],'synthetic.pdf',{type:'application/pdf'});
     fixture.componentInstance.file.set(file);await fixture.componentInstance.upload();

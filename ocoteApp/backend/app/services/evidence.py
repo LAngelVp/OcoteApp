@@ -129,10 +129,15 @@ def attach(db, user, identity, expected_version, content, name, media_type, requ
     service.open_task(plan, task)
     check_version(task, expected_version)
     try:
-        validate_content(content, name, media_type, settings["evidence_max_bytes"])
         storage = store(request, db, department_id=objective.department_id)
-        if hasattr(storage, "allowed_mime") and media_type not in storage.allowed_mime:
+        from app.core.evidence import policy_metadata
+
+        policy = policy_metadata(settings, storage)
+        enabled = [entry["code"] for entry in policy["allowed_types"]]
+        if not enabled:
             raise CommandError(415, "INVALID_EVIDENCE_TYPE")
+        media_type = validate_content(content, name, media_type,
+                          policy["upload_limit_bytes"], enabled)
         key, digest, scan_version = storage.publish(content)
     except CommandError as error:
         from app.services.platform import reject_file

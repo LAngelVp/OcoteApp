@@ -13,6 +13,7 @@ from app.schemas.enterprise import (
     BrandingWrite,
     CalendarPreview,
     CalendarWrite,
+    EvidencePolicyWrite,
     FlagWrite,
     HolidayWrite,
     LogoUpload,
@@ -41,6 +42,17 @@ def admin_configuration(actor: Administrator, db: Database):
 @router.put("/admin/security-policy")
 def security_policy(body: PolicyWrite, request: Request, actor: Administrator, db: Database):
     return service.save_policy(db, body, request, actor)
+
+
+@router.get("/admin/evidence-policy")
+def evidence_policy(actor: Administrator, db: Database):
+    return service.evidence_policy(db)
+
+
+@router.put("/admin/evidence-policy")
+def save_evidence_policy(body: EvidencePolicyWrite, request: Request,
+                         actor: Administrator, db: Database):
+    return service.save_evidence_policy(db, body, request, actor)
 
 
 @router.put("/admin/feature-flags")

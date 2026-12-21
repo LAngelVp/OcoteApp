@@ -38,6 +38,13 @@ const selectField = (key: string, label: string, values: string[]): Field => ({ 
       <mat-tab label="Seguridad"><section><div class="toolbar"><h2>Politicas de acceso y limites</h2><button mat-stroked-button (click)="security()"><mat-icon>edit</mat-icon>Configurar</button></div>
         @if (data['security_policy']; as policy) { <dl class="facts">@for (field of policyFields; track field.key) { <div><dt>{{ field.label }}</dt><dd>{{ fieldValue(policy, field.key) }}</dd></div> }</dl> } @else { <p>Politica pendiente. Operacion cerrada.</p> }
       </section></mat-tab>
+        <mat-tab label="Politica de evidencias"><section><div class="toolbar"><h2>Tipos y tamano de archivo</h2><button mat-stroked-button (click)="evidencePolicy()"><mat-icon>edit</mat-icon>Configurar</button></div>
+          @if (evidenceSettings(); as policy) {
+            <p>{{ evidenceTypeNames() }}</p>
+            @if (policy['evidence_max_bytes']) { <p>{{ policy['evidence_max_bytes'] }} bytes · {{ evidenceBytes() / 1048576 | number:'1.0-2' }} MiB · {{ evidenceBytes() / 1000000 | number:'1.0-2' }} MB</p> }
+            @else { <p>Limite pendiente. Cargas cerradas.</p> }
+          } @else { <p>Politica pendiente. Cargas cerradas.</p> }
+        </section></mat-tab>
       <mat-tab label="Modulos"><section><h2>Disponibilidad</h2><div class="table-wrap" role="region" aria-label="Modulos" tabindex="0"><table class="data-table"><thead><tr><th scope="col">Modulo</th><th scope="col">Categoria</th><th scope="col">Estado</th><th scope="col">Acciones</th></tr></thead><tbody>@for (module of modules(); track module['code']) { <tr><td>{{ modulePresentation(module['code']).name }}<small class="module-description">{{ modulePresentation(module['code']).description }}</small></td><td>{{ modulePresentation(module['code']).category }}</td><td>{{ !module['installed'] ? 'No instalado' : module['enabled'] === null ? 'Sin configurar' : module['enabled'] ? 'Activo' : 'Inactivo' }}</td><td><button mat-icon-button [attr.aria-label]="'Configurar ' + modulePresentation(module['code']).name" matTooltip="Configurar" [disabled]="!module['installed']" (click)="flag(module)"><mat-icon>tune</mat-icon></button></td></tr> }</tbody></table></div></section></mat-tab>
       <mat-tab label="Branding"><section><div class="toolbar"><h2>Identidad institucional</h2><div class="actions"><button mat-stroked-button (click)="branding()" [disabled]="!validAA()"><mat-icon>save</mat-icon>Guardar identidad</button><button mat-stroked-button (click)="reset()"><mat-icon>restart_alt</mat-icon>Restablecer OCOTE</button></div></div>
         <ocote-form-note text="Prepara los colores y el logotipo de tu organizacion. La vista previa no publica los cambios; Guardar identidad permite revisar los textos y confirmar la identidad completa, con contraste suficiente." />
@@ -68,6 +75,20 @@ export class EnterprisePage implements OnInit {
   readonly palette=signal({...BRAND_TOKENS}); readonly colorTokens=Object.keys(BRAND_TOKENS);
   readonly ratios=computed(() => Object.entries(brandingContrast(this.palette()))); readonly validAA=computed(() => passesAA(brandingContrast(this.palette())));
   readonly modules=computed(() => this.data()?.['modules'] as Row[] ?? []); readonly asText=text;
+  readonly evidenceSettings=computed(() => this.data()?.['evidence_policy'] as Row|undefined);
+  readonly evidenceCatalog=computed(() => this.evidenceSettings()?.['catalog'] as Row[] ?? []);
+  evidenceBytes(): number { return Number(this.evidenceSettings()?.['evidence_max_bytes'] ?? 0); }
+  evidenceTypeNames(): string {
+    const selected=this.evidenceSettings()?.['allowed_types'] as string[] ?? [];
+    return this.evidenceCatalog().filter(row=>selected.includes(text(row,'code'))).map(row=>text(row,'label')).join(', ') || 'Sin tipos configurados';
+  }
+  evidencePolicy(): void {
+    const record=this.evidenceSettings(); if(!record)return;
+    this.open('Politica de evidencias',[
+      {key:'allowed_types',label:'Formatos permitidos',type:'multi',required:true,value:record['allowed_types'] ?? [],options:this.evidenceCatalog().map(row=>({value:text(row,'code'),label:text(row,'label')+' ('+(row['extensions'] as string[]).join(', ')+')'}))},
+      {...numberField('evidence_max_bytes','Tamano maximo (bytes)',1,10485760),value:record['evidence_max_bytes']},
+    ],values=>this.api.command('/admin/evidence-policy',{...values,expected_version:record['version'],expected_size_version:record['size_version']},'PUT'),values=>(values['allowed_types'] as string[] ?? []).length?null:'Selecciona al menos un formato.', 'El limite global es de hasta 10 MiB (10485760 bytes; 10.48576 MB). Los limites del destino pueden reducirlo. Los archivos originales se conservan.');
+  }
   readonly policyFields: Field[]=[numberField('password_min_length','Longitud minima',12,64),
     ...[['require_upper','Mayusculas'],['require_lower','Minusculas'],['require_digit','Digitos'],['require_symbol','Simbolos']].map(([key,label]) => ({key,label,type:'check' as const})),
     numberField('access_ttl_seconds','Acceso (segundos)',60,600),numberField('refresh_absolute_seconds','Sesion absoluta (segundos)',3600,604800),numberField('idle_timeout_seconds','Inactividad (segundos)',60,3600),numberField('failed_attempt_threshold','Umbral de intentos',3,10),numberField('failed_window_seconds','Ventana de intentos (segundos)',60,900),numberField('lockout_seconds','Bloqueo (segundos)',60,3600),
@@ -129,7 +150,7 @@ export class EnterprisePage implements OnInit {
   }
   provider(kind: string,record?: Row): void {
     const config=record?.['config'] as Row|undefined;
-    const fields: Field[]=[{key:'name',label:'Nombre del destino',required:true,max:120},...this.scope(record),{key:'endpoint',label:'Endpoint HTTPS',required:true,max:2048},{key:'isolation_prefix',label:'Prefijo privado aislado',required:true,max:200},{key:'approved_addresses',label:'Direcciones IP aprobadas',type:'textarea',required:true,max:1600,value:(config?.['approved_addresses'] as string[]|undefined)?.join('\n')},{key:'allow_private_endpoint',label:'Endpoint privado aprobado',type:'check'},{key:'private_access_attested',label:'Destino privado confirmado',type:'check'},numberField('connect_timeout_seconds','Timeout conexion (s)',1,10),numberField('read_timeout_seconds','Timeout lectura (s)',1,30),numberField('evidence_max_bytes','Limite de evidencia (bytes)',1,10485760),{key:'allowed_mime',label:'Tipos MIME',type:'multi',required:true,options:['application/pdf','image/png','image/jpeg'].map(value=>({value,label:value}))}];
+    const fields: Field[]=[{key:'name',label:'Nombre del destino',required:true,max:120},...this.scope(record),{key:'endpoint',label:'Endpoint HTTPS',required:true,max:2048},{key:'isolation_prefix',label:'Prefijo privado aislado',required:true,max:200},{key:'approved_addresses',label:'Direcciones IP aprobadas',type:'textarea',required:true,max:1600,value:(config?.['approved_addresses'] as string[]|undefined)?.join('\n')},{key:'allow_private_endpoint',label:'Endpoint privado aprobado',type:'check'},{key:'private_access_attested',label:'Destino privado confirmado',type:'check'},numberField('connect_timeout_seconds','Timeout conexion (s)',1,10),numberField('read_timeout_seconds','Timeout lectura (s)',1,30),numberField('evidence_max_bytes','Limite de evidencia (bytes)',1,10485760),{key:'allowed_mime',label:'Formatos del destino',type:'multi',required:true,options:this.evidenceCatalog().map(row=>({value:text(row,'media_type'),label:text(row,'label')}))}];
     if(kind==='s3')fields.push({key:'bucket',label:'Bucket',required:true,max:63},{key:'region',label:'Region',required:true,max:64},selectField('address_style','Estilo de direccion',['path','virtual_hosted']),{key:'access_key',label:'Nueva access key',type:'password',required:!record,max:128},{key:'secret_key',label:'Nueva secret key',type:'password',required:!record,max:256},{key:'session_token',label:'Nuevo session token',type:'password',max:16384});
     else fields.push({key:'container',label:'Contenedor',required:true,max:63},{key:'account_name',label:'Cuenta Azure',required:true,max:24},selectField('auth','Autenticacion',['shared_key']),{key:'account_key',label:'Nueva clave de cuenta',type:'password',required:!record,max:512});
     this.open(record?'Editar destino privado':'Crear destino privado',fields.map(field=>({...field,value:field.type==='password'?undefined:field.value??config?.[field.key]??record?.[field.key]})),values=>{

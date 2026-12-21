@@ -89,6 +89,21 @@ class PolicyWrite(Reauthenticated):
     values: PolicyValues
 
 
+class EvidencePolicyWrite(Reauthenticated):
+    allowed_types: Annotated[list[Literal[
+        "pdf", "png", "jpeg", "docx", "xlsx", "pptx", "csv", "txt"]],
+                             Field(min_length=1, max_length=8)]
+    evidence_max_bytes: Annotated[StrictInt, Field(ge=1, le=10485760)]
+    expected_size_version: Annotated[StrictInt, Field(ge=0)]
+
+    @model_validator(mode="after")
+    def unique_types(self):
+        from app.core.evidence import allowed_types
+
+        self.allowed_types = allowed_types(self.allowed_types)
+        return self
+
+
 class FlagWrite(Reauthenticated):
     code: Annotated[str, Field(min_length=1, max_length=40)]
     enabled: StrictBool
@@ -170,8 +185,12 @@ class ObjectConfig(Command):
     read_timeout_seconds: Annotated[StrictInt, Field(ge=1, le=30)]
     evidence_max_bytes: Annotated[StrictInt, Field(ge=1, le=10485760)]
     allowed_mime: Annotated[
-        list[Literal["application/pdf", "image/png", "image/jpeg"]],
-        Field(min_length=1, max_length=3),
+        list[Literal["application/pdf", "image/png", "image/jpeg",
+                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                     "text/csv", "text/plain"]],
+        Field(min_length=1, max_length=8),
     ]
     retention_days: None
     private_access_attested: StrictBool

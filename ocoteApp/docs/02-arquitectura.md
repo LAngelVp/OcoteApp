@@ -1,5 +1,30 @@
 # OCOTE: arquitectura y modelo de datos
 
+### Evidencias0014: Catalogo Y Limites Efectivos (2026-12-21)
+
+[Acta56](03-estado-actual-y-roadmap.md#56-politica-curada-de-evidencias0014-2026-12-21)
+gobierna0014/20261221_0013. Head de codigo20261221_0014; no nueva tabla ni permiso SQL.
+system_settings admite evidence_allowed_types JSONB no vacio/curado/sin duplicados;
+INSERT ON CONFLICT DO NOTHING agrega solo PDF/PNG/JPEG, conservando ajustes existentes.
+CHECK de evidence_files.media_type admite ocho MIME canonicos, con10485760 bytes intacto.
+CHECK de object_storage admite hasta ocho MIME curados; trigger verifica duplicados.
+Resto de restricciones de seguridad/forma, historia y privilegios se preserva.
+
+core.evidence centraliza catalogo, firma/OOXML seguro/UTF-8 y policy_metadata.
+services.evidence conserva contexto/roles/version, obtiene destino activo y valida
+tipos/interseccion/tamano antes de publish/escaneo. GET evidence muestra esa misma
+politica efectiva; metadata ausente o interseccion vacia nunca habilita cargas.
+GET/PUT /admin/evidence-policy solo Administrator; reautenticacion y locks ordenados
+de los dos system_settings preceden version/flush/auditoria atomica. GET settings
+historico sigue mostrando sus cuatro ajustes; no duplica tamano ni politica en proveedores.
+
+Delivery exige catorce revisiones. Comparador conserva normalizacion estricta de indices
+heredados0012 y compara catalogos vivos; preservacion admite exclusivamente la fila
+base nueva version1/updated_byNULL cuando antes no existia. Ninguna otra fila anterior
+puede cambiar. Las migraciones aplicadas y helpers historicos no se editan.
+Ensayo PG1 UUID0013->0014/no-op/restore cifrado preparado y no ejecutado; no inferir
+compatibilidad SQL real de AST, mocks o compilacion Angular.
+
 ### Nucleo0013: Estado De Anulacion Y Proyecciones Activas (2026-12-21)
 
 [Acta53](03-estado-actual-y-roadmap.md#53-anulacion-canonica0013-y-subtareas-propias-2026-12-21)

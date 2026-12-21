@@ -4,7 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import { Api, Page, Row, text, version } from '../core/api';
 import { Editor, EditorAction, Field, options, reason } from '../shared/editor';
 import { Session } from '../core/session';
-import { EvidenceUpload } from './evidence-upload';
+import { EvidenceFormat, EvidenceUpload } from './evidence-upload';
 
 @Injectable({ providedIn: 'root' })
 export class Transition {
@@ -30,14 +30,14 @@ export class Transition {
     let message = 'La tarea "' + text(row, 'title') + '" pasara a "' + text(target, 'name') + '".';
     if (target['requires_evidence']) {
       const path = '/tasks/' + text(row, 'id') + '/evidence';
-      const page = await this.api.get<Page & { uploads_configured: boolean; upload_limit_bytes:number; validation_label?:string }>(path, { limit: '5' });
+      const page = await this.api.get<Page & { uploads_configured: boolean; upload_limit_bytes:number; validation_label?:string; allowed_types?:EvidenceFormat[]; accept?:string }>(path, { limit: '5' });
       const files = page.next_cursor ? [...page.items, ...await this.api.all(path, { cursor: page.next_cursor })] : page.items;
       const selection: Field = { key: 'evidence_ids', label: 'Evidencias adjuntas a la tarea', type: 'multi', required: true, options: options(files, 'original_name'),
         hint: files.length ? 'Archivos previamente adjuntos y verificados de esta tarea.' : 'No hay evidencias adjuntas disponibles para seleccionar.' };
       fields.push(selection);
-      if (page.uploads_configured && this.session.has('tasks:transition') && !row['completed_at']) {
+      if (page.uploads_configured && page.allowed_types?.length && page.accept && this.session.has('tasks:transition') && !row['completed_at']) {
         actions.push({label:'Cargar nueva evidencia',icon:'upload_file',run:async () => {
-          const result = await firstValueFrom(this.dialog.open(EvidenceUpload,{width:'560px',maxWidth:'96vw',data:{task:current,limit:page.upload_limit_bytes,validationLabel:page.validation_label ?? 'Validacion configurada'}}).afterClosed());
+          const result = await firstValueFrom(this.dialog.open(EvidenceUpload,{width:'560px',maxWidth:'96vw',data:{task:current,limit:page.upload_limit_bytes,formats:page.allowed_types,accept:page.accept,validationLabel:page.validation_label ?? 'Validacion configurada'}}).afterClosed());
           if (!result) return;
           const saved = result['evidence'] as Row;
           current = result['task'] as Row;

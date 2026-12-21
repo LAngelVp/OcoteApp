@@ -58,6 +58,23 @@ def build_support(root):
             "SUPPORT_SOURCE_SHA256=" + repr(hashes) + "\n"
         ).body
     )
+    header.body.extend(ast.parse('''
+historical_preserved = preserved
+def preserved(before, after, *, ledger=False):
+    original = before["rows"].get("system_settings", [])
+    current = after["rows"].get("system_settings", [])
+    if not any(json.loads(row)["key"] == "evidence_allowed_types" for row in original):
+        additions = [row for row in current if json.loads(row)["key"] == "evidence_allowed_types"]
+        if additions:
+            record = json.loads(additions[0])
+            if (len(additions) != 1 or record["value"] != ["pdf", "png", "jpeg"]
+                    or record["version"] != 1 or record.get("updated_by") is not None):
+                raise RuntimeError("Unexpected evidence policy initialization")
+            rows = dict(after["rows"])
+            rows["system_settings"] = [row for row in current if row not in additions]
+            after = dict(after, rows=rows)
+    return historical_preserved(before, after, ledger=ledger)
+''').body)
     return (ast.unparse(ast.fix_missing_locations(header)) + "\n").encode("utf-8")
 
 

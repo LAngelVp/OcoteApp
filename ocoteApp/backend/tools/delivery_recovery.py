@@ -401,6 +401,7 @@ def main():
     pg1 = commands.add_parser("pg1")
     pg1.add_argument("--pg-bin", type=Path, required=True)
     pg1.add_argument("--port", type=int, default=5432)
+    pg1.add_argument("--schema-step", choices=["0012-0013", "0013-0014"], default="0013-0014")
     recovery = commands.add_parser("recover")
     recovery.add_argument("--base", type=Path,
                           default=Path(os.environ["LOCALAPPDATA"]) / "OCOTE")
@@ -416,8 +417,11 @@ def main():
             import pytest
 
             test = str(Path(__file__).resolve().parents[1] / "tests/test_delivery_postgres.py")
+            name = ("test_real_0013_to_0014_encrypted_restore"
+                    if arguments.schema_step == "0013-0014"
+                    else "test_real_0012_to_0013_encrypted_restore")
             return pytest.main(["-q", "--tb=short", "-s",
-                                test + "::test_real_0012_to_0013_encrypted_restore"])
+                        test + "::" + name])
         operator = input("Operador responsable: ").strip()
         if not operator or len(operator) > 160:
             reject("OPERATOR_REQUIRED")

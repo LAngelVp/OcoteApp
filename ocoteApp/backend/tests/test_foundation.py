@@ -99,6 +99,7 @@ def test_live_does_not_connect_and_only_authorized_f12_routes(app, client):
         "/api/v1/admin/integrations/{kind}/activation",
         "/api/v1/admin/configuration",
         "/api/v1/admin/security-policy",
+        "/api/v1/admin/evidence-policy",
         "/api/v1/admin/feature-flags",
         "/api/v1/admin/branding",
         "/api/v1/admin/branding/reset",
@@ -161,7 +162,8 @@ def test_ready_requires_monitor_before_database(app, client, token):
 @pytest.mark.parametrize(
     "database,heads,status",
     [
-        ("ocoteAppDatabase", ["20261221_0013"], 200),
+        ("ocoteAppDatabase", ["20261221_0014"], 200),
+        ("ocoteAppDatabase", ["20261221_0013"], 503),
         ("ocoteAppDatabase", ["20261130_0012"], 503),
         ("ocoteAppDatabase", ["20261126_0011"], 503),
         ("ocote_f2_00000000000000000000000000000000", ["20261126_0011"], 503),

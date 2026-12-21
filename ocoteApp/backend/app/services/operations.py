@@ -81,7 +81,8 @@ def history(db, request, user, task, before, event, reason=None, subtask=None, d
 
 def configuration(db):
     settings = {record.key: record.value for record in db.scalars(select(SystemSetting))}
-    if set(settings) != SETTING_KEYS or set(db.scalars(select(HorizonType.code))) != HORIZONS:
+    if (set(settings) - {"evidence_allowed_types"} != SETTING_KEYS
+            or set(db.scalars(select(HorizonType.code))) != HORIZONS):
         raise CommandError(409, "CONFIGURATION_INCOMPLETE")
     if not db.scalar(select(Priority.id).where(Priority.code == "normal", Priority.is_active)):
         raise CommandError(409, "CONFIGURATION_INCOMPLETE")
