@@ -284,8 +284,78 @@ def test_desktop_resource_profile_is_bounded_and_web_is_unchanged(role):
         with portable.desktop_profile({"max_connections": 1000}):
             pytest.fail("unbounded profile")
     values = Settings.channel_defaults({"runtime_channel": "desktop"})
-    assert values["db_pool_size"] == 2 and values["http_concurrency"] == 8
+    assert values["db_pool_size"] == 2 and values["http_concurrency"] == 64
     assert Settings.model_fields["db_pool_recycle"].default == 1800
+
+
+def test_desktop_cold_start_serves_24_concurrent_static_requests_without_503():
+    import asyncio
+    import socket
+    import threading
+
+    import httpx
+    import uvicorn
+
+    from app.core.config import Settings
+
+    ready = threading.Event()
+    active, peak = 0, 0
+    arrivals = None
+    payload = b"synthetic cold-start resource"
+
+    async def app(scope, _receive, send):
+        nonlocal active, peak, arrivals
+        assert scope["type"] == "http"
+        if arrivals is None:
+            arrivals = asyncio.Event()
+        active += 1
+        peak = max(peak, active)
+        if active == 24:
+            arrivals.set()
+        try:
+            await asyncio.wait_for(arrivals.wait(), timeout=5)
+            content_type = (b"text/css" if scope["path"].endswith(".css")
+                            else b"application/javascript")
+            await send({"type": "http.response.start", "status": 200,
+                        "headers": [(b"content-type", content_type),
+                                    (b"cache-control", b"no-store")]})
+            await send({"type": "http.response.body", "body": payload})
+        finally:
+            active -= 1
+
+    class ReadyServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            ready.set()
+
+    concurrency = Settings.channel_defaults({"runtime_channel": "desktop"})["http_concurrency"]
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        server = ReadyServer(uvicorn.Config(app, host="127.0.0.1", port=port,
+            limit_concurrency=concurrency, lifespan="off", access_log=False, log_config=None,
+            timeout_graceful_shutdown=2, timeout_keep_alive=2, proxy_headers=False))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+
+        async def burst():
+            limits = httpx.Limits(max_connections=24, max_keepalive_connections=0)
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False,
+                                         timeout=10, limits=limits) as client:
+                paths = ["/styles-cold.css"] + [f"/chunk-cold-{index}.js" for index in range(23)]
+                return await asyncio.gather(*(client.get(path) for path in paths))
+
+        try:
+            assert ready.wait(5) and server.started
+            responses = asyncio.run(burst())
+            assert len(responses) == 24 and peak == 24
+            assert all(response.status_code == 200 for response in responses)
+            assert all(response.content == payload for response in responses)
+            assert responses[0].headers["content-type"] == "text/css"
+        finally:
+            server.should_exit = True
+            thread.join(10)
+            assert not thread.is_alive()
 
 
 def test_closed_browser_profile_cleanup_is_uuid_scoped_and_requires_no_process(
@@ -690,6 +760,39 @@ def test_desktop_update_failure_receipt_and_safe_retry(
     assert config.read_bytes() == original
     assert (state / "sealed.json").read_bytes() == sealed
     assert credentials == {}
+
+
+def test_delivery_failure_json_keeps_sanitized_comparison_metadata(
+    managed_transition, desktop, monkeypatch, host,
+):
+    import json
+    import subprocess
+
+    from tools import delivery_support
+
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    plan = managed.plan_transition(current, base, config)
+    state.mkdir()
+    marker = b'{"state":"maintenance"}'
+    (state / "maintenance.json").write_bytes(marker)
+    error = delivery_support.load_support().ReleaseFailure("RESTORED_SNAPSHOT_DIFFERS")
+    error.delivery_diagnostic = {"substage": "target_catalog", "comparison_code":
+        "DELIVERY_RESTORED_SNAPSHOT_DIFFERS", "sections": ["indexes"],
+        "indexes": ["uq_file_validator_kind"], "expected_sha256": "a" * 64,
+        "actual_sha256": "b" * 64, "password": "never-log-secret"}
+    result = host.update_failure(error)
+    monkeypatch.setattr(subprocess, "run", lambda command, **_options:
+                        subprocess.CompletedProcess(command, 1, json.dumps(result), "private"))
+    with pytest.raises(managed.DesktopError) as caught:
+        managed.perform_upgrade(plan, {"operator": "synthetic"})
+    assert caught.value.code == "DELIVERY_RESTORED_SNAPSHOT_DIFFERS"
+    receipt, = (base / "desktop-installation").glob("upgrade-*/failure.json")
+    value = json.loads(receipt.read_text())
+    assert value["diagnostic"]["indexes"] == ["uq_file_validator_kind"]
+    assert value["diagnostic"]["substage"] == "target_catalog"
+    assert value["diagnostic"]["actual_sha256"] == "b" * 64
+    assert "never-log-secret" not in receipt.read_text()
+    assert (state / "maintenance.json").read_bytes() == marker
 
 
 def test_desktop_update_stage_is_not_relabelled_inventory(bootstrap, desktop):

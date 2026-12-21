@@ -450,6 +450,11 @@ def perform_upgrade(plan, credentials):
                     value = json.loads(line)
                 except ValueError:
                     continue
+                if (isinstance(value, dict) and value.get("event") == "error"
+                        and value.get("code") == code):
+                    safe = bootstrap.safe_update_details(value.get("diagnostic"))
+                    if safe:
+                        diagnostic["diagnostic"] = safe
                 database = value.get("restore_database") if isinstance(value, dict) else None
                 if (isinstance(database, str) and database.startswith("ocote_f2_restore_")
                         and len(database) == 49
@@ -495,7 +500,7 @@ def pending_reopening(base):
             "candidate_path": config_path, "evidence": evidence, "pending": value}
 
 
-def resume_reopening(plan, operator):
+def resume_reopening(plan, operator, *, before_commit=None):
     import subprocess
 
     from launcher import RuntimeSession, runtime_environment
@@ -544,6 +549,8 @@ def resume_reopening(plan, operator):
     receipt = evidence / "reopen.json"
     if not receipt.is_file():
         raise DesktopError("DESKTOP_RESUME_RECEIPT_MISSING", "Falta el recibo de reapertura.")
+    if before_commit is not None:
+        before_commit()
     pending.rename(evidence / "desktop-update.completed.json")
     bundle = Path(config.local["python_executable"]).parent.parent
     transition = plan_transition(bundle, base, base / "desktop-config.json")

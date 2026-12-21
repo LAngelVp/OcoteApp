@@ -88,7 +88,7 @@ class Settings(EnvironmentSettings):
             values = dict(values)
             values.setdefault("db_pool_size", 2)
             values.setdefault("db_max_overflow", 0)
-            values.setdefault("http_concurrency", 8)
+            values.setdefault("http_concurrency", 64)
         return values
 
     @field_validator("organization_timezone")

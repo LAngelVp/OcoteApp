@@ -236,5 +236,95 @@ def test_clean_setup_and_preserving_upgrade_uuid_only(tmp_path):
         assert reports[-1]["stage"] == "complete"
 
 
+def test_real_0012_to_0013_encrypted_restore(tmp_path):
+    import psycopg
+    from alembic.config import Config
+    from sqlalchemy import create_engine
+
+    from alembic import command
+    from tools import delivery_support, delivery_upgrade
+    from tools.delivery_recovery import PG1_CREDENTIALS, uuid_database
+
+    if not PG1_CREDENTIALS:
+        pytest.fail("Run tools.delivery_recovery pg1 for private password capture; "
+                    "never use CLI DSNs")
+    importlib.import_module("app.main")
+    binaries = Path(PG1_CREDENTIALS["pg_bin"])
+    for name in ("pg_dump.exe", "pg_restore.exe"):
+        assert (binaries / name).is_file()
+    admin = {"host": "127.0.0.1", "hostaddr": "127.0.0.1", "port": PG1_CREDENTIALS["port"],
+             "dbname": "postgres", "user": "postgres",
+             "password": PG1_CREDENTIALS["admin_password"],
+             "sslmode": "disable", "connect_timeout": 5, "options": "-c timezone=UTC"}
+    migration = admin | {"user": "ocote_migrador",
+                         "password": PG1_CREDENTIALS["migrator_password"]}
+    comparator = delivery_support.load_support()
+    with uuid_database(admin) as source_name, uuid_database(admin) as destination_name:
+        assert source_name != destination_name and "ocoteAppDatabase" not in {
+            source_name, destination_name,
+        }
+        def connect_source():
+            return psycopg.connect(**(migration | {"dbname": source_name}))
+
+        engine = create_engine("postgresql+psycopg://", hide_parameters=True,
+                       creator=connect_source)
+        try:
+            with engine.connect() as connection:
+                config = Config(str(Path(__file__).parents[1] / "alembic.ini"))
+                config.set_main_option("script_location",
+                                       str(Path(__file__).parents[1] / "alembic"))
+                config.attributes.update(connection=connection, expected_database=source_name)
+                command.upgrade(config, "20261130_0012")
+        finally:
+            engine.dispose()
+        with psycopg.connect(**(migration | {"dbname": source_name}), autocommit=True) as source:
+            source.execute("INSERT INTO departments(id,code,name) VALUES(%s,%s,%s)",
+                           (uuid4(), "pg1_delivery", "Synthetic encrypted restore regression"))
+            baseline = comparator.snapshot(source)
+            dump = tmp_path / "before.dump"
+            delivery_upgrade.pg_run(binaries / "pg_dump.exe", migration, source_name,
+                                    ["--format=custom", "--file=" + str(dump)])
+            root_key, instance = os.urandom(32), uuid4()
+            encrypted = delivery_upgrade.encrypt_backup(dump, root_key, instance,
+                                                        head="20261130_0012")
+            dump.unlink()
+            with delivery_upgrade.restore_payload(encrypted, root_key, instance) as authenticated:
+                delivery_upgrade.pg_run(binaries / "pg_restore.exe", admin, destination_name,
+                                        ["--exit-on-error", str(authenticated)])
+            assert encrypted.is_file() and not list(tmp_path.glob("*.dump"))
+            with psycopg.connect(**(migration | {"dbname": destination_name}),
+                                 autocommit=True) as restored:
+                assert restored.execute("SELECT version_num FROM alembic_version").fetchall() == [
+                    ("20261130_0012",),
+                ]
+                delivered = comparator.snapshot(restored)
+                delivery_upgrade.compare_release_snapshot(comparator, baseline, delivered,
+                    source, restored, "20261130_0012")
+                assert comparator.security_catalog(source) == comparator.security_catalog(restored)
+                delivery_upgrade.migrate(migration | {"dbname": destination_name})
+                expected = comparator.snapshot(restored)
+                security = comparator.security_catalog(restored)
+                comparator.preserved(baseline, expected)
+                delivery_upgrade.migrate(migration | {"dbname": destination_name})
+                assert comparator.snapshot(restored) == expected
+                assert comparator.security_catalog(restored) == security
+                delivery_upgrade.migrate(migration | {"dbname": source_name})
+                current = comparator.snapshot(source)
+                comparator.preserved(baseline, current)
+                delivery_upgrade.compare_release_snapshot(comparator, expected, current,
+                    restored, source, "20261221_0013")
+                assert comparator.security_catalog(source) == security
+                delivery_upgrade.migrate(migration | {"dbname": source_name})
+                assert comparator.snapshot(source) == current
+                assert comparator.security_catalog(source) == security
+                assert source.execute("SELECT version_num FROM alembic_version").fetchall() == [
+                    ("20261221_0013",),
+                ]
+                assert source.execute("SELECT count(*) FROM departments").fetchone() == (1,)
+                assert not source.execute(
+                    "SELECT has_table_privilege('ocote_runtime','tasks','DELETE')",
+                ).fetchone()[0]
+
+
 if __name__ == "__main__":
     raise SystemExit(packaged_rehearsal())

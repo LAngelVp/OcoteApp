@@ -1,5 +1,62 @@
 # OCOTE: paquetizacion, instalacion y actualizaciones
 
+## 23. Comparador0013 Y Recuperacion Verificada (2026-12-21)
+
+[Acta54](03-estado-actual-y-roadmap.md#54-comparador0013-y-recuperacion-verificada-rc28-2026-12-21)
+registra defecto/regresiones y limites. Normalizacion estricta de los dos indices0012
+aplica a descendientes por ascendencia Alembic; forma/catalogo/tabla de verdad y resto
+del snapshot siguen estrictos. Diagnostico DELIVERY_* conserva subetapa/secciones/
+indices/hashes, nunca SQL, datos o secretos. No cambiar revisiones ya aplicadas.
+
+Antes de empaquetar cualquier nuevo salto de esquema, PG1 real de extremo a extremo
+debe aprobar contra PostgreSQL18.4 y UUID aisladas. PG0/mocks/no-op simulado no lo
+sustituyen. Desde raiz en Git Bash, con el PostgreSQL de desarrollo ya iniciado y
+roles existentes (el comando no inicia el cluster ni cambia privilegios):
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=1 PYTHONPATH=backend backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery pg1 --pg-bin database/postgres/bin --port 5432
+```
+
+Captura postgres y ocote_migrador sin eco; GetPassWarning bloquea si no hay captura
+segura. Crea dos UUID propias, prepara0012/datos sinteticos, dump AES-GCM, descifrado
+autenticado, pg_restore administrador solo en UUID, migracion0013/no-op y comparador
+real de ambos catalogos/seguridad. finally intenta limpiar todas las UUID propias
+con OID/owner/sesiones verificados, sin FORCE. Nunca migra ocoteAppDatabase.
+
+Recuperacion especifica de rc28, solo tras PG1 aprobada y decision del operador:
+
+Cerrar OCOTE Desktop y detener por cuenta del operador el PostgreSQL de desarrollo
+antes de recuperar: ambos perfiles usan5432. El recuperador exige el puerto libre,
+no detiene procesos preexistentes ni confunde el cluster de desarrollo con el propio.
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=0 PYTHONPATH=backend backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery recover --base "$LOCALAPPDATA/OCOTE"
+```
+
+1. Verifica pendiente rc28/intento exacto, firma/ancla/manifiesto/root y backup original;
+  respalda archivos y hashes bajo desktop-installation/recovery-UUID antes de iniciar PG.
+2. Captura postgres/migrador con getpass, runtime desde DPAPI o getpass. Solo admite
+  PG propio inicialmente detenido, nunca PID ajeno/borrado de PID. Confirma directorio
+  real/instancia/head0013/request/version/estado en REPEATABLE READ READ ONLY.
+3. Restaura before.dump.enc autenticado en una UUID nueva, verifica fuente0012,
+  preservacion, migra0013 y exige no-op. Nunca restaura sobre el origen.
+4. Compara datos originales/catalogo/triggers/ACL/politicas/boveda/raiz con origen;
+  solo descuenta la release d963a21d-2bce-4d1a-9b29-37c6008d7590 del ledger esperado.
+5. Locks/sin escritores/revalidacion/no-op preceden CAS version1/validation/running
+  del mismo intento. No INSERT ni nueva release; fallo no retira mantenimiento.
+6. Genera complete.json HMAC ligado al ZIP rc28 original, backup, instancia/release/
+  request y mantenimiento. Nunca sobrescribe un complete diferente ni el failure original.
+7. Usa resume_reopening/reopen TLS estricto y cierre cooperativo; detiene PG propio
+  antes de cerrar el pendiente y confirmar commit_transition/binding rc28. Limpia UUID
+  y garantiza intento de stop en finally. Fallo conserva/reconstituye cercado y evidencia.
+
+No reemplazar archivos instalados por el checkout, instalar otra version, borrar marcas,
+repetir upgrade() ni conceder privilegios. Herramienta externa no altera ZIP/proof/firma.
+La evidencia nueva registra fallos sin sobrescribir la carpeta upgrade original. Si
+existen recibos parciales de reapertura incompatibles o no puede acreditarse cierre,
+bloquea para diagnostico; no promete reintento automatico ni rollback de datos.
+Esta pasada solo implementa/valida offline: PG1 y recuperacion quedan para el operador.
+
 ## 22. Oleadas De Endurecimiento rc27 (2026-12-07)
 
 [Acta50](03-estado-actual-y-roadmap.md#50-oleadas-p0-p1-p2-para-rc27-2026-12-07)

@@ -22,6 +22,33 @@ WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL"} | {
 }
 
 
+def safe_update_details(value):
+    if not isinstance(value, dict):
+        return {}
+    result = {}
+    for name in ("substage", "comparison_code"):
+        token = value.get(name)
+        if (isinstance(token, str) and 1 <= len(token) <= 100 and token.isascii()
+                and all(character.isalnum() or character == "_" for character in token)):
+            result[name] = token
+    for name in ("expected_sha256", "actual_sha256"):
+        digest_value = value.get(name)
+        if (isinstance(digest_value, str) and len(digest_value) == 64
+                and all(character in "0123456789abcdef" for character in digest_value)):
+            result[name] = digest_value
+    sections = value.get("sections", [])
+    if isinstance(sections, list):
+        result["sections"] = sorted(set(sections) & {
+            "tables", "rows", "columns", "constraints", "indexes", "functions", "triggers",
+        }) if all(isinstance(item, str) for item in sections) else []
+    indexes = value.get("indexes", [])
+    if isinstance(indexes, list):
+        result["indexes"] = sorted({item for item in indexes[:100] if isinstance(item, str)
+            and 1 <= len(item) <= 63 and item.isascii()
+            and all(character.isalnum() or character == "_" for character in item)})
+    return result
+
+
 @contextmanager
 def cancellable_inventory(event):
     token = _cancellation.set(event)

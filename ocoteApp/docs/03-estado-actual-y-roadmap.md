@@ -1,5 +1,77 @@
 # OCOTE: estado actual y roadmap
 
+## 55. Rafagas Estaticas En Arranque Desktop (2026-12-21)
+
+El titular autoriza correccion del limite HTTP y regresion PG0; no modificar
+instalacion bajo LOCALAPPDATA/protegidos ni commit. Perfil Desktop fijaba
+http_concurrency=8 en Settings.channel_defaults y el host usaba fallback8; Uvicorn
+rechazaba rafagas frias de chunks con503 antes de login. Ambos valores pasan a64,
+manteniendo techo acotado, pool SQL2/overflow0 y timeouts. Web conserva su default64;
+backlog no se configura explicitamente, conserva el valor de Uvicorn.
+
+Regresion test_desktop_cold_start_serves_24_concurrent_static_requests_without_503:
+Uvicorn real en loopback/puerto efimero,24 conexiones HTTP sin keep-alive/caché y
+barrera que acredita24 solicitudes simultaneas; CSS/JS responden200 y contenido
+esperado, cierre cooperativo verificado. No SQL ni lectura de instalacion real;
+no equivale a ensayo navegable completo ni carga productiva TLS.
+
+Gates: Ruff backend/desktop/packaging limpio, PG0 Desktop/delivery307 aprobadas/2
+omitidas/2 advertencias/160.36s y git diff --check aprobado. Protegidos, estado del
+operador y archivos instalados rc28 sin cambios; no nuevo paquete ni commit.
+
+## 54. Comparador0013 Y Recuperacion Verificada rc28 (2026-12-21)
+
+El titular autoriza correccion, regresiones offline y comandos futuros; no ejecucion
+PG1 ni recuperacion sobre su instalacion en esta pasada.0001-0013/scripts/logos/locks
+intactos, sin ampliar privilegios de runtime/migrador ni commit. Acta53 y anteriores
+conservan sus resultados; aprobar PG0 no homologa el salto SQL ni cierra el intento.
+
+Defecto demostrado en memoria: compare_release_snapshot aplicaba equivalencia estricta
+de uq_active_file_validator/uq_file_validator_kind solo a0012;0013 heredaba esos indices
+pero omitia la normalizacion. Casts equivalentes aceptados con0012 fallaban con0013
+como RESTORED_SNAPSHOT_DIFFERS, ocultado por el host como DESKTOP_UPDATE_FAILED.
+rc28 coincidia con el checkout/manifiesto y el backup cifrado con su hash. No se
+recupero el catalogo literal del restore ya eliminado: atribucion historica exacta
+pendiente del nuevo ensayo real; clúster detenido/no iniciado en el diagnostico.
+
+La regla ahora sigue ascendencia Alembic desde0012 y mantiene presencia, forma,
+propiedades y tabla de verdad; ninguna diferencia arbitraria se ignora. Fallos pasan
+a DELIVERY_* con subetapa/secciones/indices y hashes, sin datos/SQL/secretos; host y
+failure.json filtran metadata. El recibo original del operador nunca se sobrescribe.
+
+PG1 nuevo en test_delivery_postgres.py::test_real_0012_to_0013_encrypted_restore:
+dos UUID, PG18.4, datos sinteticos validos, dump cifrado/descifrado autenticado/restore
+real,0012->0013/no-op en ambos destinos y comparacion de catalogos vivos/seguridad.
+Siempre intenta limpieza con identidad/owner/sesiones, sin FORCE ni ocoteAppDatabase.
+Requiere captura getpass desde tools.delivery_recovery pg1; no usa DSN/secretos en CLI
+o entorno. Obligatorio antes de empaquetar nuevos saltos de esquema; aqui omitido.
+
+Recuperador tools.delivery_recovery recover externo al payload firmado: solo intento
+d963a21d-2bce-4d1a-9b29-37c6008d7590/upgrade-aa8cee4fe36443c7a079c591d1491796/rc28.
+Respalda evidencia/estado/config/marcadores con hashes bajo recovery-UUID; exige
+artefacto/manifiesto/ancla/raiz originales. Inicia solo PG propio detenido, confirma
+instancia/head/ledger en READ ONLY y restaura backup en UUID nueva. Compara datos
+historicos/catalogo/triggers/ACL/politicas/boveda/raiz, descontando solo su propia fila
+del ledger. Locks/sin escritores/no-op y CAS de version1 cierran el mismo intento;
+recibo HMAC liga rc28/backup/instancia/request/mantenimiento. Resume reapertura TLS
+existente/STOP y PG propio detenido antes del binding, limpia UUID. Fallo conserva o repone
+mantenimiento/pendiente y escribe diagnostico en recovery-UUID, no borra evidencia.
+CAS ya completado puede revalidarse sin otra transicion; un estado parcial posterior
+de reapertura no compatible bloquea para nueva revision, nunca se resetea para fingir cierre.
+
+Captura silenciosa: postgres/migrador con getpass; runtime desde bootstrap.dpapi o
+getpass si falta. Credenciales solo memoria/entorno privado acotado de pg_dump/restore,
+limpiadas al terminar. No instalar otro payload, repetir upgrade() ni editar0013.
+Procedimiento/comandos en [entrega23](05-paquetizacion-instalacion-y-actualizaciones.md#23-comparador0013-y-recuperacion-verificada-2026-12-21).
+Gates offline finales: Ruff backend/desktop/packaging limpio, pip check sin requisitos
+rotos; suites afectadas360 aprobadas/4 omitidas/2 advertencias/158.14s.17 pruebas del
+recuperador/comparador pasan con dobles; PG1 nueva omitida, no ejecutada.24 protegidos
+incluidas trece migraciones/scripts/logos/locks coinciden con HEAD por hash de contenido.
+Documentos H1/enlaces/anclas/contratos historicos y git diff --check aprobados;
+ambos subcomandos --help verificados sin operacion. PG1 y recuperacion no ejecutadas.
+Nueva comparacion READ ONLY se ejecuta fuera de la transaccion de escritura CAS;
+locks se mantienen hasta finalizar validacion, evitando subtransacciones incompatibles.
+
 ## 53. Anulacion Canonica0013 Y Subtareas Propias (2026-12-21)
 
 El titular autoriza migracion aditiva0013, baja logica del nucleo, departamento de

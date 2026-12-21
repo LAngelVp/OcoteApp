@@ -441,7 +441,7 @@ def run(config, check_running=False, allow_maintenance=False, *, cache_directory
 
     def serve(app, **options):
         options["limit_concurrency"] = getattr(
-            getattr(getattr(app, "state", None), "settings", None), "http_concurrency", 8,
+            getattr(getattr(app, "state", None), "settings", None), "http_concurrency", 64,
         )
         options.update(timeout_graceful_shutdown=2, timeout_keep_alive=2)
         server = uvicorn.Server(uvicorn.Config(app, **options))
@@ -613,6 +613,8 @@ def update_from_stdin(config, evidence, reopening=False, *, validate_only=False)
 def update_failure(error, *, reopening=False):
     code = "DESKTOP_UPDATE_FAILED"
     candidate = getattr(error, "code", None)
+    if isinstance(candidate, str) and candidate.startswith("RESTORED_"):
+        candidate = "DELIVERY_" + candidate
     if (isinstance(candidate, str) and len(candidate) <= 80 and candidate.isascii()
             and candidate.startswith(("DESKTOP_", "DELIVERY_", "SETUP_", "POSTGRES_"))
             and all(character == "_" or "A" <= character <= "Z" for character in candidate)):
@@ -641,6 +643,11 @@ def update_failure(error, *, reopening=False):
             code = "DESKTOP_REOPEN_TLS_REJECTED"
     result = {"event": "error", "code": code,
               "stage": "DESKTOP_REOPEN" if reopening else "DESKTOP_UPGRADE"}
+    details = importlib.import_module("bootstrap").safe_update_details(
+        getattr(error, "delivery_diagnostic", None),
+    )
+    if details:
+        result["diagnostic"] = details
     database = getattr(error, "restore_database", None)
     if (isinstance(database, str) and database.startswith("ocote_f2_restore_")
             and len(database) == 49 and all(char in "0123456789abcdef" for char in database[17:])):

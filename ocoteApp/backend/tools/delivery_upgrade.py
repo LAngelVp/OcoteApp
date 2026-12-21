@@ -238,8 +238,48 @@ def pg_run(executable, options, database, extra):
         raise CommandError(503, code)
 
 
+def file_validator_revision(head):
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    directory = ScriptDirectory.from_config(config)
+    revision = directory.get_revision(head)
+    while revision is not None:
+        if revision.revision == "20261130_0012":
+            return True
+        if isinstance(revision.down_revision, tuple):
+            raise CommandError(409, "DELIVERY_TARGET_UNSUPPORTED")
+        revision = (directory.get_revision(revision.down_revision)
+                if revision.down_revision else None)
+    return False
+
+
 def compare_release_snapshot(comparator, before, recovered, source, destination, head):
-    if head != "20261130_0012":
+    try:
+        return compare_release_catalog(comparator, before, recovered, source, destination, head)
+    except Exception as error:
+        code = getattr(error, "code", "SNAPSHOT_COMPARE_FAILED")
+        if not isinstance(code, str) or not re.fullmatch(r"[A-Z][A-Z_]{1,79}", code):
+            code = "SNAPSHOT_COMPARE_FAILED"
+        if not code.startswith("DELIVERY_"):
+            code = "DELIVERY_" + code
+        failure = error if isinstance(error, CommandError) else CommandError(409, code)
+        affected = sorted(name for name in set(dict(before.get("indexes", [])))
+                          | set(dict(recovered.get("indexes", [])))
+                          if dict(before.get("indexes", [])).get(name)
+                          != dict(recovered.get("indexes", [])).get(name))
+        failure.delivery_diagnostic = {
+            "substage": "schema_snapshot_comparison",
+            "comparison_code": code,
+            "sections": sorted(key for key in before if before[key] != recovered.get(key)),
+            "indexes": [name for name in affected if re.fullmatch(r"[a-z][a-z0-9_]{0,62}", name)],
+            "expected_sha256": sha(canonical(before)),
+            "actual_sha256": sha(canonical(recovered)),
+        }
+        raise failure from None
+
+
+def compare_release_catalog(comparator, before, recovered, source, destination, head):
+    if not file_validator_revision(head):
         return comparator.compare_restored(before, recovered, source, destination)
     validators = {
         "uq_active_file_validator": ("clamav", "windows_defender", "structural_only"),
@@ -431,7 +471,14 @@ def upgrade(
                             "restored_sha256": sha(canonical(recovered)),
                             "exception_type": type(error).__name__,
                         }))
-                        raise CommandError(409, "DELIVERY_RESTORED_SNAPSHOT_DIFFERS") from None
+                        failure = error if isinstance(error, CommandError) else CommandError(
+                            409, "DELIVERY_RESTORED_SNAPSHOT_DIFFERS",
+                        )
+                        details = getattr(error, "delivery_diagnostic", {})
+                        failure.delivery_diagnostic = {
+                            **details, "substage": "before_restore_comparison",
+                        }
+                        raise failure from None
                     verify_vault(destination, root, instance)
                     if comparator.security_catalog(destination) != security:
                         raise CommandError(409, "DELIVERY_RESTORED_SECURITY_DIFFERS")
@@ -497,8 +544,12 @@ def upgrade(
             comparator.preserved(original, first, ledger=True)
             with psycopg.connect(**(migration | {"dbname": restore_database}),
                                  autocommit=True) as destination:
-                compare_release_snapshot(comparator, expected_target | {"rows": first["rows"]},
-                                         first, destination, source, HEAD)
+                try:
+                    compare_release_snapshot(comparator, expected_target | {"rows": first["rows"]},
+                                             first, destination, source, HEAD)
+                except CommandError as error:
+                    error.delivery_diagnostic["substage"] = "target_catalog_comparison"
+                    raise
             if comparator.security_catalog(source) != expected_security:
                 raise CommandError(409, "DELIVERY_TARGET_SECURITY_DIFFERS")
             migrate(migration)
