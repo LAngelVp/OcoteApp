@@ -1,5 +1,37 @@
 # OCOTE: paquetizacion, instalacion y actualizaciones
 
+## 25. Catalogo21 Y Puerta De Entrega0015 (2026-12-21)
+
+[Acta57](03-estado-actual-y-roadmap.md#57-catalogo-ampliado-de-evidencias0015-2026-12-21)
+registra decision21/0015, conservando0014 ya versionada de174a2. No alterar payload
+rc30, evidencia firmada ni migraciones0001-0014. Nuevo paquete requiere15 revisiones
+y ensayo PG1 real0014->0015, no basta PG0 ni compilacion Angular.
+
+La politica vigente contiene21 tipos curados y categorias; tipos base pdf/png/jpeg
+y limites globales/proveedor no se regeneran. Nuevos formatos solo se habilitan por
+Administrador con reautenticacion/motivo/versiones/auditoria. Defender/ClamAV o modo
+StructuralOnly auditado siguen obligatorios, sin fallback ante error. Archivos
+documentales siempre se descargan como attachment/nosniff, nunca HTML en OCOTE.
+
+Validacion: firmas/Pillow acotadas para WebP/GIF/TIFF; ZIP seguro+mimetype/body/
+manifiesto para ODF sin Basic/Scripts/referencias activas; UTF-8 sin NUL para texto,
+JSON sintactico, XML sin DTD/XXE, RTF basico sin objetos. YAML no se interpreta ni
+adquiere permisos de ejecutar etiquetas. No nuevo pin, libreria ni privilegio SQL.
+
+Desde raiz Git Bash con PostgreSQL18.4 de desarrollo ya activo y roles existentes:
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=1 PYTHONPATH=backend backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery pg1 --schema-step 0014-0015 --pg-bin database/postgres/bin --port 5432
+```
+
+Captura postgres/migrador sin eco; prepara dos UUID, fuente0014/datos validos, dump
+cifrado/descifrado autenticado/restore/migracion0015/no-op en ambos destinos, catalogos
+vivos/ACL/seguridad y preservacion. Limpia UUID propias en finally, nunca ocoteAppDatabase.
+No se ejecuta este ensayo en la implementacion actual. El default del comando pg1
+ahora selecciona0014-0015; los ensayos historicos requieren --schema-step explicito.
+Solo tras aprobarlo procede nuevo build firmado y actualizacion con protocolo vigente;
+no reusar el recuperador historico rc28 como actualizador generico ni reescribir0014.
+
 ## 24. Politica De Evidencias0014 Y Puerta PG1 (2026-12-21)
 
 [Acta56](03-estado-actual-y-roadmap.md#56-politica-curada-de-evidencias0014-2026-12-21)

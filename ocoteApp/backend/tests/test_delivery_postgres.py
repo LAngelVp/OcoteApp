@@ -244,6 +244,10 @@ def test_real_0013_to_0014_encrypted_restore(tmp_path):
     schema_restore_rehearsal(tmp_path, "20261221_0013", "20261221_0014")
 
 
+def test_real_0014_to_0015_encrypted_restore(tmp_path):
+    schema_restore_rehearsal(tmp_path, "20261221_0014", "20261221_0015")
+
+
 def schema_restore_rehearsal(tmp_path, source_head, target_head):
     import psycopg
     from alembic.config import Config
@@ -333,7 +337,7 @@ def schema_restore_rehearsal(tmp_path, source_head, target_head):
                 assert source.execute("SELECT count(*) FROM departments").fetchone() == (1,)
                 assert source.execute("SELECT value FROM system_settings WHERE key=%s",
                                       ("evidence_max_bytes",)).fetchone() == (4096,)
-                if target_head == "20261221_0014":
+                if target_head in {"20261221_0014", "20261221_0015"}:
                     assert source.execute("SELECT value FROM system_settings WHERE key=%s",
                         ("evidence_allowed_types",)).fetchone() == (["pdf", "png", "jpeg"],)
                 assert not source.execute(

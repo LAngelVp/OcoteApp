@@ -1,5 +1,41 @@
 # OCOTE: estado actual y roadmap
 
+## 57. Catalogo Ampliado De Evidencias0015 (2026-12-21)
+
+Decision del titular tras lectura: la lista suma21 codigos, no20; confirma conservar
+los21. Git prueba0014 ya versionada en de174a2/arbol inicialmente limpio; el titular
+elige0015 y conservar0014 inmutable. No se edita0001-0014/scripts/logos/locks, no deps
+nuevas/SQL/PG1 real/LOCALAPPDATA/commit ni alteracion de rc30/instalacion.
+
+CATALOG/API/CHECK ampliados a21: ocho anteriores + WebP/GIF/TIFF, ODT/ODS/ODP,
+MD/RTF/LOG/TSV/JSON/YAML/XML. Base pdf/png/jpeg, limite10 MiB y politicas existentes
+intactos. Categorias en politica y S3/Azure; metadata/accept y MIME Windows canonico
+dinamicos. Imagenes Pillow acotadas, ODF ZIP seguro/mimetype/body/manifiesto sin
+macros/scripts (incluidos payloads renombrados), texto UTF-8 sin NUL, JSON valido,
+XML sin XXE/DTD y RTF basico sin objetos activos. YAML no se interpreta. Descargas
+local/remota attachment/nosniff explicitos, sin renderizar Markdown/XML/JSON en HTML.
+
+0015 solo amplia CHECK, sin INSERT/UPDATE/DELETE/GRANT, downgrade bloqueado. Head15
+y quince revisiones; ensayo PG1 UUID0014->0015 preparado con getpass, no ejecutado.
+No afirmar ausencia de falsos positivos PostgreSQL de los nuevos CHECK por mocks;
+ensayo real obligatorio antes de paquete/actualizacion autorizados.
+
+Focales174 backend y14 Angular aprobadas. Gates finales: Ruff backend/desktop/packaging
+y pip check aprobados; PG0 afectado584 aprobadas/10 omitidas/2 advertencias/210.57s.
+Angular completo312/312/14.376s; Architect production success=true/453.44kB/60 archivos/
+22.050s, sin rebajar presupuestos. Las advertencias PG0 son de Starlette/httpx y del
+manifest duplicado intencional en prueba negativa de firma; no nuevos avisos de Ruff.
+25 protegidos incluidas0001-0014 coinciden con HEAD por hash de contenido; unica head
+0015/quince revisiones/un paso0014->0015/no-op0015 verificados sin ejecutar upgrade.
+Cuatro documentos/H1/seis enlaces-anclas/secciones historicas y git diff --check
+aprobados. Actas previas y referencia de catalogo8 en0014 son historicas, no se
+reescriben para aparentar entrega21 anterior. Sin PG1 real ni migracion aplicada,
+nuevo paquete, cambios de instalacion/LOCALAPPDATA o commit por esta pasada.
+
+Contratos: [SDD](01-spec-driven-development.md#catalogo-ampliado-de-evidencias0015-2026-12-21),
+[arquitectura](02-arquitectura.md#catalogo0015-y-validacion-de-documentos-2026-12-21)
+y [entrega25](05-paquetizacion-instalacion-y-actualizaciones.md#25-catalogo21-y-puerta-de-entrega0015-2026-12-21).
+
 ## 56. Politica Curada De Evidencias0014 (2026-12-21)
 
 El titular autoriza0014/Fase2 tras parada de analisis: system_settings.key y

@@ -16,6 +16,23 @@ const txt:EvidenceFormat={code:'txt',label:'Texto UTF-8',media_type:'text/plain'
 const task:Row={id:'task',version:7,completed_at:null};
 
 describe('Evidence policy and dynamic upload metadata',()=>{
+  it('presents all 21 curated codes grouped in policy and destination options',()=>{
+    let data!:EditData;
+    const dialog={open:(_component:unknown,options:{data:EditData})=>{data=options.data;return {afterClosed:()=>of(false)};}};
+    TestBed.configureTestingModule({providers:[{provide:Api,useValue:{}},{provide:MatDialog,useValue:dialog},{provide:Configuration,useValue:{logo:signal(null),reload:async()=>{}}}]});
+    const codes=['pdf','png','jpeg','docx','xlsx','pptx','csv','txt','webp','gif','tiff','odt','ods','odp','md','rtf','log','tsv','json','yaml','xml'];
+    const catalog=codes.map(code=>({code,label:code.toUpperCase(),media_type:'application/'+code,extensions:['.'+code],category:['png','jpeg','webp','gif','tiff'].includes(code)?'Imagenes':'Documentacion'}));
+    const fixture=TestBed.createComponent(EnterprisePage);
+    fixture.componentInstance.data.set({evidence_policy:{catalog,allowed_types:['pdf'],evidence_max_bytes:1024,version:1,size_version:1}});
+    fixture.componentInstance.evidencePolicy();
+    const selected=data.fields.find(field=>field.key==='allowed_types')!.options!;
+    expect(selected.length).toBe(21);expect(new Set(selected.map(option=>option.value)).size).toBe(21);
+    expect(selected.find(option=>option.value==='webp')!.label).toContain('Imagenes:');
+    expect(data.validate?.({allowed_types:[]})).toContain('al menos');
+    fixture.componentInstance.provider('s3');
+    expect(data.fields.find(field=>field.key==='allowed_mime')!.options!.length).toBe(21);
+    fixture.destroy();
+  });
   it('configures curated types and the shared byte limit with reauthentication and two versions',async()=>{
     let data!:EditData;
     const api={command:jasmine.createSpy('command').and.resolveTo({})};

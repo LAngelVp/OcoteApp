@@ -1,5 +1,30 @@
 # OCOTE: arquitectura y modelo de datos
 
+### Catalogo0015 Y Validacion De Documentos (2026-12-21)
+
+[Acta57](03-estado-actual-y-roadmap.md#57-catalogo-ampliado-de-evidencias0015-2026-12-21)
+gobierna nueva head20261221_0015/0014, que permanece inmutable. Sin tablas/columnas,
+GRANT ni cambios a filas existentes: CHECK de system_settings/evidence_files/
+object_storage admite21 codigos/MIME, no vacios y sin duplicados por guardas0014.
+Techo10485760 y base pdf/png/jpeg intactos. Entrega exige quince revisiones.
+
+core.evidence centraliza CATALOG/GROUPS, MIME canonico y guardas validate_zip_entries
+reutilizadas por OOXML/ODF. Pillow ya fijado13.0.0 verifica imagenes con limites
+por dimension/cuadro/total. Datos de texto se validan UTF-8; JSON con parser estandar,
+XML con defusedxml sin DTD, RTF con controles basicos/no objetos activos; YAML no
+se interpreta. ODF exige mimetype/manifiesto/content/body y no scripts/macros.
+Proveedor activo sigue escaneando publish; fail-closed de storage/antivirus intacto.
+
+Politica administrativa y ObjectConfig comparten21 opciones unicas; lectura agrega
+category para presentacion ordenada sin ampliar permisos. Metadata efectiva e
+interseccion/tamano siguen centralizadas. Descarga Response/FileResponse conserva
+Content-Disposition attachment y explicita X-Content-Type-Options nosniff.
+No HTML ni SVG en catalogo y ninguna renderizacion de evidencia documental en SPA.
+
+PG1 opt-in0014->0015 reutiliza dump cifrado/restore UUID/no-op/catalogos vivos/ACL/
+seguridad/preservacion y limpieza; preparado/no ejecutado. Esquema real pendiente
+de ese ensayo antes de empaquetar, sin reescribir0014 ni el payload rc30 firmado.
+
 ### Evidencias0014: Catalogo Y Limites Efectivos (2026-12-21)
 
 [Acta56](03-estado-actual-y-roadmap.md#56-politica-curada-de-evidencias0014-2026-12-21)

@@ -474,14 +474,16 @@ def preview_calendar(db, actor, department_id, start, days, mode):
 
 
 def evidence_policy(db):
-    from app.core.evidence import CATALOG
+    from app.core.evidence import CATALOG, GROUPS
 
     records = {row.key: row for row in db.scalars(select(SystemSetting).where(
         SystemSetting.key.in_(["evidence_allowed_types", "evidence_max_bytes"]),
     ))}
     selected, maximum = records.get("evidence_allowed_types"), records.get("evidence_max_bytes")
+    categories = {code: group for group, codes in GROUPS.items() for code in codes}
     return {"catalog": [{"code": code, "label": label, "media_type": mime,
-                         "extensions": list(extensions)}
+                         "extensions": list(extensions),
+                         "category": categories[code]}
                         for code, (label, mime, extensions) in CATALOG.items()],
             "allowed_types": selected.value if selected else None,
             "evidence_max_bytes": maximum.value if maximum else None,

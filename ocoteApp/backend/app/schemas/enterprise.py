@@ -91,8 +91,9 @@ class PolicyWrite(Reauthenticated):
 
 class EvidencePolicyWrite(Reauthenticated):
     allowed_types: Annotated[list[Literal[
-        "pdf", "png", "jpeg", "docx", "xlsx", "pptx", "csv", "txt"]],
-                             Field(min_length=1, max_length=8)]
+        "pdf", "png", "jpeg", "docx", "xlsx", "pptx", "csv", "txt", "webp", "gif", "tiff",
+        "odt", "ods", "odp", "md", "rtf", "log", "tsv", "json", "yaml", "xml"]],
+                             Field(min_length=1, max_length=21)]
     evidence_max_bytes: Annotated[StrictInt, Field(ge=1, le=10485760)]
     expected_size_version: Annotated[StrictInt, Field(ge=0)]
 
@@ -189,8 +190,13 @@ class ObjectConfig(Command):
                      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                     "text/csv", "text/plain"]],
-        Field(min_length=1, max_length=8),
+                     "text/csv", "text/plain", "image/webp", "image/gif", "image/tiff",
+                     "application/vnd.oasis.opendocument.text",
+                     "application/vnd.oasis.opendocument.spreadsheet",
+                     "application/vnd.oasis.opendocument.presentation", "text/markdown",
+                     "application/rtf", "text/x-log", "text/tab-separated-values",
+                     "application/json", "application/yaml", "application/xml"]],
+        Field(min_length=1, max_length=21),
     ]
     retention_days: None
     private_access_attested: StrictBool

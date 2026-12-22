@@ -282,11 +282,12 @@ def download(identity: UUID, request: Request, user: CurrentUser, db: Database):
         return Response(
             path, media_type=record.media_type,
             headers={"Content-Disposition": "attachment; filename*=UTF-8''" +
-                     quote(record.original_name, safe="")},
+                     quote(record.original_name, safe=""), "X-Content-Type-Options": "nosniff"},
         )
     return FileResponse(
         path,
         media_type=record.media_type,
         filename=record.original_name,
         content_disposition_type="attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
     )

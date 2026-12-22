@@ -1,16 +1,19 @@
 import csv
 import hashlib
 import io
+import json
 import os
 import socket
 import struct
 import subprocess
+import warnings
 import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 from uuid import UUID, uuid4
 
 from defusedxml.ElementTree import fromstring
+from PIL import Image
 from pydantic import Field
 
 from app.core.config import BACKEND_DIR, EnvironmentSettings
@@ -31,6 +34,30 @@ CATALOG = {
              (".pptx",)),
     "csv": ("CSV", "text/csv", (".csv",)),
     "txt": ("Texto UTF-8", "text/plain", (".txt",)),
+    "webp": ("WebP", "image/webp", (".webp",)),
+    "gif": ("GIF", "image/gif", (".gif",)),
+    "tiff": ("TIFF", "image/tiff", (".tif", ".tiff")),
+    "odt": ("Texto OpenDocument sin macros", "application/vnd.oasis.opendocument.text", (".odt",)),
+        "ods": ("Hoja OpenDocument sin macros",
+            "application/vnd.oasis.opendocument.spreadsheet", (".ods",)),
+    "odp": ("Presentacion OpenDocument sin macros",
+            "application/vnd.oasis.opendocument.presentation", (".odp",)),
+    "md": ("Markdown", "text/markdown", (".md",)),
+    "rtf": ("RTF", "application/rtf", (".rtf",)),
+    "log": ("Registro UTF-8", "text/x-log", (".log",)),
+    "tsv": ("TSV", "text/tab-separated-values", (".tsv",)),
+    "json": ("JSON", "application/json", (".json",)),
+    "yaml": ("YAML", "application/yaml", (".yaml", ".yml")),
+    "xml": ("XML", "application/xml", (".xml",)),
+}
+ODF = {"odt": "text", "ods": "spreadsheet", "odp": "presentation"}
+TEXT_TYPES = {"txt", "csv", "md", "rtf", "log", "tsv", "json", "yaml", "xml"}
+IMAGE_TYPES = {"webp": "WEBP", "gif": "GIF", "tiff": "TIFF"}
+GROUPS = {
+    "Imagenes": {"png", "jpeg", "webp", "gif", "tiff"},
+    "Ofimatica sin macros": {"docx", "xlsx", "pptx", "odt", "ods", "odp"},
+    "Documentacion": {"pdf", "txt", "md", "rtf", "log"},
+    "Datos": {"csv", "tsv", "json", "yaml", "xml"},
 }
 TYPES = {mime: set(extensions) for _label, mime, extensions in CATALOG.values()}
 OOXML = {
@@ -69,38 +96,45 @@ def policy_metadata(settings, storage=None):
             "accept": ",".join(extensions), "upload_limit_bytes": min(maximum, MAX_BYTES)}
 
 
+def validate_zip_entries(archive):
+    entries = archive.infolist()
+    if (not 1 <= len(entries) <= 1024
+            or sum(entry.file_size for entry in entries) > 64 * 1024**2):
+        raise ValueError("Office expansion limit")
+    names = set()
+    for entry in entries:
+        name, parts = entry.filename, PurePosixPath(entry.filename).parts
+        if (not name or "\\" in name or ":" in name or name.startswith("/")
+                or any(part in {".", ".."} for part in name.split("/"))
+                or any(ord(character) < 32 for character in name)
+                or name.casefold() in names or entry.flag_bits & 1
+                or entry.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
+                or (entry.external_attr >> 16) & 0o170000 == 0o120000
+                or entry.file_size > 32 * 1024**2
+                or entry.file_size > max(entry.compress_size, 1) * 100
+                or any("vba" in part.casefold() or part.casefold() in {
+                    "activex", "embeddings", "basic", "scripts",
+                } for part in parts)
+                or Path(name).suffix.lower() in {".docm", ".xlsm", ".pptm", ".dotm", ".xlsb",
+                    ".xlam", ".ppam", ".doc", ".xls", ".ppt", ".exe", ".bat", ".cmd",
+                    ".ps1", ".psm1", ".js", ".py", ".vbs", ".vbe", ".sh", ".com", ".scr",
+                    ".svg", ".html", ".htm", ".zip", ".rar", ".7z"}):
+            raise ValueError("Unsafe office entry")
+        names.add(name.casefold())
+        if name.lower().endswith(".rels"):
+            related = fromstring(archive.read(entry), forbid_dtd=True)
+            if any(any(token in relation.get("Type", "").lower()
+                       for token in ("vba", "macro", "activex", "oleobject", "/package"))
+                   for relation in related):
+                raise ValueError("Active office relationships are forbidden")
+    return names
+
+
 def validate_ooxml(content, kind):
     if not content.startswith(b"PK\x03\x04"):
         raise ValueError("OOXML signature required")
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
-        entries = archive.infolist()
-        if (not 1 <= len(entries) <= 1024
-            or sum(entry.file_size for entry in entries) > 64 * 1024**2):
-            raise ValueError("OOXML expansion limit")
-        names = set()
-        for entry in entries:
-            name, parts = entry.filename, PurePosixPath(entry.filename).parts
-            if (not name or "\\" in name or ":" in name or name.startswith("/")
-                    or any(part in {".", ".."} for part in name.split("/"))
-                    or any(ord(character) < 32 for character in name)
-                    or entry.filename.casefold() in names or entry.flag_bits & 1
-                    or entry.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}
-                    or (entry.external_attr >> 16) & 0o170000 == 0o120000
-                    or entry.file_size > 32 * 1024**2
-                    or entry.file_size > max(entry.compress_size, 1) * 100
-                    or any("vba" in part.casefold() or part.casefold() in {"activex", "embeddings"}
-                           for part in parts)
-                    or Path(name).suffix.lower() in {".docm", ".xlsm", ".pptm", ".dotm", ".xlsb",
-                        ".xlam", ".ppam", ".exe", ".bat", ".cmd", ".ps1", ".js", ".svg",
-                        ".html", ".htm", ".zip"}):
-                raise ValueError("Unsafe OOXML entry")
-            names.add(name.casefold())
-            if name.lower().endswith(".rels"):
-                related = fromstring(archive.read(entry))
-                if any(any(token in relation.get("Type", "").lower()
-                           for token in ("vba", "macro", "activex", "oleobject", "/package"))
-                       for relation in related):
-                    raise ValueError("Active OOXML relationships are forbidden")
+        names = validate_zip_entries(archive)
         part, document_type, namespace, element = OOXML[kind]
         if any(name.split("/")[0] in {"word", "xl", "ppt"} - {part.split("/")[0]}
              for name in names):
@@ -133,6 +167,99 @@ def validate_ooxml(content, kind):
             raise ValueError("Missing OOXML main relationship")
         if archive.testzip() is not None:
             raise ValueError("Damaged OOXML package")
+
+
+def validate_odf(content, kind):
+    if not content.startswith(b"PK\x03\x04"):
+        raise ValueError("ODF signature required")
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        names = validate_zip_entries(archive)
+        if not {"mimetype", "content.xml", "meta-inf/manifest.xml"} <= names:
+            raise ValueError("Incomplete ODF package")
+        mime = archive.infolist()[0]
+        if (mime.filename != "mimetype" or mime.compress_type != zipfile.ZIP_STORED
+                or mime.extra or archive.read(mime) != CATALOG[kind][1].encode("ascii")):
+            raise ValueError("Wrong ODF mimetype")
+        office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        manifest_namespace = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+        document = fromstring(archive.read("content.xml"), forbid_dtd=True)
+        body = document.find("{" + office + "}body")
+        if (document.tag != "{" + office + "}document-content" or body is None
+                or body.find("{" + office + "}" + ODF[kind]) is None):
+            raise ValueError("Wrong ODF body")
+        manifest = fromstring(archive.read("META-INF/manifest.xml"), forbid_dtd=True)
+        if (manifest.tag != "{" + manifest_namespace + "}manifest" or not any(
+                child.get("{" + manifest_namespace + "}full-path") == "/"
+                and child.get("{" + manifest_namespace + "}media-type") == CATALOG[kind][1]
+                for child in manifest)):
+            raise ValueError("Wrong ODF manifest")
+        for entry in archive.infolist():
+            if not entry.filename.lower().endswith(".xml"):
+                continue
+            tree = fromstring(archive.read(entry), forbid_dtd=True)
+            for element in tree.iter():
+                local_name = element.tag.rsplit("}", 1)[-1].lower()
+                if (local_name in {"script", "event-listener"}
+                        or (local_name == "scripts"
+                            and (len(element) or (element.text or "").strip()))
+                        or any(str(value).strip().lower().startswith((
+                            "macro:", "javascript:", "vnd.sun.star.script:",
+                        )) or any(token in str(value).lower() for token in (
+                            "basic-library", "script-library", "vnd.sun.star.basic",
+                            "application/javascript", "text/javascript",
+                            "x-python", "x-shellscript",
+                        )) for value in element.attrib.values())):
+                    raise ValueError("ODF scripts are forbidden")
+        if archive.testzip() is not None:
+            raise ValueError("Damaged ODF package")
+
+
+def validate_image(content, kind):
+    signature = {"webp": (content[:4] == b"RIFF" and content[8:12] == b"WEBP"
+                 and len(content) >= 12
+                 and int.from_bytes(content[4:8], "little") + 8 == len(content)),
+                 "gif": content[:6] in {b"GIF87a", b"GIF89a"} and content.endswith(b";"),
+                 "tiff": content[:4] in {b"II*\x00", b"MM\x00*"}}
+    if not signature[kind]:
+        raise ValueError("Wrong image signature")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        warnings.simplefilter("error", Image.DecompressionBombWarning)
+        with Image.open(io.BytesIO(content)) as image:
+            if image.format != IMAGE_TYPES[kind]:
+                raise ValueError("Wrong image format")
+            image.verify()
+        with Image.open(io.BytesIO(content)) as image:
+            frames = getattr(image, "n_frames", 1)
+            if not 1 <= frames <= 100:
+                raise ValueError("Image frame limit")
+            pixels = 0
+            for frame in range(frames):
+                image.seek(frame)
+                width, height = image.size
+                pixels += width * height
+                if (not 1 <= width <= 4096 or not 1 <= height <= 4096
+                        or width * height > 16777216 or pixels > 33554432):
+                    raise ValueError("Image pixel limit")
+                image.load()
+
+
+def validate_text(content, kind):
+    if b"\x00" in content:
+        raise ValueError("NUL bytes are forbidden")
+    text = content.decode("utf-8-sig", errors="strict")
+    if kind == "json":
+        def reject_constant(_value):
+            raise ValueError("Nonfinite JSON is forbidden")
+        json.loads(text, parse_constant=reject_constant)
+    elif kind == "xml":
+        fromstring(text, forbid_dtd=True)
+    elif kind == "rtf":
+        if not text.startswith("{\\rtf") or not text.rstrip().endswith("}"):
+            raise ValueError("RTF header required")
+        active = ("\\object", "\\objdata", "\\filetbl", "\\htmltag")
+        if any(token in text.lower() for token in active):
+            raise ValueError("Active RTF objects are forbidden")
 
 
 class EvidenceSettings(EnvironmentSettings):
@@ -387,14 +514,16 @@ def validate_content(content, name, media_type, limit, enabled=BASE_TYPES):
     expected_mime = CATALOG[kind][1]
     if kind in BASE_TYPES and media_type != expected_mime:
         raise CommandError(415, "INVALID_EVIDENCE_TYPE")
-    if kind in OOXML or kind in {"txt", "csv"}:
+    if kind in OOXML or kind in ODF or kind in IMAGE_TYPES or kind in TEXT_TYPES:
         try:
             if kind in OOXML:
                 validate_ooxml(content, kind)
-            elif b"\x00" in content:
-                raise ValueError("NUL bytes are forbidden")
+            elif kind in ODF:
+                validate_odf(content, kind)
+            elif kind in IMAGE_TYPES:
+                validate_image(content, kind)
             else:
-                content.decode("utf-8-sig", errors="strict")
+                validate_text(content, kind)
         except Exception:
             raise CommandError(415, "INVALID_EVIDENCE_TYPE") from None
         return expected_mime

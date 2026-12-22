@@ -33,8 +33,8 @@ from app.schemas.installation import Connection, Install, https_origin, secret_v
 from app.services.identity import bootstrap_admin
 from app.services.platform import seal_path
 
-HEAD = "20261221_0014"
-COMPATIBLE_SOURCES = ("20261126_0011", "20261130_0012", "20261221_0013", HEAD)
+HEAD = "20261221_0015"
+COMPATIBLE_SOURCES = ("20261126_0011", "20261130_0012", "20261221_0013", "20261221_0014", HEAD)
 LOCK_KEY = 726_018_241
 
 

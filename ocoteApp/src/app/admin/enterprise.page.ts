@@ -76,7 +76,11 @@ export class EnterprisePage implements OnInit {
   readonly ratios=computed(() => Object.entries(brandingContrast(this.palette()))); readonly validAA=computed(() => passesAA(brandingContrast(this.palette())));
   readonly modules=computed(() => this.data()?.['modules'] as Row[] ?? []); readonly asText=text;
   readonly evidenceSettings=computed(() => this.data()?.['evidence_policy'] as Row|undefined);
-  readonly evidenceCatalog=computed(() => this.evidenceSettings()?.['catalog'] as Row[] ?? []);
+  readonly evidenceCatalog=computed(() => [...(this.evidenceSettings()?.['catalog'] as Row[] ?? [])].sort((left,right)=>text(left,'category').localeCompare(text(right,'category'),'es') || text(left,'label').localeCompare(text(right,'label'),'es')));
+  evidenceOption(row:Row,key='code'):{value:string;label:string} {
+    const category=text(row,'category');
+    return {value:text(row,key),label:(category?category+': ':'')+text(row,'label')};
+  }
   evidenceBytes(): number { return Number(this.evidenceSettings()?.['evidence_max_bytes'] ?? 0); }
   evidenceTypeNames(): string {
     const selected=this.evidenceSettings()?.['allowed_types'] as string[] ?? [];
@@ -85,7 +89,7 @@ export class EnterprisePage implements OnInit {
   evidencePolicy(): void {
     const record=this.evidenceSettings(); if(!record)return;
     this.open('Politica de evidencias',[
-      {key:'allowed_types',label:'Formatos permitidos',type:'multi',required:true,value:record['allowed_types'] ?? [],options:this.evidenceCatalog().map(row=>({value:text(row,'code'),label:text(row,'label')+' ('+(row['extensions'] as string[]).join(', ')+')'}))},
+      {key:'allowed_types',label:'Formatos permitidos',type:'multi',required:true,value:record['allowed_types'] ?? [],options:this.evidenceCatalog().map(row=>({...this.evidenceOption(row),label:this.evidenceOption(row).label+' ('+(row['extensions'] as string[]).join(', ')+')'}))},
       {...numberField('evidence_max_bytes','Tamano maximo (bytes)',1,10485760),value:record['evidence_max_bytes']},
     ],values=>this.api.command('/admin/evidence-policy',{...values,expected_version:record['version'],expected_size_version:record['size_version']},'PUT'),values=>(values['allowed_types'] as string[] ?? []).length?null:'Selecciona al menos un formato.', 'El limite global es de hasta 10 MiB (10485760 bytes; 10.48576 MB). Los limites del destino pueden reducirlo. Los archivos originales se conservan.');
   }
@@ -150,7 +154,7 @@ export class EnterprisePage implements OnInit {
   }
   provider(kind: string,record?: Row): void {
     const config=record?.['config'] as Row|undefined;
-    const fields: Field[]=[{key:'name',label:'Nombre del destino',required:true,max:120},...this.scope(record),{key:'endpoint',label:'Endpoint HTTPS',required:true,max:2048},{key:'isolation_prefix',label:'Prefijo privado aislado',required:true,max:200},{key:'approved_addresses',label:'Direcciones IP aprobadas',type:'textarea',required:true,max:1600,value:(config?.['approved_addresses'] as string[]|undefined)?.join('\n')},{key:'allow_private_endpoint',label:'Endpoint privado aprobado',type:'check'},{key:'private_access_attested',label:'Destino privado confirmado',type:'check'},numberField('connect_timeout_seconds','Timeout conexion (s)',1,10),numberField('read_timeout_seconds','Timeout lectura (s)',1,30),numberField('evidence_max_bytes','Limite de evidencia (bytes)',1,10485760),{key:'allowed_mime',label:'Formatos del destino',type:'multi',required:true,options:this.evidenceCatalog().map(row=>({value:text(row,'media_type'),label:text(row,'label')}))}];
+    const fields: Field[]=[{key:'name',label:'Nombre del destino',required:true,max:120},...this.scope(record),{key:'endpoint',label:'Endpoint HTTPS',required:true,max:2048},{key:'isolation_prefix',label:'Prefijo privado aislado',required:true,max:200},{key:'approved_addresses',label:'Direcciones IP aprobadas',type:'textarea',required:true,max:1600,value:(config?.['approved_addresses'] as string[]|undefined)?.join('\n')},{key:'allow_private_endpoint',label:'Endpoint privado aprobado',type:'check'},{key:'private_access_attested',label:'Destino privado confirmado',type:'check'},numberField('connect_timeout_seconds','Timeout conexion (s)',1,10),numberField('read_timeout_seconds','Timeout lectura (s)',1,30),numberField('evidence_max_bytes','Limite de evidencia (bytes)',1,10485760),{key:'allowed_mime',label:'Formatos del destino',type:'multi',required:true,options:this.evidenceCatalog().map(row=>this.evidenceOption(row,'media_type'))}];
     if(kind==='s3')fields.push({key:'bucket',label:'Bucket',required:true,max:63},{key:'region',label:'Region',required:true,max:64},selectField('address_style','Estilo de direccion',['path','virtual_hosted']),{key:'access_key',label:'Nueva access key',type:'password',required:!record,max:128},{key:'secret_key',label:'Nueva secret key',type:'password',required:!record,max:256},{key:'session_token',label:'Nuevo session token',type:'password',max:16384});
     else fields.push({key:'container',label:'Contenedor',required:true,max:63},{key:'account_name',label:'Cuenta Azure',required:true,max:24},selectField('auth','Autenticacion',['shared_key']),{key:'account_key',label:'Nueva clave de cuenta',type:'password',required:!record,max:512});
     this.open(record?'Editar destino privado':'Crear destino privado',fields.map(field=>({...field,value:field.type==='password'?undefined:field.value??config?.[field.key]??record?.[field.key]})),values=>{

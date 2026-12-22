@@ -1,5 +1,46 @@
 # OCOTE: especificacion funcional y visual
 
+### Catalogo Ampliado De Evidencias0015 (2026-12-21)
+
+[Acta57](03-estado-actual-y-roadmap.md#57-catalogo-ampliado-de-evidencias0015-2026-12-21)
+registra decision explicita: la lista solicitada suma21 codigos, todos conservados;
+0014 ya versionada en de174a2 permanece inmutable y se crea0015 posterior. Sustituye
+solo el catalogo vigente de ocho tipos descrito abajo, no su evidencia historica.
+Base pdf/png/jpeg, techo10 MiB, permisos, escaneo y auditoria permanecen iguales.
+
+| Categoria | Codigos curados |
+| --- | --- |
+| Imagenes | png, jpeg, webp, gif, tiff (.tif/.tiff) |
+| Ofimatica sin macros | docx, xlsx, pptx, odt, ods, odp |
+| Documentacion | pdf, txt, md, rtf, log |
+| Datos | csv, tsv, json, yaml (.yaml/.yml), xml |
+
+Todos son opciones cerradas, nunca MIME/extensiones libres. Prohibidos doc/xls/ppt,
+formatos con macros, ejecutables/scripts, HTML/SVG y ZIP/RAR/7z genericos. Al menos
+un codigo unico activo. UI ordena/etiqueta por categoria tanto politica como S3/Azure.
+MIME nuevos canonicos: image/webp, image/gif, image/tiff; application/vnd.oasis.opendocument.
+text/spreadsheet/presentation; text/markdown, application/rtf, text/x-log,
+text/tab-separated-values, application/json, application/yaml y application/xml.
+
+WebP/GIF/TIFF clasico: firma real, Pillow verify/load, dimensiones<=4096 por eje,
+<=16777216 pixeles por cuadro,<=100 cuadros y<=33554432 pixeles acumulados; avisos
+de corrupcion/decompression bomb fallan cerrado. ODF comparte guardas ZIP de OOXML,
+exige mimetype exacto primero/sin comprimir, content.xml y META-INF/manifest.xml,
+body y tipo de manifiesto coincidentes. Rechaza Basic/Scripts, referencias activas,
+scripts inline y MIME de macros/scripts incluso con un payload renombrado .bin.
+
+MD/LOG/TSV/YAML/JSON/XML/RTF requieren UTF-8 sin NUL. JSON exige sintaxis valida y
+sin constantes no finitas; XML usa defusedxml sin DTD ni entidades externas. RTF
+exige encabezado/cierre y rechaza object/objdata/filetbl/htmltag; no es un procesador
+RTF completo. YAML solo valida texto UTF-8, no ejecuta ni interpreta etiquetas.
+Browser MIME vacio/text/plain/octet-stream no sustituye contenido; se guarda el
+MIME canonico. Todas las descargas, local/remota, son attachment con nosniff;
+Markdown/XML/JSON nunca se renderizan como HTML por OCOTE.
+
+0015 solo amplia CHECK; no agrega defaults ni reescribe configuracion/evidencias.
+0014 conserva inicializacion pdf/png/jpeg. PG1 real0014->0015 preparado/no ejecutado;
+gates offline no homologan motores, cliente ni una migracion aplicada.
+
 ### Politica Curada De Evidencias0014 (2026-12-21)
 
 [Acta56](03-estado-actual-y-roadmap.md#56-politica-curada-de-evidencias0014-2026-12-21)
