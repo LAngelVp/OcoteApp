@@ -1,5 +1,27 @@
 # OCOTE: paquetizacion, instalacion y actualizaciones
 
+## 27. Ensayo De Subtareas0017 (2026-12-21)
+
+El paquete requiere 17 revisiones y el runtime espera `20261221_0017`. No arrancarlo
+sobre0016. No se aplica0017 ni se recompila el instalador en este incremento.
+La puerta previa a empaquetar sigue siendo PG1 real sobre PostgreSQL18.4. Desde la
+raiz del checkout, en Git Bash con el cluster local autorizado activo y roles separados:
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=1 PYTHONPATH=backend \
+  PYTHONUTF8=1 PYTHONIOENCODING=utf-8 \
+  backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery pg1 \
+  --schema-step 0016-0017 --pg-bin database/postgres/bin --port 5432
+```
+
+El selector captura las credenciales sin eco. Solo usa bases UUID aisladas: crea tarea,
+subtarea e historial sinteticos en0016, restaura el dump cifrado y migra ambos destinos.
+Comprueba detalle vacio, versiones/filas anteriores, no-op y catalogos/ACL/seguridad;
+restaura tambien el dump final0017 en una tercera UUID para `compare_release_snapshot`.
+El engine temporal conserva `NullPool`/dispose en finally. Se cierran las conexiones
+directas antes de migrar o volcar, sin aumentar limites del rol. PG0 no certifica el
+restore real; no reutilizar los artefactos rc32 como si contuvieran0017.
+
 ## 26. Evidencia Por Tarea Y Ensayo0016 (2026-12-21)
 
 [Acta58](03-estado-actual-y-roadmap.md#58-evidencia-obligatoria-por-tarea0016-2026-12-21)

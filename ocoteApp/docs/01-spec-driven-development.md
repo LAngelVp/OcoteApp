@@ -1,5 +1,21 @@
 # OCOTE: especificacion funcional y visual
 
+### Detalle Enriquecido De Subtareas0017 (2026-12-21)
+
+En `/tareas/:id`, la descripcion de tarea se lee a todo el ancho antes de Subtareas.
+El ojo de cada fila abre una consulta sin escritura para cualquier lector autorizado,
+incluso tras el cierre. Muestra estado, puntualidad, fechas, version y pasos propios;
+no confundir las instrucciones con evidencia de archivo ni con una accion de completar.
+
+`SubtaskCreate` y `SubtaskUpdate` reutilizan el tipo de `tasks.description`: texto
+literal o documento `OCOTE_RICH_V1` validado, hasta 10000 caracteres incluido formato.
+El visor no interpreta HTML. El alta sin detalle usa `''`; en PATCH omitir el campo
+lo preserva, enviarlo vacio lo borra. Las lecturas de lista y detalle devuelven el campo.
+Admin y lider pueden editar dentro del alcance; colaborador puede escribir pasos al
+crear bajo su tarea asignada, no modificarlos despues. Gerente solo consulta estos datos.
+El modal permite editar solo en estado editable; se conservan ambos expected_version,
+historial, auditoria y el borrador ante409. [Acta59](03-estado-actual-y-roadmap.md#59-detalle-enriquecido-de-subtareas0017-2026-12-21).
+
 ### Evidencia Por Tarea0016 (2026-12-21)
 
 [Acta58](03-estado-actual-y-roadmap.md#58-evidencia-obligatoria-por-tarea0016-2026-12-21)

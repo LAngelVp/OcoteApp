@@ -138,6 +138,7 @@ class ScheduleChange(Versioned):
 
 class SubtaskCreate(Versioned):
     title: Title
+    description: TaskDescription = ""
     start_date: CivilDate
     due_date: CivilDate
 
@@ -148,6 +149,7 @@ class ChildVersion(Versioned):
 
 class SubtaskUpdate(ChildVersion):
     title: Title
+    description: TaskDescription = ""
 
 
 class SubtaskDueChange(DueChange):

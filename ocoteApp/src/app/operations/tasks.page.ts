@@ -35,9 +35,9 @@ export const titleField = (row?: Row): Field => ({
   max: 200,
   value: row?.['title'],
 });
-export const descriptionField = (row?: Row): Field => ({
+export const descriptionField = (row?: Row, label = 'Descripcion'): Field => ({
   key: 'description',
-  label: 'Descripcion',
+  label,
   type: 'rich',
   preserveWhitespace: true,
   max: 10000,

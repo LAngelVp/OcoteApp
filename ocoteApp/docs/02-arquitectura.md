@@ -1,5 +1,20 @@
 # OCOTE: arquitectura y modelo de datos
 
+### Descripcion De Subtarea0017 (2026-12-21)
+
+`subtasks.description TEXT NOT NULL DEFAULT ''` y `CHECK (length(description) <= 10000)`.
+0017 posterior a0016; solo DDL aditivo, sin DML, permisos nuevos ni historia reescrita.
+No se ejecuta en esta pasada. La lectura `subtask_view` combina el estado de las columnas
+con puntualidad calculada. `change_subtask` comprueba rol, alcance, estado y versiones;
+al actualizar solo asigna la descripcion si fue enviada. El alta y los cambios de pasos
+se auditan en la misma transaccion que el historial de subtarea y las versiones padre/hija.
+
+Editor y visor compartidos, sin HTML libre ni dependencias nuevas. El modal usa la fila
+ya autorizada de la pagina, no un permiso o endpoint adicional. El comparador conserva
+las columnas y filas historicas; al agregar la columna comprueba tipo/default/no nulo
+y valor vacio de las subtareas anteriores, sin excluir la descripcion en futuros no-op.
+[Ensayo0017](05-paquetizacion-instalacion-y-actualizaciones.md#27-ensayo-de-subtareas0017-2026-12-21).
+
 ### Tareas0016 Y Exigencia Efectiva (2026-12-21)
 
 [Acta58](03-estado-actual-y-roadmap.md#58-evidencia-obligatoria-por-tarea0016-2026-12-21)

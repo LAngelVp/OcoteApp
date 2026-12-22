@@ -61,6 +61,7 @@ class Subtask(Cancellable, Mutable, Base):
     __tablename__ = "subtasks"
     task_id: Mapped[UUID] = mapped_column(ForeignKey("tasks.id", ondelete="RESTRICT"))
     title: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="", server_default="")
     start_date: Mapped[date]
     original_due_date: Mapped[date]
     due_date: Mapped[date]

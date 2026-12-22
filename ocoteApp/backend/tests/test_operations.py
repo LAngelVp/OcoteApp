@@ -1387,3 +1387,140 @@ def test_task_evidence_read_and_write_contract_have_false_default():
     column = Task.__table__.columns["requires_evidence"]
     assert column.nullable is False and column.default.arg is False
     assert str(column.server_default.arg.compile(dialect=postgresql.dialect())) == "false"
+
+
+@pytest.mark.parametrize("creating", [True, False])
+def test_subtask_description_uses_same_rich_contract(creating):
+    import json
+
+    from app.core.rich_text import PREFIX, validate_description
+    from app.schemas.operations import SubtaskCreate, SubtaskUpdate
+
+    schema = SubtaskCreate if creating else SubtaskUpdate
+    values = {"title": "Steps", "expected_version": 1} | (
+        {"start_date": "2027-01-01", "due_date": "2027-12-31"} if creating else
+        {"expected_task_version": 2})
+    document = {"blocks": [{"kind": "number", "runs": [{"text": "First", "bold": True}]}]}
+    rich = PREFIX + json.dumps(document)
+    assert schema(**values, description=rich).description == validate_description(rich)
+    assert schema(**values).description == ""
+    literal = "<strong>Legacy plain text</strong>"
+    assert schema(**values, description=literal).description == literal
+    document["blocks"][0]["runs"][0].update(href="javascript:void(0)")
+    for invalid in [PREFIX + json.dumps(document), PREFIX + "{}", "x" * 10001, None]:
+        with pytest.raises(ValidationError):
+            schema(**values, description=invalid)
+
+
+@pytest.fixture
+def subtask_description_command(task_evidence_command, monkeypatch):
+    from uuid import uuid4
+
+    from app.models.operations import Subtask
+    from app.services import operations
+
+    context = task_evidence_command
+    task = context.task
+    child = Subtask(id=uuid4(), task_id=task.id, title="Previous", description="Previous steps",
+                    version=2, start_date=task.start_date, original_due_date=task.due_date,
+                    due_date=task.due_date, status="pending", created_by=context.user.id)
+    context.db.get.return_value = task
+    context.db.get.side_effect = None
+    monkeypatch.setattr(operations, "task_context", lambda db, user, identity, subtask:
+                        (context.plan, context.objective, task, child if subtask else None))
+    monkeypatch.setattr(operations, "timezone", lambda db: UTC)
+
+    def flush():
+        for call in context.db.add.call_args_list:
+            row = call.args[0]
+            if isinstance(row, Subtask) and row.id is None:
+                row.id, row.version, row.status = uuid4(), 1, "pending"
+
+    context.db.flush.side_effect = flush
+    context.child = child
+    return context
+
+
+@pytest.mark.parametrize("role,own,allowed", [
+    ("admin", True, True), ("lider", True, True), ("colaborador", True, True),
+    ("colaborador", False, False), ("gerente", True, False),
+])
+def test_subtask_description_creation_permissions(subtask_description_command, role, own, allowed):
+    from uuid import uuid4
+
+    from app.core.errors import CommandError
+    from app.schemas.operations import SubtaskCreate
+    from app.services.operations import change_subtask
+
+    ctx = subtask_description_command
+    ctx.user.role = role
+    if not own:
+        ctx.task.assignee_id = uuid4()
+    body = SubtaskCreate(title="Child", description="Review the instructions", expected_version=1,
+                         start_date=ctx.task.start_date, due_date=ctx.task.due_date)
+    args = (ctx.db, ctx.user, ctx.task.id, body, ctx.request, "subtask_created")
+    if not allowed:
+        with pytest.raises(CommandError, match="FORBIDDEN"):
+            change_subtask(*args)
+        ctx.db.add.assert_not_called()
+        return
+    result = change_subtask(*args)
+    assert result["subtask"]["description"] == body.description and result["task"]["version"] == 2
+    event = ctx.db.add.call_args.args[0]
+    assert event.event_type == "subtask_created"
+    assert event.after_data["description"] == body.description
+    assert ctx.audit.call_args.kwargs["after"]["description"] == body.description
+
+
+@pytest.mark.parametrize("role", ["admin", "lider", "gerente", "colaborador"])
+@pytest.mark.parametrize("update", [{}, {"description": "New steps"}, {"description": ""}])
+def test_subtask_description_edit_and_omission(subtask_description_command, role, update):
+    from app.core.errors import CommandError
+    from app.schemas.operations import SubtaskUpdate
+    from app.services.operations import change_subtask
+
+    ctx = subtask_description_command
+    ctx.user.role = role
+    body = SubtaskUpdate(title="Changed", expected_version=2, expected_task_version=1, **update)
+    args = (ctx.db, ctx.user, ctx.child.id, body, ctx.request, "subtask_updated")
+    if role not in {"admin", "lider"}:
+        with pytest.raises(CommandError, match="FORBIDDEN"):
+            change_subtask(*args)
+        ctx.db.add.assert_not_called()
+        return
+    result = change_subtask(*args)
+    expected = update.get("description", "Previous steps")
+    assert result["subtask"]["description"] == expected
+    assert (result["subtask"]["version"], result["task"]["version"]) == (3, 2)
+    event = ctx.db.add.call_args.args[0]
+    assert event.before_data["description"] == "Previous steps"
+    assert event.after_data["description"] == expected
+    if update:
+        assert ctx.audit.call_args.kwargs["before"]["description"] == "Previous steps"
+        assert ctx.audit.call_args.kwargs["after"]["description"] == expected
+
+
+@pytest.mark.parametrize("block", ["task_closed", "task_cancelled", "child_closed",
+                                   "child_cancelled", "task_version", "child_version"])
+def test_subtask_description_terminal_or_conflict(subtask_description_command, block):
+    from app.core.errors import CommandError
+    from app.schemas.operations import SubtaskUpdate
+    from app.services.operations import change_subtask
+
+    ctx = subtask_description_command
+    if block == "task_closed":
+        ctx.task.completed_at = datetime(2027, 1, 1, tzinfo=UTC)
+    elif block == "task_cancelled":
+        ctx.task.cancelled_at = datetime(2027, 1, 1, tzinfo=UTC)
+    elif block == "child_closed":
+        ctx.child.status = "completed"
+    elif block == "child_cancelled":
+        ctx.child.cancelled_at = datetime(2027, 1, 1, tzinfo=UTC)
+    body = SubtaskUpdate(title="Changed", description="New steps",
+                         expected_version=3 if block == "child_version" else 2,
+                         expected_task_version=2 if block == "task_version" else 1)
+    with pytest.raises(CommandError) as error:
+        change_subtask(ctx.db, ctx.user, ctx.child.id, body, ctx.request, "subtask_updated")
+    assert error.value.status == 409 and ctx.child.description == "Previous steps"
+    ctx.db.add.assert_not_called()
+    ctx.audit.assert_not_called()

@@ -90,7 +90,17 @@ def test_task_evidence_preservation_keeps_existing_true_and_rejects_column_chang
                               snapshot | {"columns": [column[:4] + ("true",) + column[5:]]})
 
 
-def test_task_evidence_revision_chain_and_postgresql_ddl():
+@pytest.mark.parametrize("revision_id,parent,ddl", [
+    ("20261221_0016", "20261221_0015", [
+        "ALTER TABLE tasks ADD COLUMN requires_evidence BOOLEAN DEFAULT false NOT NULL;",
+    ]),
+    ("20261221_0017", "20261221_0016", [
+        "ALTER TABLE subtasks ADD COLUMN description TEXT DEFAULT '' NOT NULL;",
+        "ALTER TABLE subtasks ADD CONSTRAINT ck_subtasks_description_length"
+        " CHECK (length(description) <= 10000);",
+    ]),
+])
+def test_revision_chain_and_postgresql_ddl(revision_id, parent, ddl):
     from io import StringIO
 
     from alembic.config import Config
@@ -101,37 +111,56 @@ def test_task_evidence_revision_chain_and_postgresql_ddl():
     config = Config("backend/alembic.ini")
     config.set_main_option("script_location", "backend/alembic")
     directory = ScriptDirectory.from_config(config)
-    assert directory.get_heads() == ["20261221_0016"]
-    assert len(list(directory.walk_revisions())) == 16
-    revision = directory.get_revision(HEAD)
-    assert revision.down_revision == "20261221_0015"
+    assert directory.get_heads() == [HEAD] == ["20261221_0017"]
+    assert len(list(directory.walk_revisions())) == 17
+    revision = directory.get_revision(revision_id)
+    assert revision.down_revision == parent
     output = StringIO()
     context = MigrationContext.configure(dialect_name="postgresql", opts={
         "as_sql": True, "output_buffer": output,
     })
     with Operations.context(context):
         revision.module.upgrade()
-    assert output.getvalue().strip() == (
-        "ALTER TABLE tasks ADD COLUMN requires_evidence BOOLEAN DEFAULT false NOT NULL;"
-    )
+    assert output.getvalue().strip().split("\n\n") == ddl
     with pytest.raises(RuntimeError):
         revision.module.downgrade()
 
 
-def test_pg1_0015_0016_selector_is_isolated_and_clears_synthetic_credentials(monkeypatch):
+@pytest.mark.parametrize("step", ["0015-0016", "0016-0017"])
+def test_pg1_selector_is_isolated_and_clears_synthetic_credentials(monkeypatch, step):
     import sys
     from unittest.mock import create_autospec
 
     monkeypatch.setenv("OCOTE_RUN_PG_TESTS", "1")
-    monkeypatch.setattr(sys, "argv", ["delivery_recovery", "pg1", "--schema-step", "0015-0016",
+    monkeypatch.setattr(sys, "argv", ["delivery_recovery", "pg1", "--schema-step", step,
                                     "--pg-bin", "database/postgres/bin"])
     monkeypatch.setattr(recovery, "read_password", lambda prompt: "synthetic test double")
     driver = create_autospec(pytest.main, return_value=0)
     monkeypatch.setattr(pytest, "main", driver)
     assert recovery.main() == 0
     assert driver.call_args.args[0][-1].endswith(
-        "test_delivery_postgres.py::test_real_0015_to_0016_encrypted_restore")
+        f"test_delivery_postgres.py::test_real_{step.replace('-', '_to_')}_encrypted_restore")
     assert not recovery.PG1_CREDENTIALS
+
+
+def test_subtask_description_snapshot_preserves_rows_and_noop_values():
+    comparator = delivery_support.load_support()
+    original = {"id": "previous", "version": 2, "title": "Previous"}
+    before = {"columns": [], "rows": {"subtasks": [json.dumps(original)]}}
+    column = ("subtasks", "description", "text", "NO", "''::text", None, None, None)
+
+    def snapshot(row):
+        return {"columns": [column], "rows": {"subtasks": [json.dumps(row)]}}
+
+    comparator.preserved(before, snapshot(original | {"description": ""}))
+    for row in [original, original | {"description": None}, original | {"description": "new"},
+                original | {"description": "", "version": 3}]:
+        with pytest.raises(RuntimeError):
+            comparator.preserved(before, snapshot(row))
+    existing = snapshot(original | {"description": "Previous steps"})
+    comparator.preserved(existing, existing)
+    with pytest.raises(RuntimeError):
+        comparator.preserved(existing, snapshot(original | {"description": ""}))
 
 
 @pytest.mark.parametrize("failure", [None, "upgrade", "connect"])

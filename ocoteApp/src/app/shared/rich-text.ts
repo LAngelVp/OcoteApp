@@ -31,14 +31,15 @@ export function textBlocks(value: unknown): TextBlock[] {
 
 @Component({
   selector:'ocote-rich-text', changeDetection:ChangeDetectionStrategy.OnPush,
-  template:`@for (block of blocks(); track $index) {
+  template:`@if (emptyLabel() && !hasText()) { <p class="muted">{{ emptyLabel() }}</p> }
+  @else { @for (block of blocks(); track $index) {
     @switch (block.kind) {
       @case ('heading') { <h3><ng-container [ngTemplateOutlet]="runs" [ngTemplateOutletContext]="{block:block}" /></h3> }
       @case ('bullet') { <ul><li><ng-container [ngTemplateOutlet]="runs" [ngTemplateOutletContext]="{block:block}" /></li></ul> }
       @case ('number') { <ol [start]="number($index)"><li><ng-container [ngTemplateOutlet]="runs" [ngTemplateOutletContext]="{block:block}" /></li></ol> }
       @default { <p><ng-container [ngTemplateOutlet]="runs" [ngTemplateOutletContext]="{block:block}" /></p> }
     }
-  }<ng-template #runs let-block="block">@for (run of block.runs; track $index) {
+  } }<ng-template #runs let-block="block">@for (run of block.runs; track $index) {
     @if (run.href) { <a [href]="run.href" target="_blank" rel="noopener noreferrer" [class.bold]="run.bold" [class.italic]="run.italic">{{run.text}}</a> }
     @else { <span [class.bold]="run.bold" [class.italic]="run.italic">{{run.text}}</span> }
   }</ng-template>`,
@@ -47,7 +48,9 @@ export function textBlocks(value: unknown): TextBlock[] {
 })
 export class RichText {
   readonly value = input<unknown>('');
+  readonly emptyLabel = input('');
   readonly blocks = computed(() => textBlocks(this.value()));
+  readonly hasText = computed(() => this.blocks().some(block => block.runs.some(run => run.text.trim())));
   number(index: number): number {
     let result=1;
     for (let previous=index-1;previous>=0 && this.blocks()[previous].kind === 'number';previous--) result++;

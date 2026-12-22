@@ -267,7 +267,7 @@ def verify(artifact):
             if len(content) != entry["bytes"] or sha(content) != entry["sha256"]:
                 raise ValueError("Package integrity failure")
         migrations = [name for name in names if name.startswith("backend/alembic/versions/")]
-        if len(migrations) != 16 or not any("0016_" in name for name in migrations):
+        if len(migrations) != 17 or not any("0017_" in name for name in migrations):
             raise ValueError("The complete immutable migration chain is required")
         return manifest
 

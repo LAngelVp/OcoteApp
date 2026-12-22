@@ -68,7 +68,7 @@ export const decimalValidator: ValidatorFn = control => {
     <mat-dialog-content><ocote-form-note [text]="data.note ?? formGuidance(data.title)" /><ocote-feedback [issue]="issue()" />@if (data.message) { <p>{{ data.message }}</p> }<div class="field-grid">
       @for (field of data.fields; track field.key) {
         @if (field.type === 'check') { <div class="field-with-help"><mat-checkbox [formControlName]="field.key">{{ field.label }}</mat-checkbox><ocote-field-help [label]="field.label" [text]="fieldGuidance(field)" /></div> }
-        @else if (field.type === 'rich') { <div class="wide"><label>{{field.label}}</label><ocote-rich-editor [formControlName]="field.key" />@if (form.controls[field.key].invalid) { <p class="problem" role="alert">Revisa {{field.label.toLowerCase()}}: maximo 10000 caracteres incluyendo formato.</p> }</div> }
+        @else if (field.type === 'rich') { <div class="wide"><label>{{field.label}}</label><ocote-rich-editor [label]="field.label" [formControlName]="field.key" />@if (form.controls[field.key].invalid) { <p class="problem" role="alert">Revisa {{field.label.toLowerCase()}}: maximo 10000 caracteres incluyendo formato.</p> }</div> }
         @else { <div class="field-with-help" [class.wide]="field.type === 'textarea' || field.type === 'secret'"><mat-form-field>
           <mat-label>{{ field.label }}</mat-label>
           @if (field.type === 'select' || field.type === 'multi') {

@@ -252,6 +252,10 @@ def test_real_0015_to_0016_encrypted_restore(tmp_path):
     schema_restore_rehearsal(tmp_path, "20261221_0015", "20261221_0016")
 
 
+def test_real_0016_to_0017_encrypted_restore(tmp_path):
+    schema_restore_rehearsal(tmp_path, "20261221_0016", "20261221_0017")
+
+
 def seed_restore_task(source, department):
     from argon2 import PasswordHasher
 
@@ -333,7 +337,19 @@ def schema_restore_rehearsal(tmp_path, source_head, target_head):
                            (department, "pg1_delivery", "Synthetic encrypted restore regression"))
             source.execute("INSERT INTO system_settings(id,key,value) VALUES(%s,%s,%s::jsonb)",
                            (uuid4(), "evidence_max_bytes", "4096"))
-            task = seed_restore_task(source, department) if target_head == "20261221_0016" else None
+            task = child = None
+            if target_head in {"20261221_0016", "20261221_0017"}:
+                task = seed_restore_task(source, department)
+            if target_head == "20261221_0017":
+                child = uuid4()
+                source.execute("INSERT INTO subtasks(id,task_id,created_by,title,start_date,"
+                               "original_due_date,due_date) SELECT %s,id,created_by,%s,"
+                               "start_date,original_due_date,due_date FROM tasks WHERE id=%s",
+                               (child, "Previous subtask", task))
+                source.execute("INSERT INTO task_history(task_id,subtask_id,actor_id,event_type,"
+                               "before_data,after_data,request_id) SELECT id,%s,created_by,"
+                               "'subtask_created','{}','{}',%s FROM tasks WHERE id=%s",
+                               (child, uuid4(), task))
             baseline = comparator.snapshot(source)
         dump = tmp_path / "before.dump"
         delivery_upgrade.pg_run(binaries / "pg_dump.exe", migration, source_name,
@@ -389,20 +405,24 @@ def schema_restore_rehearsal(tmp_path, source_head, target_head):
             assert source.execute("SELECT count(*) FROM departments").fetchone() == (1,)
             assert source.execute("SELECT value FROM system_settings WHERE key=%s",
                                   ("evidence_max_bytes",)).fetchone() == (4096,)
-            if target_head in {"20261221_0014", "20261221_0015", "20261221_0016"}:
+            if target_head in {"20261221_0014", "20261221_0015", "20261221_0016", "20261221_0017"}:
                 assert source.execute("SELECT value FROM system_settings WHERE key=%s",
                     ("evidence_allowed_types",)).fetchone() == (["pdf", "png", "jpeg"],)
             assert not source.execute(
                 "SELECT has_table_privilege('ocote_runtime','tasks','DELETE')",
             ).fetchone()[0]
-        if target_head == "20261221_0016":
+        if task is not None:
             for name in (source_name, destination_name):
                 with psycopg.connect(**(migration | {"dbname": name}),
                                      autocommit=True) as connection:
                     assert connection.execute("SELECT requires_evidence,version FROM tasks"
                                               " WHERE id=%s", (task,)).fetchone() == (False, 1)
-                    assert connection.execute("SELECT count(*) FROM task_history"
-                                              " WHERE task_id=%s", (task,)).fetchone() == (1,)
+                    count = connection.execute("SELECT count(*) FROM task_history WHERE task_id=%s",
+                                               (task,)).fetchone()[0]
+                    assert count == (2 if child else 1)
+                    if child:
+                        assert connection.execute("SELECT description,version FROM subtasks"
+                                                  " WHERE id=%s", (child,)).fetchone() == ("", 1)
             final_dump = tmp_path / "target.dump"
             delivery_upgrade.pg_run(binaries / "pg_dump.exe", migration, source_name,
                 ["--format=custom", "--file=" + str(final_dump)])
@@ -434,6 +454,13 @@ def schema_restore_rehearsal(tmp_path, source_head, target_head):
                     assert comparator.security_catalog(target) == security
                     assert target.execute("SELECT requires_evidence FROM tasks WHERE id=%s",
                                           (task,)).fetchone() == (False,)
+                    if child:
+                        assert target.execute(
+                            "SELECT description,version FROM subtasks WHERE id=%s", (child,),
+                        ).fetchone() == ("", 1)
+                        assert target.execute("SELECT convalidated FROM pg_constraint WHERE"
+                            " conrelid='public.subtasks'::regclass AND conname=%s",
+                            ("ck_subtasks_description_length",)).fetchone() == (True,)
 
 
 if __name__ == "__main__":

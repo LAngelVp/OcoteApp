@@ -162,7 +162,8 @@ def test_ready_requires_monitor_before_database(app, client, token):
 @pytest.mark.parametrize(
     "database,heads,status",
     [
-        ("ocoteAppDatabase", ["20261221_0016"], 200),
+        ("ocoteAppDatabase", ["20261221_0017"], 200),
+        ("ocoteAppDatabase", ["20261221_0016"], 503),
         ("ocoteAppDatabase", ["20261221_0015"], 503),
         ("ocoteAppDatabase", ["20261221_0014"], 503),
         ("ocoteAppDatabase", ["20261221_0013"], 503),

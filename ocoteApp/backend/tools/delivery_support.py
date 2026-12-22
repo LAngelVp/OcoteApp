@@ -71,6 +71,14 @@ def preserved(before, after, *, ledger=False):
         if any(json.loads(row).get("requires_evidence") is not False
                for row in after["rows"].get("tasks", [])):
             raise RuntimeError("Unexpected task evidence initialization")
+    description = next((column for column in after.get("columns", [])
+                        if tuple(column[:2]) == ("subtasks", "description")), None)
+    if description is not None and not any(tuple(column[:2]) == ("subtasks", "description")
+                                           for column in before.get("columns", [])):
+        if tuple(description[2:5]) != ("text", "NO", "''::text"):
+            raise RuntimeError("Unexpected subtask description column")
+        if any(json.loads(row).get("description") != "" for row in after["rows"]["subtasks"]):
+            raise RuntimeError("Unexpected subtask description initialization")
     original = before["rows"].get("system_settings", [])
     current = after["rows"].get("system_settings", [])
     if not any(json.loads(row)["key"] == "evidence_allowed_types" for row in original):

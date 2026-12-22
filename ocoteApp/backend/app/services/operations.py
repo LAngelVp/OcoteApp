@@ -648,6 +648,8 @@ def change_subtask(db, user, identity, body, request, command):
         child.status, child.completed_at = "completed", instant(db)
     elif command == "subtask_updated":
         child.title = body.title
+        if "description" in body.model_fields_set:
+            child.description = body.description
     else:
         setattr(
             child,
@@ -659,6 +661,10 @@ def change_subtask(db, user, identity, body, request, command):
         bump(db, child)
     bump(db, task)
     history(db, request, user, task, before, command, getattr(body, "reason", None), child)
+    if command == "subtask_created" or (
+        command == "subtask_updated" and child.description != before["description"]
+    ):
+        administrative_event(db, request, user, child, before, command)
     return {"subtask": subtask_view(db, child), "task": task_view(db, task, user)}
 
 

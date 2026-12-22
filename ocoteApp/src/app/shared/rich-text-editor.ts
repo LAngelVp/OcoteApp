@@ -1,4 +1,4 @@
-import { AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, forwardRef, signal, ViewChild } from '@angular/core';
+import { AfterViewInit, ChangeDetectionStrategy, Component, ElementRef, forwardRef, input, signal, ViewChild } from '@angular/core';
 import { ControlValueAccessor, NG_VALUE_ACCESSOR } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -13,11 +13,12 @@ import { RICH_PREFIX, safeLink, TextBlock, textBlocks, TextRun } from './rich-te
     @for (tool of tools; track tool.command) { <button mat-icon-button type="button" [attr.aria-label]="tool.label" [matTooltip]="tool.label" [disabled]="disabled()" (mousedown)="$event.preventDefault()" (click)="format(tool.command)"><mat-icon>{{tool.icon}}</mat-icon></button> }
     <button mat-icon-button type="button" aria-label="Insertar enlace HTTPS" matTooltip="Enlace HTTPS" [disabled]="disabled()" (mousedown)="$event.preventDefault()" (click)="linkOpen.set(!linkOpen())"><mat-icon>link</mat-icon></button>
   </div>@if (linkOpen()) { <div class="link"><label>Direccion HTTPS<input #url type="url" autocomplete="off"></label><button mat-button type="button" [disabled]="disabled()" (click)="link(url.value)">Insertar enlace</button></div> }
-  <div #surface class="surface" role="textbox" aria-label="Descripcion de la tarea" aria-multiline="true" [attr.contenteditable]="!disabled()" [attr.aria-disabled]="disabled()" tabindex="0" (input)="capture()" (blur)="touched()" (paste)="paste($event)" (drop)="$event.preventDefault()"></div>
+  <div #surface class="surface" role="textbox" [attr.aria-label]="label()" aria-multiline="true" [attr.contenteditable]="!disabled()" [attr.aria-disabled]="disabled()" tabindex="0" (input)="capture()" (blur)="touched()" (paste)="paste($event)" (drop)="$event.preventDefault()"></div>
   @if (error()) { <p class="problem" role="alert">{{error()}}</p> }`,
   styles:[`:host{display:block;min-width:0}.tools{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--ocote-border)}.surface{min-height:180px;max-height:440px;overflow:auto;padding:12px;border:1px solid var(--ocote-border);border-radius:8px;background:var(--ocote-surface);color:var(--ocote-text);overflow-wrap:anywhere}.surface:focus-visible{outline:3px solid var(--ocote-focus,#2B5B84);outline-offset:2px}.link{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}input{max-width:100%}`],
 })
 export class RichTextEditor implements ControlValueAccessor, AfterViewInit {
+  readonly label = input('Descripcion de la tarea');
   @ViewChild('surface') surface?: ElementRef<HTMLElement>;
   readonly disabled = signal(false);
   readonly error = signal('');

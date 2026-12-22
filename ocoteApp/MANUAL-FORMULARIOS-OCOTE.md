@@ -2164,12 +2164,20 @@ evidencia/motivo/campos, 409 PENDING_SUBTASKS/dependencias/impedimentos/version.
 #### Subtareas: crear, titulo, fechas y completar
 
 **Para que sirve:** descomponer tarea y calcular avance. **Acceso y requisitos:** Subtareas
-activo para escrituras; gestion Admin/Lider, completar Admin/Lider/Colaborador en tarea
-autorizada, compromiso Admin/Gerente. Heredan responsable/contexto, no asignacion propia.
+activo para escrituras; Admin/Lider en su alcance y Colaborador en su tarea asignada pueden
+crear. Editar titulo o pasos corresponde a Admin/Lider; Gerente solo consulta el detalle.
+Completar y cambiar compromisos conservan sus permisos anteriores. Heredan el responsable.
+
+A partir del esquema0017, la descripcion de la **tarea** ocupa todo el ancho justo antes
+de Subtareas. Cada **subtarea** tiene pasos propios: en Acciones seleccione el ojo
+**Ver detalles**, tambien disponible tras el cierre. El dialogo muestra estado, puntualidad,
+inicio, compromisos original/vigente, cierre real si aplica, version y pasos. Fechas y
+referencias de soporte se pueden desplegar. Abrir o cerrar la consulta no escribe datos.
 
 | Campo en pantalla | Tipo de control | Obligatorio | Para que sirve | Reglas y restricciones exactas | Ejemplo de llenado |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| Titulo | Texto en Crear subtarea / Editar subtarea | Si | Nombre de parte del trabajo. | 1 a 200; edicion solo titulo, sin descripcion/porcentaje/responsable. | `Comprobar anexos documentales` |
+| Titulo | Texto en Crear subtarea / Editar subtarea | Si | Nombre de parte del trabajo. | 1 a 200; no cambia responsable ni avance. | `Comprobar anexos documentales` |
+| Detalle y pasos | Editor enriquecido en Crear/Editar | No | Documentar instrucciones y criterios. | Hasta 10000 caracteres incluido el formato; admite encabezados, listas, negrita, cursiva y enlaces HTTPS seguros. No interpreta HTML. | Lista numerada: revisar los anexos, contrastar las fechas y registrar la conclusion. |
 | Inicio | Fecha en Crear subtarea | Si | Primer dia. | ISO dentro de tarea y <=Compromiso; no posterior al compromiso original de tarea. | `2027-01-04` |
 | Compromiso | Fecha en Crear subtarea | Si | Original/vigente inicial de hijo. | ISO >=inicio, <=original de tarea y <=vigente de tarea. | `2027-01-06` |
 | Nuevo inicio | Fecha en Cambiar inicio de subtarea | Si | Reprogramar inicio. | Dentro de tarea, <=original/vigente del hijo; no altera original. | `2027-01-05` si permitido |
@@ -2177,8 +2185,12 @@ autorizada, compromiso Admin/Gerente. Heredan responsable/contexto, no asignacio
 | Nuevo compromiso | Fecha en Cambiar compromiso de subtarea | Si | Fecha vigente del hijo. | >=inicio, <=vigente de tarea; conserva original hijo y contencion original padre. | `2027-01-07` si aprobado |
 | Motivo | Area de texto en Cambiar compromiso | Si | Justificar decision. | 10 a 2000; Admin/Gerente. | `Aprobar la fecha vigente de la subtarea conservando su compromiso original.` |
 
-**Ejemplo guiado:** Subtarea, titulo/inicio/compromiso, Guardar (sin motivo/password).
-Acciones de subtarea permite titulo/inicio/compromiso/solicitud segun rol. Completar
+**Ejemplo guiado:** Crear subtarea, indicar titulo/inicio/compromiso, anotar pasos y guardar.
+El boton Editar del dialogo abre el mismo formulario de edicion cuando el rol y el estado
+lo permiten. Un conflicto409 mantiene el borrador y bloquea reenvios hasta descarte y
+recarga explicitos. Una descripcion vacia es valida; las subtareas anteriores a0017
+muestran "Sin detalle registrado." hasta que alguien autorizado documente sus pasos.
+Acciones de subtarea permite titulo/pasos/inicio/compromiso/solicitud segun rol. Completar
 definitivamente abre confirmacion **sin inputs**; Guardar sella status/completed_at del
 servidor y no admite reapertura. Solicitar fecha usa apartado 22.
 **Errores comunes:** 409 tarea/subtarea completada/version de padre o hijo, 422 contencion/

@@ -23,6 +23,7 @@ import { Transition } from './transition';
 import { Collaboration, CollaborationIndicators } from './collaboration';
 import { ExternalLinks } from './external-links';
 import { RichText } from '../shared/rich-text';
+import { SubtaskDetail, SubtaskDetailData } from './subtask-detail';
 
 @Component({
   changeDetection: OcoteChangeDetection.OnPush,
@@ -39,7 +40,7 @@ import { RichText } from '../shared/rich-text';
         <div><dt>Puntualidad vigente</dt><dd class="status" [class.bad]="row['is_overdue'] || row['punctuality_status'] === 'late'">{{ label(row['punctuality_status']) }} · {{ row['delay_days'] }} dias</dd></div>
         <div><dt>Cambio de compromiso</dt><dd>{{ row['due_date_delta_days'] }} dias</dd></div><div><dt>Cierre real</dt><dd>{{ instant(row['completed_at']) }}</dd></div>
         <div><dt>Version</dt><dd>{{ row['version'] }}</dd></div></dl>
-        <ocote-rich-text [value]="row['description']" /><div class="progress-line"><progress max="100" [value]="row['progress_percent']" aria-label="Avance de tarea"></progress><strong>{{ progress(row['progress_percent']) }}</strong>@if (row['pending_closure']) { <span class="status warn">Pendiente de cierre</span> }</div>
+        <div class="progress-line"><progress max="100" [value]="row['progress_percent']" aria-label="Avance de tarea"></progress><strong>{{ progress(row['progress_percent']) }}</strong>@if (row['pending_closure']) { <span class="status warn">Pendiente de cierre</span> }</div>
         @if (!row['completed_at']) { <div class="toolbar">
           @if (session.has('tasks:manage')) { <button mat-stroked-button (click)="editTask(row)"><mat-icon>edit</mat-icon>Editar</button><button mat-stroked-button (click)="assign(row)"><mat-icon>person</mat-icon>Reasignar</button><button mat-stroked-button (click)="schedule(row)"><mat-icon>event</mat-icon>Cambiar inicio</button> }
           @if (canRemove(row)) { <button mat-stroked-button (click)="remove(row)"><mat-icon>delete_outline</mat-icon>Eliminar</button> }
@@ -48,10 +49,16 @@ import { RichText } from '../shared/rich-text';
           @if (session.has('date-requests:create')) { <button mat-stroked-button (click)="requestDate(row)"><mat-icon>event_repeat</mat-icon>Solicitar fecha</button> }
         </div> }
       </section>
+      <section class="detail-section task-description" aria-labelledby="task-description-title">
+        <h2 id="task-description-title">Descripción de la tarea</h2>
+        <ocote-rich-text [value]="row['description']" emptyLabel="Sin descripción registrada." />
+      </section>
       <section class="detail-section"><header class="page-heading"><h2>Subtareas</h2>@if (canAddChild(row)) { <button mat-stroked-button (click)="addChild(row)"><mat-icon>add</mat-icon>Crear subtarea</button> }</header>
         @if (!children().length) { <p class="muted">Sin subtareas.</p> } @else { <div class="table-wrap" role="region" aria-label="Subtareas" tabindex="0"><table class="data-table"><thead><tr><th scope="col">Titulo</th><th scope="col">Inicio</th><th scope="col">Original</th><th scope="col">Vigente</th><th scope="col">Estado y puntualidad</th><th scope="col">Acciones</th></tr></thead><tbody>
           @for (child of children(); track child['id']) { <tr><td>{{ child['title'] }}</td><td>{{ child['start_date'] }}</td><td>{{ child['original_due_date'] }}</td><td>{{ child['due_date'] }}</td><td>{{ label(child['status']) }}<small>{{ label(child['punctuality_status']) }}</small></td>
-            <td>@if (!row['completed_at'] && child['status'] !== 'completed') { <div class="actions">
+            <td><div class="actions">
+              <button mat-icon-button aria-label="Ver detalles de subtarea" matTooltip="Ver detalles" (click)="viewChild(row, child)"><mat-icon>visibility</mat-icon></button>
+              @if (!row['completed_at'] && !row['cancelled_at'] && child['status'] !== 'completed' && !child['cancelled_at']) {
               @if (session.has('tasks:transition')) { <button mat-icon-button aria-label="Completar subtarea" matTooltip="Completar subtarea" (click)="completeChild(row, child)"><mat-icon>check_circle</mat-icon></button> }
               @if (session.has('tasks:manage')) { <button mat-icon-button aria-label="Editar subtarea" matTooltip="Editar subtarea" (click)="editChild(row,child)"><mat-icon>edit</mat-icon></button> }
               @if (canRemove(child,row)) { <button mat-icon-button aria-label="Eliminar subtarea" matTooltip="Eliminar subtarea" (click)="remove(child,row)"><mat-icon>delete_outline</mat-icon></button> }
@@ -61,7 +68,7 @@ import { RichText } from '../shared/rich-text';
                 @if (session.has('dates:decide')) { <button mat-menu-item (click)="due(child, row)"><mat-icon>edit_calendar</mat-icon>Cambiar compromiso</button> }
                 @if (session.has('date-requests:create')) { <button mat-menu-item (click)="requestDate(child, row)"><mat-icon>event_repeat</mat-icon>Solicitar fecha</button> }
               </mat-menu> }
-            </div> }</td></tr> }
+              }</div></td></tr> }
         </tbody></table></div> }
         <ocote-pager [state]="childPagination" [busy]="loading() || childBusy()" (navigate)="loadChildren($event)" (sizeChange)="resizeChildren($event)" />
       </section>
@@ -77,7 +84,8 @@ import { RichText } from '../shared/rich-text';
         @if (historyNext()) { <button mat-stroked-button [disabled]="historyBusy()" (click)="loadHistory(historyNext()!)">Mas eventos</button> }
       </section>
     }`,
-    styles: [`.history-snapshots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; padding-top:20px; } .history-snapshots > section { min-width:0; } .history-snapshots h4 { margin:0; color:var(--ocote-secondary); } @media (max-width:760px) { .history-snapshots { grid-template-columns:minmax(0,1fr); } }`]
+    styles: [`:host {display:block;min-width:0;} .task-description {width:100%;min-width:0;box-sizing:border-box;grid-column:1/-1;} .task-description h2 {margin:0 0 12px;}
+      .history-snapshots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; padding-top:20px; } .history-snapshots > section { min-width:0; } .history-snapshots h4 { margin:0; color:var(--ocote-secondary); } @media (max-width:760px) { .history-snapshots { grid-template-columns:minmax(0,1fr); } }`]
 })
 export class TaskDetailPage implements OnInit {
   readonly eventLabel = (value: unknown): string => codeLabel(value) === 'Sin clasificar' ? 'Evento de historial no reconocido' : codeLabel(value);
@@ -194,10 +202,22 @@ export class TaskDetailPage implements OnInit {
     await this.command('Solicitar cambio de fecha', [dateField('proposed_due_date','Fecha propuesta'),reason()], (task ? '/subtasks/' : '/tasks/') + text(row,'id') + '/due-date-requests', { expected_task_version:version(task ?? row),...(task ? { expected_subtask_version:version(row) } : {}) });
   }
   async addChild(row: Row): Promise<void> {
-    await this.command('Crear subtarea', [titleField(),dateField('start_date','Inicio'),dateField('due_date','Compromiso')], '/tasks/' + text(row,'id') + '/subtasks', { expected_version:version(row) });
+    if (!this.canAddChild(row)) return;
+    await this.command('Crear subtarea', [titleField(),dateField('start_date','Inicio'),dateField('due_date','Compromiso'),descriptionField(undefined,'Detalle y pasos')], '/tasks/' + text(row,'id') + '/subtasks', { expected_version:version(row) });
+  }
+  private canEditChild(task: Row, child: Row): boolean {
+    return this.session.has('tasks:manage') && !task['completed_at'] && !task['cancelled_at'] && child['status'] !== 'completed' && !child['cancelled_at'];
+  }
+  async viewChild(task: Row, child: Row): Promise<void> {
+    const result = await firstValueFrom(this.dialog.open<SubtaskDetail, SubtaskDetailData, string>(SubtaskDetail, {
+      width:'800px', maxWidth:'calc(100vw - 24px)', maxHeight:'90dvh', autoFocus:'first-heading',
+      data:{child, taskTitle:text(task,'title'), editable:this.canEditChild(task,child)},
+    }).afterClosed());
+    if (result === 'edit') await this.editChild(task, child);
   }
   async editChild(task: Row, row: Row): Promise<void> {
-    await this.command('Editar subtarea', [titleField(row)], '/subtasks/' + text(row,'id'), { expected_version:version(row),expected_task_version:version(task) }, 'PATCH');
+    if (!this.canEditChild(task,row)) return;
+    await this.command('Editar subtarea', [titleField(row),descriptionField(row,'Detalle y pasos')], '/subtasks/' + text(row,'id'), { expected_version:version(row),expected_task_version:version(task) }, 'PATCH');
   }
   async completeChild(task: Row, row: Row): Promise<void> {
     await this.command('Completar definitivamente · ' + text(row,'title'), [], '/subtasks/' + text(row,'id') + '/completion', { expected_version:version(row),expected_task_version:version(task) }, 'POST', 'La subtarea "' + text(row,'title') + '" quedara completada sin reapertura.');

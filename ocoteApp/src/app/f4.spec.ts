@@ -18,6 +18,7 @@ import { routes } from './app.routes';
 import { Shell } from './shell';
 import { TasksPage } from './operations/tasks.page';
 import { TaskDetailPage } from './operations/task-detail.page';
+import { RICH_PREFIX } from './shared/rich-text';
 import { RequestsPage } from './operations/requests.page';
 import { PlanningPage } from './operations/planning.page';
 import { AdminPage } from './admin/admin.page';
@@ -281,6 +282,126 @@ describe('F4 views, least privilege and command contracts (browser-only syntheti
     } as MatDialogRef<unknown>);
     return { data: () => open.calls.mostRecent().args[1]!.data as EditData };
   };
+  const steps = RICH_PREFIX + JSON.stringify({blocks:[
+    {kind:'heading', runs:[{text:'Revisar el expediente'}]},
+    {kind:'number', runs:[{text:'Validar anexos', bold:true}]},
+  ]});
+  const detailChild: Row = {
+    id:'child', task_id:syntheticTask['id'], title:'Inspección de anexos', version:3,
+    description:steps, status:'pending', punctuality_status:'pending', baseline_punctuality_status:'pending',
+    start_date:'2027-11-16', original_due_date:'2027-12-01', due_date:'2027-12-16',
+  };
+
+  it('0017 renders the rich task description at full width immediately before subtasks', async () => {
+    const fixture = await setup(TaskDetailPage, 'gerente', {id:syntheticTask['id']});
+    const host = fixture.nativeElement as HTMLElement;
+    const longText = 'SyntheticLongWord'.repeat(90);
+    fixture.componentInstance.task.set({...syntheticTask, description:RICH_PREFIX + JSON.stringify({blocks:[
+      {kind:'heading', runs:[{text:'Resumen'}]}, {kind:'number', runs:[{text:longText,bold:true}]},
+    ]})});
+    fixture.detectChanges();
+    const section = host.querySelector<HTMLElement>('.task-description')!;
+    const viewer = section.querySelector<HTMLElement>('ocote-rich-text')!;
+    expect(section.nextElementSibling?.querySelector('h2')?.textContent).toBe('Subtareas');
+    expect(viewer.querySelector('h3')?.textContent).toBe('Resumen');
+    expect(viewer.querySelector('ol .bold')?.textContent).toBe(longText);
+    for (const width of [360, 1280]) {
+      host.style.width = `${width}px`;
+      expect(section.getBoundingClientRect().width).toBeCloseTo(width, 0);
+      expect(viewer.getBoundingClientRect().width).toBeCloseTo(section.clientWidth, 0);
+      expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth + 1);
+    }
+    fixture.componentInstance.task.set({...syntheticTask,description:''}); fixture.detectChanges();
+    expect(viewer.textContent).toContain('Sin descripción registrada.');
+  });
+
+  for (const role of ['admin','lider','colaborador','gerente'] as Role[]) {
+    it(`0017 opens the read-only subtask detail from Actions for ${role}`, async () => {
+      const fixture = await setup(TaskDetailPage, role, {id:syntheticTask['id']});
+      fixture.componentInstance.children.set([detailChild]); fixture.detectChanges();
+      const eye = fixture.nativeElement.querySelector('tr td:last-child [aria-label="Ver detalles de subtarea"]') as HTMLButtonElement;
+      expect(eye.querySelector('mat-icon')?.textContent).toBe('visibility');
+      eye.click(); await fixture.whenStable(); fixture.detectChanges();
+      const dialog = fixture.debugElement.injector.get(MatDialog).openDialogs[0];
+      const pane = document.getElementById(dialog.id)!;
+      expect(pane.textContent).toContain(detailChild['title'] as string);
+      for (const key of ['start_date','original_due_date','due_date']) expect(pane.textContent).toContain(detailChild[key] as string);
+      expect(pane.querySelector('.status')?.textContent).toContain('Pendiente');
+      expect(pane.textContent).toContain('Versión');
+      expect(pane.querySelector('.steps ol .bold')?.textContent).toBe('Validar anexos');
+      expect(pane.querySelector('ocote-rich-editor')).toBeNull();
+      expect(!!pane.querySelector('button[mat-dialog-close="edit"]')).toBe(role==='admin'||role==='lider');
+      dialog.close(); await fixture.whenStable();
+      if (role==='gerente' || role==='colaborador') {
+        await fixture.componentInstance.editChild(syntheticTask,detailChild);
+        expect(fixture.debugElement.injector.get(MatDialog).openDialogs.length).toBe(0);
+      }
+      expect(api.writes).toEqual([]);
+    });
+  }
+
+  it('0017 keeps the eye available on closed work and wraps the modal at phone width', async () => {
+    const fixture = await setup(TaskDetailPage, 'admin', {id:syntheticTask['id']});
+    const closed={...detailChild,status:'completed',completed_at:'2027-12-01T10:00:00Z',description:''};
+    fixture.componentInstance.task.set({...syntheticTask,completed_at:closed.completed_at});
+    fixture.componentInstance.children.set([closed]); fixture.detectChanges();
+    fixture.nativeElement.querySelector('[aria-label="Ver detalles de subtarea"]').click();
+    await fixture.whenStable(); fixture.detectChanges();
+    const dialog = fixture.debugElement.injector.get(MatDialog).openDialogs[0];
+    dialog.updateSize('336px');
+    const pane = document.getElementById(dialog.id)!;
+    expect(pane.textContent).toContain('Completada');
+    expect(pane.textContent).toContain('Cierre real');
+    expect(pane.textContent).toContain('Sin detalle registrado.');
+    expect(pane.querySelector('button[mat-dialog-close="edit"]')).toBeNull();
+    const content = pane.querySelector<HTMLElement>('mat-dialog-content')!;
+    expect(content.scrollWidth).toBeLessThanOrEqual(content.clientWidth + 1);
+    dialog.close(); await fixture.whenStable();
+    expect(api.writes).toEqual([]);
+  });
+
+  it('0017 creates subtask steps through the rich editor with the parent version', async () => {
+    const fixture = await setup(TaskDetailPage, 'colaborador', {id:syntheticTask['id']});
+    const pending = fixture.componentInstance.addChild(syntheticTask);
+    await fixture.whenStable(); fixture.detectChanges();
+    const dialog = fixture.debugElement.injector.get(MatDialog).openDialogs[0];
+    const editor = dialog.componentInstance as Editor;
+    editor.form.patchValue({title:'Anexos',start_date:'2027-11-16',due_date:'2027-12-01'});
+    const input = document.getElementById(dialog.id)!.querySelector<HTMLElement>('[contenteditable="true"][aria-label="Detalle y pasos"]')!;
+    const heading=document.createElement('h3'); heading.textContent='Verificar';
+    input.replaceChildren(heading); input.dispatchEvent(new Event('input',{bubbles:true}));
+    const description=editor.form.controls['description'].value;
+    expect(description).toContain(RICH_PREFIX); expect(description).toContain('"kind":"heading"');
+    await editor.save(); await pending;
+    expect(api.writes[0]).toEqual({method:'POST',path:'/tasks/synthetic-task/subtasks',body:{
+      title:'Anexos',start_date:'2027-11-16',due_date:'2027-12-01',description,expected_version:7,
+    }});
+  });
+
+  it('0017 opens the versioned rich editor from the eye and preserves steps after a 409', async () => {
+    const fixture = await setup(TaskDetailPage, 'lider', {id:syntheticTask['id']});
+    const dialogs = fixture.debugElement.injector.get(MatDialog);
+    fixture.componentInstance.children.set([detailChild]); fixture.detectChanges();
+    fixture.nativeElement.querySelector('[aria-label="Ver detalles de subtarea"]').click();
+    await fixture.whenStable(); fixture.detectChanges();
+    document.getElementById(dialogs.openDialogs[0].id)!.querySelector<HTMLButtonElement>('button[mat-dialog-close="edit"]')!.click();
+    await fixture.whenStable(); fixture.detectChanges();
+    const dialog=dialogs.openDialogs[0], editor=dialog.componentInstance as Editor;
+    expect(editor.form.controls['description'].value).toBe(steps);
+    const input = document.getElementById(dialog.id)!.querySelector<HTMLElement>('[contenteditable="true"]')!;
+    expect(input.querySelector('ol strong')?.textContent).toBe('Validar anexos');
+    input.append(document.createTextNode('Anotar criterio')); input.dispatchEvent(new Event('input',{bubbles:true}));
+    const draft=editor.form.controls['description'].value;
+    const write=spyOn(api,'command').and.rejectWith(new HttpErrorResponse({status:409,error:{code:'VERSION_CONFLICT'}}));
+    await editor.save(); fixture.detectChanges();
+    expect(write).toHaveBeenCalledWith('/subtasks/child', {title:detailChild['title'], description:draft, expected_version:3, expected_task_version:7}, 'PATCH');
+    expect(editor.issue()?.conflict).toBeTrue();
+    expect(editor.form.controls['description'].value).toBe(draft);
+    expect(input.textContent).toContain('Anotar criterio');
+    await editor.save(); expect(write).toHaveBeenCalledTimes(1);
+    dialog.close(false); await fixture.whenStable();
+  });
+
   for (const role of ['admin','lider','gerente','colaborador'] as Role[]) {
     it('0016 restricts task evidence editing to task-management roles: ' + role, async () => {
       const fixture=await setup(TaskDetailPage,role,{id:'synthetic-task'});

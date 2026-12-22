@@ -1,5 +1,35 @@
 # OCOTE: estado actual y roadmap
 
+## 59. Detalle Enriquecido De Subtareas0017 (2026-12-21)
+
+El esquema hasta0016 carecia de descripcion en subtasks. Nueva head unica0017 (sin
+aplicar): TEXT NOT NULL DEFAULT '', limite10000 y downgrade bloqueado. No se modifican
+0001-0016, roles SQL, datos/historia existentes, dependencias, instalacion o rc32.
+Sin PG1 real, commit ni empaquetado. El ensayo opt-in comprueba preservacion y restore
+del esquema final; conserva el presupuesto de conexiones de la correccion anterior.
+
+Las subtareas admiten los mismos pasos enriquecidos que `tasks.description` sin HTML
+ejecutable. Alta/edicion con permisos y versiones previos; omitir en PATCH conserva
+el detalle, '' explicito lo vacia. Lecturas incluyen descripcion y metadatos. Historial
+y auditoria son transaccionales. Tarea a todo ancho antes de la tabla y ojo por fila
+para todos sus lectores. Editar desde el modal reutiliza el editor y conserva el borrador
+ante409. Manuales y [SDD](01-spec-driven-development.md#detalle-enriquecido-de-subtareas0017-2026-12-21)
+actualizados. [Comando PG1](05-paquetizacion-instalacion-y-actualizaciones.md#27-ensayo-de-subtareas0017-2026-12-21).
+
+Gates focales: 25 casos PG0 de subtarea; 73 de entrega/fundacion, 6 PG1 omitidos.
+Angular completo 339/339 y Architect production success=true, 453.44 kB iniciales/60
+archivos. Los ocho casos de UI nuevos pasan, incluidas medidas de ancho 360/1280 CSS.
+La tanda F4 aislada encontro un fallo preexistente de render de Timeline; la suite
+completa posterior paso sin modificar ese test. Ruff completo y pip check aprobados.
+
+PG0 sobre 16 suites, con LOCALAPPDATA temporal: 839 casos distintos aprobados y 47
+omitidos. Primera tanda: 424/33; segunda: 413/14 y dos fallos por ISCC no encontrado
+en el perfil temporal. Los dos casos Inno aprobaron al repetirlos con OCOTE_ISCC
+explicito y el mismo aislamiento, sin modificar pruebas ni instalar dependencias.
+No se cuenta la ejecucion inicial interrumpida. Las advertencias corresponden a
+Starlette/httpx y al manifest duplicado intencional de la prueba negativa. Los 27
+archivos protegidos, incluidas las revisiones0001-0016, conservan sus hashes de HEAD.
+
 ## 58. Evidencia Obligatoria Por Tarea0016 (2026-12-21)
 
 El titular autoriza tasks.requires_evidence, nueva0016 posterior a0015, backend/API,
