@@ -43,6 +43,13 @@ export const descriptionField = (row?: Row): Field => ({
   max: 10000,
   value: row?.['description'] ?? '',
 });
+export const evidenceRequirementField = (row?: Row): Field => ({
+  key: 'requires_evidence',
+  label: 'Requiere evidencia para completar',
+  type: 'check',
+  value: row?.['requires_evidence'] ?? false,
+  help: 'Bloquea el paso a Completado hasta adjuntar y seleccionar al menos una evidencia verificada de esta tarea. No bloquea etapas intermedias salvo que ellas exijan evidencia.',
+});
 export const dateField = (
   key: string,
   label: string,
@@ -263,7 +270,7 @@ export class TasksPage implements OnInit {
     try {
       const priorities = options(await this.api.all('/catalogs/priorities'));
       const result = await firstValueFrom(this.dialog.open(Editor,{width:'640px',maxWidth:'96vw',data:{
-        title:'Editar tarea',fields:[titleField(row),descriptionField(row),{key:'priority_id',label:'Prioridad',type:'select',required:true,value:row['priority_id'],options:priorities}],
+        title:'Editar tarea',fields:[titleField(row),descriptionField(row),evidenceRequirementField(row),{key:'priority_id',label:'Prioridad',type:'select',required:true,value:row['priority_id'],options:priorities}],
         submit:(values:Row) => this.api.command('/tasks/' + text(row,'id'),{...values,expected_version:version(row)},'PATCH'),
       }}).afterClosed());
       if (result) await this.load();
@@ -434,6 +441,7 @@ export class TasksPage implements OnInit {
               fields: [
                 titleField(),
                 descriptionField(),
+                evidenceRequirementField(),
                 dateField('start_date', 'Inicio'),
                 dateField('due_date', 'Compromiso'),
                 {

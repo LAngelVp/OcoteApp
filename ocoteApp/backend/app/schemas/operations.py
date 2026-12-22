@@ -97,6 +97,7 @@ class TaskCreate(MetadataValues):
     priority_id: UUID | None = None
     title: Title
     description: TaskDescription = ""
+    requires_evidence: bool = Field(default=False, strict=True)
     start_date: CivilDate
     due_date: CivilDate
 
@@ -105,6 +106,7 @@ class TaskUpdate(Versioned):
     title: Title
     description: TaskDescription
     priority_id: UUID | None = None
+    requires_evidence: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def no_null_priority(self):

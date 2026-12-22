@@ -1,5 +1,71 @@
 # OCOTE: estado actual y roadmap
 
+## 58. Evidencia Obligatoria Por Tarea0016 (2026-12-21)
+
+El titular autoriza tasks.requires_evidence, nueva0016 posterior a0015, backend/API,
+Angular, PG0 y ensayo PG1 opt-in preparado, sin SQL real/PG1/LOCALAPPDATA/commit.
+Arbol inicialmente limpio.0001-0015/scripts/logos/locks y privilegios protegidos;
+no cambios a la instalacion ni al payload rc31 existente. Fases previas permanecen
+cerradas y actas anteriores intactas; no se renumeran contratos de dominio.
+
+0016 agrega BOOLEAN NOT NULL DEFAULT false, unica head/downgrade bloqueado. No UPDATE
+de tareas, historia, fechas, versiones o parametros. Modelo/API expone el flag en
+crear/editar y estado compartido de detalle/listados/Kanban. Admin/lider en su alcance
+pueden cambiarlo; colaborador/gerente rechazados, tareas terminales/409 protegidos.
+Omitir el campo en edicion conserva su valor. Historial/auditoria antes/despues en
+la transaccion existente y version optimista, sin vocabularios SQL nuevos.
+
+Exigencia efectiva: etapa requiere OR (tarea requiere AND kind="completed"). Tarea
+formal puede avanzar por etapas intermedias sin archivos si la etapa no los exige.
+El cierre exige seleccion de evidencia disponible/verificada de la propia tarea.
+Reglas de subtareas/dependencias, integridad/anulacion y carga configurada intactas.
+UI agrega casilla autorizada con ayuda, indicador detalle/Kanban y modal con la misma
+regla, avisos/carga/seleccion/version tras upload, sin saltarse el requisito.
+
+Entrega/instalacion/readiness/cadena16 y --schema-step0015-0016 actualizados.
+PG1 preparado: tres UUID propias, tarea/historia sinteticas anteriores, source0015,
+dump cifrado/restore autenticado, upgrade0016/no-op en dos destinos/preservacion false,
+segundo dump cifrado0016/restore en tercera UUID/compare_release_snapshot/ACL/seguridad/
+no-op. Captura getpass, limpieza finally; nunca ocoteAppDatabase. No ejecutado en
+este turno, no afirmar homologacion PostgreSQL18.4 ni migracion aplicada por mocks.
+
+Gates finales:44 focales backend aprobadas; PG0 afectado770 aprobadas/43 omitidas/
+2 advertencias/175.72s. Ruff backend/desktop/packaging y pip check aprobados.
+Angular completo331/331/13.241s; Architect production success=true/453.44kB/60 archivos/
+18.916s, presupuestos intactos. Los19 casos Angular nuevos pasan. La tanda focal
+F4+task-evidence mantiene una asercion aislada de Timeline buscando .vis-timeline;
+su test/logica no se modificaron y la suite completa posterior paso, sin ocultar
+el resultado focal ni ampliar este incremento a corregir Timeline.
+Advertencias PG0: Starlette/httpx y manifest duplicado intencional en negativo de firma.
+26 protegidos incluidas0001-0015 coinciden con HEAD por hash. DDL PostgreSQL, unica
+head16 y downgrade bloqueado verificados offline. Seis documentos/H1/nueve enlaces/
+anclas/tabla del manual/historia previa y git diff --check aprobados.
+SHA256 de la revision0016:
+67cc7f679d77cb40f09347c9214bbf983cec76d873b1b8938dcf3308439aebc0.
+
+Contratos: [SDD](01-spec-driven-development.md#evidencia-por-tarea0016-2026-12-21),
+[arquitectura](02-arquitectura.md#tareas0016-y-exigencia-efectiva-2026-12-21) y
+[entrega26](05-paquetizacion-instalacion-y-actualizaciones.md#26-evidencia-por-tarea-y-ensayo0016-2026-12-21).
+Manual de formularios/README backend actualizados. Siguiente puerta: ensayo PG1
+explicito antes de nuevo paquete firmado/actualizacion autorizada; no reiniciar
+runtime0015 ni aplicar0016 al operador por este cierre tecnico local.
+
+### PG1 Manual Bloqueado Por Conexiones Y Correccion Offline (2026-12-21)
+
+El titular reporta que su ensayo0015->0016 falla en migrate_database con
+psycopg.OperationalError/too many connections for role ocote_migrador; no resultado
+PG1 completo acreditado. No se consulta PostgreSQL ni se aumenta CONNECTION LIMIT.
+El engine temporal usa NullPool y conserva try/finally dispose. source/restored/
+target se cierran en bloques with antes de migrar, no-op o pg_dump; comparaciones
+conservan sus dos conexiones, sin sumar un engine/subproceso dentro de esos bloques.
+Sin cambios a0001-0016, protegidos, privilegios, instalacion/LOCALAPPDATA o commit.
+
+Tres casos PG0 con AST/dobles verifican scopes y NullPool/dispose en exito, error de
+upgrade y error al conectar. Suites delivery_postgres/delivery_recovery:28 aprobadas/
+5 omitidas/4.09s; Ruff de ambos tests y git diff --check aprobados. Comprobaciones
+offline no sustituyen el reensayo real: el titular debe repetir el mismo selector
+0015-0016 con captura privada nueva, sin reutilizar capturas del intento anterior.
+
 ## 57. Catalogo Ampliado De Evidencias0015 (2026-12-21)
 
 Decision del titular tras lectura: la lista suma21 codigos, no20; confirma conservar

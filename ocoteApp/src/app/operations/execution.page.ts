@@ -176,7 +176,11 @@ function safeContent(value: string): HTMLElement {
                       </button>
                     }
                   </header>
-                  <small>{{ responsible(row) }}</small>
+                  <small>{{ responsible(row) }}
+                    @if (row['requires_evidence']) {
+                      <mat-icon [inline]="true" matTooltip="Requiere evidencia para completar" aria-label="Requiere evidencia para completar">attach_file</mat-icon>
+                    }
+                  </small>
                   <dl>
                     <div>
                       <dt>Original</dt>

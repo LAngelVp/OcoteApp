@@ -497,6 +497,7 @@ def create_task(db, user, body, request, *, template_version_id=None):
     db.flush()
     initial_metadata(db, user, record, body, request, "task")
     history(db, request, user, record, {}, "task_created")
+    administrative_event(db, request, user, record, {}, "task_created")
     return task_view(db, record, user)
 
 
@@ -535,7 +536,10 @@ def change_task(db, user, identity, body, request, command):
         )
         if not target or not target.is_active or not edge or user.role not in edge.allowed_roles:
             raise CommandError(422, "INVALID_TRANSITION")
-        if target.requires_evidence and not body.evidence_ids:
+        evidence_required = target.requires_evidence or (
+            task.requires_evidence and target.kind == "completed"
+        )
+        if evidence_required and not body.evidence_ids:
             raise CommandError(422, "EVIDENCE_REQUIRED")
         if body.evidence_ids:
             from app.services.evidence import available
@@ -567,6 +571,8 @@ def change_task(db, user, identity, body, request, command):
         task.title, task.description = body.title, body.description
         if "priority_id" in body.model_fields_set:
             task.priority_id = priority(db, body.priority_id)
+        if "requires_evidence" in body.model_fields_set:
+            task.requires_evidence = body.requires_evidence
     else:
         setattr(
             task,
@@ -585,6 +591,7 @@ def change_task(db, user, identity, body, request, command):
     if command == "stage_changed":
         details = {
             "evidence_ids": body.evidence_ids,
+            "evidence_required": bool(evidence_required),
             "stage_rules": {
                 field: getattr(target, field)
                 for field in ("id", "version", "kind", "requires_reason", "requires_evidence")
@@ -595,6 +602,8 @@ def change_task(db, user, identity, body, request, command):
     history(
         db, request, user, task, before, command, getattr(body, "reason", None), details=details
     )
+    if command == "task_updated" and task.requires_evidence != before["requires_evidence"]:
+        administrative_event(db, request, user, task, before, command)
     return task_view(db, task, user)
 
 

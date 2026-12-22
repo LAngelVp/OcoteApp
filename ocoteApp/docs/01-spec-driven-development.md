@@ -1,5 +1,40 @@
 # OCOTE: especificacion funcional y visual
 
+### Evidencia Por Tarea0016 (2026-12-21)
+
+[Acta58](03-estado-actual-y-roadmap.md#58-evidencia-obligatoria-por-tarea0016-2026-12-21)
+registra el incremento autorizado, sin reabrir RF/RN/D/F ni reescribir0015 o anteriores.
+tasks.requires_evidence es booleano no nulo, false por defecto. Las tareas anteriores
+quedan false; no se cambia su version, fechas, etapa, historial ni auditoria existente.
+No se cambia automaticamente la configuracion de etapas ni la politica de archivos.
+
+La exigencia efectiva al mover es stage.requires_evidence OR
+(task.requires_evidence AND stage.kind="completed"). El kind tecnico decide el cierre,
+no el nombre visible de la etapa. Debe seleccionarse al menos una evidencia disponible
+y verificada de la misma tarea; se conserva la comprobacion de integridad y anulacion.
+
+| Etapa exige | Tarea exige | Destino | Evidencia obligatoria |
+| --- | --- | --- | --- |
+| false | false | completed | No |
+| false | true | completed | Si |
+| false | true | open o blocked | No |
+| true | Cualquier valor | Cualquier etapa | Si |
+
+Solo admin y lider dentro de su departamento pueden establecer/editar el flag.
+colaborador/gerente no pueden modificarlo, tampoco enviando false; no se admiten
+ediciones de tareas completadas/anuladas. Crear acepta booleano estricto/default false;
+editar usa expected_version, y omitir el campo conserva su valor. Cambios a false/true
+quedan en task_history task_updated y audit_events administration_changed, con antes/
+despues y version, en la transaccion del comando; el alta registra task_created.
+Detalle/listados/Kanban lo exponen mediante la lectura existente del estado de tarea.
+
+Crear/Editar agrega "Requiere evidencia para completar" solo en formularios de gestion
+autorizados, con ayuda; detalle/Kanban muestran indicador. El modal usa la misma regla
+efectiva, seleccion obligatoria y avisos de ausencia/cargas deshabilitadas, sin bypass.
+El Administrador puede desmarcar la exigencia global de Completado en Etapas y marcar
+solo tareas de entregables formales. Una etapa que siga exigiendo evidencia prevalece.
+0016/PG1 real pendientes de aplicacion/ensayo; no nueva instalacion por gates locales.
+
 ### Catalogo Ampliado De Evidencias0015 (2026-12-21)
 
 [Acta57](03-estado-actual-y-roadmap.md#57-catalogo-ampliado-de-evidencias0015-2026-12-21)

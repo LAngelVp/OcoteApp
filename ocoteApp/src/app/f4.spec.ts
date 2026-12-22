@@ -281,6 +281,72 @@ describe('F4 views, least privilege and command contracts (browser-only syntheti
     } as MatDialogRef<unknown>);
     return { data: () => open.calls.mostRecent().args[1]!.data as EditData };
   };
+  for (const role of ['admin','lider','gerente','colaborador'] as Role[]) {
+    it('0016 restricts task evidence editing to task-management roles: ' + role, async () => {
+      const fixture=await setup(TaskDetailPage,role,{id:'synthetic-task'});
+      const open=spyOn(fixture.debugElement.injector.get(MatDialog),'open').and.returnValue({afterClosed:()=>of(false)} as MatDialogRef<unknown>);
+      const task={...syntheticTask,requires_evidence:true};
+      await fixture.componentInstance.editTask(task);
+      if (role==='admin' || role==='lider') {
+        const data=open.calls.mostRecent().args[1]!.data as EditData;
+        expect(data.fields.find(field=>field.key==='requires_evidence')?.value).toBeTrue();
+        expect(data.fields.find(field=>field.key==='requires_evidence')?.type).toBe('check');
+        await data.submit({title:'Synthetic task',description:'',requires_evidence:false});
+        expect(api.writes[0].body['requires_evidence']).toBeFalse();
+        expect(api.writes[0].body['expected_version']).toBe(7);
+        expect(api.writes[0].method).toBe('PATCH');
+      } else {
+        expect(open).not.toHaveBeenCalled();expect(api.writes).toEqual([]);
+        expect(fixture.nativeElement.textContent).not.toContain('Requiere evidencia para completar');
+      }
+    });
+    it('0016 restricts task evidence creation and defaults to false: ' + role, async () => {
+      const fixture=await setup(TasksPage,role);
+      const original=api.response;
+      api.response=(path,query)=>path==='/annual-plans'
+        ? {items:[{id:'synthetic-plan',status:'active'}]}
+        : path==='/objectives' ? {items:[{id:'synthetic-objective',annual_plan_id:'synthetic-plan',department_id:'synthetic-department',title:'Synthetic'}]}
+        : original(path,query);
+      let captured:EditData|undefined;
+      const open=spyOn(fixture.debugElement.injector.get(MatDialog),'open').and.callFake((_component,config)=>{
+        const data=config!.data as EditData;
+        if (data.title==='Seleccionar objetivo') {
+          void data.submit({objective_id:'synthetic-objective'});
+          return {afterClosed:()=>of(true)} as MatDialogRef<unknown>;
+        }
+        captured=data;return {afterClosed:()=>of(false)} as MatDialogRef<unknown>;
+      });
+      await fixture.componentInstance.create();
+      if (role==='admin' || role==='lider') {
+        expect(captured?.fields.find(field=>field.key==='requires_evidence')?.value).toBeFalse();
+        expect(captured?.fields.find(field=>field.key==='requires_evidence')?.help).toContain('Completado');
+        await captured!.submit({title:'Synthetic',description:'',requires_evidence:true,start_date:'2027-01-01',due_date:'2027-12-31',assignee_id:'synthetic-user',priority_id:'synthetic-priority'});
+        expect(api.writes[0].path).toBe('/tasks');
+        expect(api.writes[0].body['requires_evidence']).toBeTrue();
+      } else expect(open).not.toHaveBeenCalled();
+    });
+  }
+  it('0016 hides task evidence editing for completed and cancelled tasks', async () => {
+    const fixture=await setup(TaskDetailPage,'admin',{id:'synthetic-task'});
+    const open=spyOn(fixture.debugElement.injector.get(MatDialog),'open');
+    for (const field of ['completed_at','cancelled_at']) {
+      await fixture.componentInstance.editTask({...syntheticTask,[field]:'2026-12-21T00:00:00Z'});
+    }
+    expect(open).not.toHaveBeenCalled();expect(api.writes).toEqual([]);
+  });
+  it('0016 shows the discreet task evidence indicator only when required', async () => {
+    const fixture=await setup(TaskDetailPage,'admin',{id:'synthetic-task'});
+    fixture.componentInstance.task.set({...syntheticTask,requires_evidence:true});fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[aria-label="Requiere evidencia para completar"]')).not.toBeNull();
+    fixture.componentInstance.task.set({...syntheticTask,requires_evidence:false});fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[aria-label="Requiere evidencia para completar"]')).toBeNull();
+  });
+  it('0016 shows the task evidence indicator on the actual Kanban card', async () => {
+    const fixture=await setup(ExecutionPage,'admin',{},{view:'kanban'});
+    fixture.componentInstance.lanes.set([{stage:{id:'synthetic-open',name:'Abierta'},count:1,items:[{...syntheticTask,requires_evidence:true}]}]);
+    fixture.detectChanges();await fixture.whenStable();fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.task-card [aria-label="Requiere evidencia para completar"]')).not.toBeNull();
+  });
   it('uses rounded navigation and a dark corporate surface without changing permissions', async () => {
     const fixture = await setup(Shell);
     const navigation = fixture.nativeElement.querySelector(

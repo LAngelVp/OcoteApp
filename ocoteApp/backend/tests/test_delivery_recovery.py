@@ -58,6 +58,147 @@ def catalogs():
     return baseline | {"indexes": indexes}, baseline | {"indexes": restored_indexes}
 
 
+@pytest.mark.parametrize("value", [False, True, None, "false", "missing"])
+def test_task_evidence_preservation_accepts_only_false_addition(value):
+    before = {"rows": {"tasks": [json.dumps({"id": "synthetic", "title": "Previous"})]},
+              "columns": []}
+    record = {"id": "synthetic", "title": "Previous"}
+    if value != "missing":
+        record["requires_evidence"] = value
+    after = {"rows": {"tasks": [json.dumps(record)]}, "columns": [
+        ("tasks", "requires_evidence", "boolean", "NO", "false", None, None, None),
+    ]}
+    comparator = delivery_support.load_support()
+    if value is False:
+        comparator.preserved(before, after)
+        after["rows"]["tasks"] = [json.dumps(record | {"title": "Changed"})]
+        with pytest.raises(RuntimeError, match="Historical value changed"):
+            comparator.preserved(before, after)
+    else:
+        with pytest.raises(RuntimeError, match="Unexpected task evidence initialization"):
+            comparator.preserved(before, after)
+
+
+def test_task_evidence_preservation_keeps_existing_true_and_rejects_column_change():
+    column = ("tasks", "requires_evidence", "boolean", "NO", "false", None, None, None)
+    snapshot = {"rows": {"tasks": [json.dumps({"id": "synthetic", "requires_evidence": True})]},
+                "columns": [column]}
+    comparator = delivery_support.load_support()
+    comparator.preserved(snapshot, snapshot)
+    with pytest.raises(RuntimeError, match="Unexpected task evidence column"):
+        comparator.preserved({"rows": {"tasks": []}, "columns": []},
+                              snapshot | {"columns": [column[:4] + ("true",) + column[5:]]})
+
+
+def test_task_evidence_revision_chain_and_postgresql_ddl():
+    from io import StringIO
+
+    from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+
+    config = Config("backend/alembic.ini")
+    config.set_main_option("script_location", "backend/alembic")
+    directory = ScriptDirectory.from_config(config)
+    assert directory.get_heads() == ["20261221_0016"]
+    assert len(list(directory.walk_revisions())) == 16
+    revision = directory.get_revision(HEAD)
+    assert revision.down_revision == "20261221_0015"
+    output = StringIO()
+    context = MigrationContext.configure(dialect_name="postgresql", opts={
+        "as_sql": True, "output_buffer": output,
+    })
+    with Operations.context(context):
+        revision.module.upgrade()
+    assert output.getvalue().strip() == (
+        "ALTER TABLE tasks ADD COLUMN requires_evidence BOOLEAN DEFAULT false NOT NULL;"
+    )
+    with pytest.raises(RuntimeError):
+        revision.module.downgrade()
+
+
+def test_pg1_0015_0016_selector_is_isolated_and_clears_synthetic_credentials(monkeypatch):
+    import sys
+    from unittest.mock import create_autospec
+
+    monkeypatch.setenv("OCOTE_RUN_PG_TESTS", "1")
+    monkeypatch.setattr(sys, "argv", ["delivery_recovery", "pg1", "--schema-step", "0015-0016",
+                                    "--pg-bin", "database/postgres/bin"])
+    monkeypatch.setattr(recovery, "read_password", lambda prompt: "synthetic test double")
+    driver = create_autospec(pytest.main, return_value=0)
+    monkeypatch.setattr(pytest, "main", driver)
+    assert recovery.main() == 0
+    assert driver.call_args.args[0][-1].endswith(
+        "test_delivery_postgres.py::test_real_0015_to_0016_encrypted_restore")
+    assert not recovery.PG1_CREDENTIALS
+
+
+@pytest.mark.parametrize("failure", [None, "upgrade", "connect"])
+def test_schema_rehearsal_closes_connections_before_migrations_and_disposes(failure):
+    import ast
+
+    from sqlalchemy.pool import NullPool
+
+    path = Path(__file__).with_name("test_delivery_postgres.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    schema = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                  and node.name == "schema_restore_rehearsal")
+
+    class ConnectionScopes(ast.NodeVisitor):
+        connections = 0
+        migrations = 0
+        engines = 0
+
+        def visit_With(self, node):
+            opened = sum(isinstance(item.context_expr, ast.Call)
+                         and isinstance(item.context_expr.func, ast.Attribute)
+                         and isinstance(item.context_expr.func.value, ast.Name)
+                         and item.context_expr.func.value.id == "psycopg"
+                         and item.context_expr.func.attr == "connect" for item in node.items)
+            self.connections += opened
+            assert self.connections <= 2
+            self.generic_visit(node)
+            self.connections -= opened
+
+        def visit_Call(self, node):
+            if isinstance(node.func, ast.Name) and node.func.id == "migrate_database":
+                assert self.connections == 0
+                self.migrations += 1
+            if isinstance(node.func, ast.Name) and node.func.id == "create_engine":
+                pool = next(value.value for value in node.keywords if value.arg == "poolclass")
+                assert isinstance(pool, ast.Name) and pool.id == "NullPool"
+                self.engines += 1
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "pg_run":
+                assert self.connections == 0
+            self.generic_visit(node)
+
+    scopes = ConnectionScopes()
+    scopes.visit(schema)
+    assert scopes.migrations == 6 and scopes.engines == 1 and scopes.connections == 0
+    helper = next(node for node in ast.walk(schema) if isinstance(node, ast.FunctionDef)
+                  and node.name == "migrate_database")
+    engine = MagicMock()
+    constructor, command = MagicMock(return_value=engine), MagicMock()
+    if failure == "upgrade":
+        command.upgrade.side_effect = RuntimeError("Synthetic upgrade failure")
+    if failure == "connect":
+        engine.connect.side_effect = RuntimeError("Synthetic connect failure")
+    namespace = {"create_engine": constructor, "NullPool": NullPool, "psycopg": MagicMock(),
+                 "migration": {"user": "synthetic"}, "Config": MagicMock(), "Path": Path,
+                 "__file__": str(path), "command": command}
+    exec(compile(ast.Module(body=[helper], type_ignores=[]), str(path), "exec"), namespace)
+    if failure:
+        with pytest.raises(RuntimeError, match="Synthetic"):
+            namespace["migrate_database"]("synthetic_uuid", "synthetic_head")
+    else:
+        namespace["migrate_database"]("synthetic_uuid", "synthetic_head")
+    assert constructor.call_args.kwargs["poolclass"] is NullPool
+    engine.dispose.assert_called_once_with()
+    if failure != "connect":
+        engine.connect.return_value.__exit__.assert_called_once()
+
+
 @pytest.mark.parametrize("head", [recovery.SOURCE, HEAD])
 def test_inherited_file_validator_casts_pass_strict_catalog_comparison(head):
     before, after = catalogs()

@@ -1,5 +1,44 @@
 # OCOTE: paquetizacion, instalacion y actualizaciones
 
+## 26. Evidencia Por Tarea Y Ensayo0016 (2026-12-21)
+
+[Acta58](03-estado-actual-y-roadmap.md#58-evidencia-obligatoria-por-tarea0016-2026-12-21)
+registra head20261221_0016/16 revisiones.0015 y anteriores inmutables. Nueva columna
+tasks.requires_evidence BOOLEAN NOT NULL DEFAULT false; datos/historia/versiones
+anteriores conservados, sin privilegios SQL nuevos ni cambio de politica de archivos.
+El runtime0016 requiere esquema0016: no desplegarlo directamente contra0015.
+
+El Administrador puede quitar evidencia obligatoria global de Completado en Etapas
+con el comando administrativo versionado existente. No se hace automaticamente:
+active "Requiere evidencia para completar" solo en las tareas formales que correspondan.
+Admin/lider en su departamento pueden editar tareas abiertas; la regla OR de etapa/
+cierre de tarea y la seleccion verificada siguen siendo servidor, no solo checkbox.
+
+Desde raiz Git Bash con PostgreSQL18.4 de desarrollo ya activo y roles existentes:
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=1 PYTHONPATH=backend PYTHONUTF8=1 PYTHONIOENCODING=utf-8 backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery pg1 --schema-step 0015-0016 --pg-bin database/postgres/bin --port 5432
+```
+
+El programa captura postgres/migrador sin eco; no passwords/DSN por argumentos o chat.
+Default pg1 ahora0015-0016; pasos historicos disponibles con selector explicito.
+Ensayo en tres UUID propias: fuente0015 con tarea/historia sinteticas y zona UTC,
+dump cifrado/descifrado autenticado/restore UUID, upgrade0016/no-op en fuente y destino,
+requires_evidence=false/version1/historial preservado; segundo dump cifrado0016 y
+restore en tercera UUID, compare_release_snapshot de catalogos reales/ACL/seguridad/
+datos y no-op. Temporales/UUID se limpian en finally, nunca el origen del operador.
+
+delivery_support solo permite la columna nueva boolean/NO/default false y valores
+false para tareas anteriores. No normaliza true/null/string ni cambios historicos;
+un origen0016 conserva sus flags en no-op. El comparador estricto de pg_restore18.4
+y cercos/firma/backup/reapertura no se relajan para aprobar. Este ensayo no se ejecuto
+en la implementacion actual; gates PG0/Angular no lo sustituyen.
+
+No cambiar rc31, instalacion/LOCALAPPDATA, claves, servicios o historiales para simular
+actualizacion. Solo tras PG1 aprobada procede un nuevo artefacto firmado coherente
+con0016 y actualizacion autorizada usando el protocolo vigente; no reusar recover
+rc28 como actualizador generico ni modificar evidencias firmadas anteriores.
+
 ## 25. Catalogo21 Y Puerta De Entrega0015 (2026-12-21)
 
 [Acta57](03-estado-actual-y-roadmap.md#57-catalogo-ampliado-de-evidencias0015-2026-12-21)

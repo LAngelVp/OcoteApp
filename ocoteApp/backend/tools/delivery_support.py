@@ -61,6 +61,16 @@ def build_support(root):
     header.body.extend(ast.parse('''
 historical_preserved = preserved
 def preserved(before, after, *, ledger=False):
+    task_column = next((column for column in after.get("columns", [])
+                        if tuple(column[:2]) == ("tasks", "requires_evidence")), None)
+    original_task_column = any(tuple(column[:2]) == ("tasks", "requires_evidence")
+                               for column in before.get("columns", []))
+    if task_column is not None and not original_task_column:
+        if tuple(task_column[:5]) != ("tasks", "requires_evidence", "boolean", "NO", "false"):
+            raise RuntimeError("Unexpected task evidence column")
+        if any(json.loads(row).get("requires_evidence") is not False
+               for row in after["rows"].get("tasks", [])):
+            raise RuntimeError("Unexpected task evidence initialization")
     original = before["rows"].get("system_settings", [])
     current = after["rows"].get("system_settings", [])
     if not any(json.loads(row)["key"] == "evidence_allowed_types" for row in original):

@@ -17,7 +17,7 @@ import { Feedback } from '../shared/feedback';
 import { codeLabel, instant, label, nested, progress, reference } from '../shared/presentation';
 import { RecordDetails } from '../shared/record-details';
 import { Pager, Pagination } from '../shared/pager';
-import { dateField, descriptionField, titleField } from './tasks.page';
+import { dateField, descriptionField, evidenceRequirementField, titleField } from './tasks.page';
 import { Evidence } from './evidence';
 import { Transition } from './transition';
 import { Collaboration, CollaborationIndicators } from './collaboration';
@@ -32,6 +32,7 @@ import { RichText } from '../shared/rich-text';
     @if (task(); as row) {
       <section class="detail-section"><dl class="facts"><div><dt>Plan</dt><dd>{{ nested(row, 'annual_plan')['title'] }}</dd></div><div><dt>Objetivo</dt><dd>{{ nested(row, 'objective')['title'] }}</dd></div>
         <div><dt>Etapa</dt><dd><span class="status" [class.bad]="stageKind(row) === 'blocked'">{{ stageName(row) }}</span></dd></div><div><dt>Prioridad</dt><dd>{{ nested(row, 'priority')['name'] }}</dd></div>
+        @if (row['requires_evidence']) { <div><dt>Evidencia</dt><dd><mat-icon matTooltip="Requiere evidencia para completar" aria-label="Requiere evidencia para completar">attach_file</mat-icon> Requerida para completar</dd></div> }
         <div><dt>Responsable</dt><dd>{{ assigneeName(row) }}</dd></div><div><dt>Inicio</dt><dd>{{ row['start_date'] }}</dd></div>
         <div><dt>Compromiso original</dt><dd>{{ row['original_due_date'] }}</dd></div><div><dt>Compromiso vigente</dt><dd>{{ row['due_date'] }}</dd></div>
         <div><dt>Puntualidad original</dt><dd>{{ label(row['baseline_punctuality_status']) }}<small>{{ row['baseline_delay_days'] }} dias de retraso</small></dd></div>
@@ -165,10 +166,11 @@ export class TaskDetailPage implements OnInit {
     if (result) { this.notice.set(result === 'reload' ? 'Datos recargados. Revisa las versiones antes de volver a editar.' : 'Cambio guardado.'); await this.load(); }
   }
   async editTask(row: Row): Promise<void> {
+    if (!this.session.has('tasks:manage') || row['completed_at'] || row['cancelled_at']) return;
     try {
       const priorities = await this.api.all('/catalogs/priorities');
       if (!priorities.some(priority => priority['id'] === row['priority_id'])) priorities.push(nested(row, 'priority'));
-      await this.command('Editar tarea', [titleField(row), descriptionField(row), { key: 'priority_id', label: 'Prioridad', type: 'select', required: true, value: row['priority_id'], options: options(priorities) }], '/tasks/' + text(row,'id'), { expected_version: version(row) }, 'PATCH');
+      await this.command('Editar tarea', [titleField(row), descriptionField(row), evidenceRequirementField(row), { key: 'priority_id', label: 'Prioridad', type: 'select', required: true, value: row['priority_id'], options: options(priorities) }], '/tasks/' + text(row,'id'), { expected_version: version(row) }, 'PATCH');
     } catch (error) { this.issue.set(problem(error)); }
   }
   async assign(row: Row): Promise<void> {

@@ -2,6 +2,7 @@ import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
+import { provideRouter } from '@angular/router';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { of } from 'rxjs';
@@ -13,6 +14,7 @@ import { EvidenceUpload } from './operations/evidence-upload';
 import { EditData, Editor } from './shared/editor';
 import { RICH_PREFIX, RichText, safeLink } from './shared/rich-text';
 import { RichTextEditor } from './shared/rich-text-editor';
+import { evidenceRequirementField } from './operations/tasks.page';
 
 const task: Row = {id:'task',title:'Synthetic task',stage_id:'open',version:7,completed_at:null};
 const formats=[{code:'pdf',label:'PDF',media_type:'application/pdf',extensions:['.pdf']}];
@@ -163,5 +165,62 @@ describe('Task rich text and evidence contracts without real backend', () => {
     expect(api.upload).toHaveBeenCalledWith(task,file);expect(ref.close).toHaveBeenCalledWith(uploaded);
     fixture.componentInstance.issue.set({conflict:true} as never);await fixture.componentInstance.upload();
     expect(api.upload).toHaveBeenCalledTimes(1);
+  });
+  it('0016 renders a false-default checkbox and sends boolean task evidence values', async () => {
+    const submit=jasmine.createSpy('submit').and.resolveTo({});
+    const ref={close:jasmine.createSpy('close'),disableClose:false};
+    await TestBed.configureTestingModule({imports:[Editor],providers:[provideNoopAnimations(),
+      {provide:MAT_DIALOG_DATA,useValue:{title:'Crear tarea',fields:[evidenceRequirementField()],submit}},
+      {provide:MatDialogRef,useValue:ref},
+    ]}).compileComponents();
+    const fixture=TestBed.createComponent(Editor);fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('mat-checkbox').textContent).toContain('Requiere evidencia para completar');
+    const field=fixture.componentInstance.form.controls['requires_evidence'];
+    expect(field.value).toBeFalse();
+    field.setValue(true);await fixture.componentInstance.save();
+    expect(submit).toHaveBeenCalledWith({requires_evidence:true});
+    expect(evidenceRequirementField().help).toContain('No bloquea etapas intermedias');
+  });
+  for (const [taskRequired,stageRequired,kind,required] of [
+    [false,false,'completed',false], [true,false,'completed',true],
+    [true,false,'open',false], [false,true,'open',true],
+    [false,true,'completed',true], [true,true,'completed',true],
+  ] as const) {
+    it(`0016 transition enforces task=${taskRequired}, stage=${stageRequired}, kind=${kind}`, async () => {
+      const captured:EditData={title:'',fields:[],submit:async ()=>({})};
+      const api={get:jasmine.createSpy('get').and.callFake(async (path:string) => path === '/catalogs/workflow'
+        ? {stages:[{id:'done',name:'Destino',kind,requires_evidence:stageRequired}],transitions:[{from_stage_id:'open',to_stage_id:'done'}]}
+        : {items:[{id:'verified',original_name:'Verified.pdf'}],uploads_configured:false}),
+        command:jasmine.createSpy('command').and.resolveTo({})};
+      const dialog={open:(_component:unknown,options:{data:EditData})=>{Object.assign(captured,options.data);return {afterClosed:()=>of(false)};}};
+      await TestBed.configureTestingModule({imports:[Editor],providers:[provideNoopAnimations(),provideRouter([]),
+        {provide:Api,useValue:api},{provide:MatDialog,useValue:dialog},{provide:Session,useValue:{has:()=>true}},
+        {provide:MAT_DIALOG_DATA,useValue:captured},{provide:MatDialogRef,useValue:{close:()=>{}}},
+      ]}).compileComponents();
+      await TestBed.inject(Transition).open({...task,requires_evidence:taskRequired},'done');
+      const fixture=TestBed.createComponent(Editor);fixture.detectChanges();
+      expect(!!captured.fields.find(field=>field.key==='evidence_ids')?.required).toBe(required);
+      expect(!!captured.evidenceLink).toBe(required);
+      expect(api.get.calls.allArgs().filter(args=>args[0].endsWith('/evidence')).length).toBe(required ? 1 : 0);
+      expect(fixture.componentInstance.form.invalid).toBe(required);
+      if (required) fixture.componentInstance.form.controls['evidence_ids'].setValue(['verified']);
+      expect(fixture.componentInstance.form.valid).toBeTrue();
+      await fixture.componentInstance.save();
+      expect(api.command.calls.mostRecent().args[1].expected_version).toBe(7);
+      if (required) expect(api.command.calls.mostRecent().args[1].evidence_ids).toEqual(['verified']);
+    });
+  }
+  it('0016 task-required closing reports missing evidence and disabled uploads without bypass', async () => {
+    let data!:EditData;
+    const api={get:async (path:string)=>path==='/catalogs/workflow'
+      ? {stages:[{id:'done',name:'Completado',kind:'completed',requires_evidence:false}],transitions:[{from_stage_id:'open',to_stage_id:'done'}]}
+      : {items:[],uploads_configured:false}};
+    const dialog={open:(_component:unknown,options:{data:EditData})=>{data=options.data;return {afterClosed:()=>of(false)};}};
+    TestBed.configureTestingModule({providers:[{provide:Api,useValue:api},{provide:MatDialog,useValue:dialog},{provide:Session,useValue:{has:()=>true}}]});
+    await TestBed.inject(Transition).open({...task,requires_evidence:true},'done');
+    expect(data.message).toContain('No hay evidencias verificadas');
+    expect(data.message).toContain('Las cargas no estan habilitadas');
+    expect(data.fields.find(field=>field.key==='evidence_ids')?.required).toBeTrue();
+    expect(data.actions).toEqual([]);
   });
 });

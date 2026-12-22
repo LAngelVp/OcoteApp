@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Computed, DateTime, ForeignKey, String, Text
+from sqlalchemy import BigInteger, Computed, DateTime, ForeignKey, String, Text, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -50,6 +50,7 @@ class Task(Cancellable, Mutable, Base):
     priority_id: Mapped[UUID] = mapped_column(ForeignKey("priorities.id", ondelete="RESTRICT"))
     title: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
+    requires_evidence: Mapped[bool] = mapped_column(default=False, server_default=false())
     start_date: Mapped[date]
     original_due_date: Mapped[date]
     due_date: Mapped[date]

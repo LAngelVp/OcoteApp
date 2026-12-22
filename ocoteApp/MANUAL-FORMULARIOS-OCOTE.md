@@ -2092,7 +2092,8 @@ sin resultados no demuestra ausencia global de tareas.
 
 #### Seleccionar objetivo / Crear tarea / Editar tarea
 
-**Para que sirve:** crear tarea bajo objetivo autorizado o actualizar texto/prioridad.
+**Para que sirve:** crear tarea bajo objetivo autorizado o actualizar texto/prioridad
+y exigencia de evidencia para completar.
 **Acceso y requisitos:** Admin/Lider, plan activo/departamento activo/responsable valido.
 
 | Campo en pantalla | Tipo de control | Obligatorio | Para que sirve | Reglas y restricciones exactas | Ejemplo de llenado |
@@ -2100,6 +2101,7 @@ sin resultados no demuestra ausencia global de tareas.
 | Objetivo de un plan activo | Selector en modal previo | Si al crear | Fijar contexto padre. | Solo objetivos visibles de plan activo; Continuar no crea tarea. | Expedientes documentales revisados |
 | Titulo | Texto en Crear/Editar | Si | Identificar trabajo. | 1 a 200. | `Revisar el expediente documental de ejemplo` |
 | Descripcion | Area de texto en Crear/Editar | No | Detalle de trabajo. | Maximo 10000, vacio permitido. | `Verificar documentos y registrar observaciones en el recurso autorizado.` |
+| Requiere evidencia para completar | Casilla en Crear/Editar | No; false por defecto | Reservar evidencia obligatoria para entregables formales. | Solo Admin/Lider en su alcance; no editar tareas completadas/anuladas. Al cerrar exige seleccionar evidencia verificada de esta tarea. No bloquea etapas intermedias salvo que la etapa exija evidencia. | Marcar para un expediente documental formal; dejar desmarcada para seguimiento ordinario. |
 | Inicio | Fecha, solo Crear | Si | Inicio de tarea. | ISO real, dentro de objetivo y <=Compromiso. | `2027-01-04` |
 | Compromiso | Fecha, solo Crear | Si | Fecha original y vigente inicial. | ISO real >=inicio y <=fin de objetivo; original se sella desde alta. | `2027-01-08` |
 | Responsable | Selector, solo Crear | Si | Persona asignada. | Activo, no Gerente, mismo departamento del objetivo; no nombre libre. | Colaborador autorizado del departamento |
@@ -2109,7 +2111,14 @@ sin resultados no demuestra ausencia global de tareas.
 
 **Ejemplo guiado:** Crear tarea, objetivo/Continuar; complete formulario, Guardar abre
 detalle. Etapa inicial viene del flujo, no del usuario; no hay input Estado/Avance/Cierre/
-Motivo/password. Editar solo titulo/descripcion/prioridad, Guardar/version automatica.
+Motivo/password. Editar titulo/descripcion/prioridad y casilla de evidencia, Guardar/
+version automatica. El Administrador puede desmarcar la exigencia global de Completado
+en Etapas y marcar solo entregables formales; si la etapa requiere evidencia, esa
+regla sigue aplicando aunque la tarea no la requiera. Detalle/Kanban muestran indicador.
+El modal de cierre exige seleccion verificada y avisa si no hay archivos o las cargas
+no estan habilitadas; un archivo ya verificado puede seleccionarse aunque no se puedan
+hacer nuevas cargas. Omitir requires_evidence en una edicion API conserva el valor.
+Contrato0016: [acta58](docs/03-estado-actual-y-roadmap.md#58-evidencia-obligatoria-por-tarea0016-2026-12-21).
 **Errores comunes:** 422 fechas/prioridad/responsable/campo requerido, 409 plan no activo/
 tarea completada/version; no cambiar parent o original a traves de Editar.
 

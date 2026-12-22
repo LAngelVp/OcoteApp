@@ -1,5 +1,34 @@
 # OCOTE: arquitectura y modelo de datos
 
+### Tareas0016 Y Exigencia Efectiva (2026-12-21)
+
+[Acta58](03-estado-actual-y-roadmap.md#58-evidencia-obligatoria-por-tarea0016-2026-12-21)
+gobierna head20261221_0016 despues de0015: ADD COLUMN tasks.requires_evidence BOOLEAN
+DEFAULT false NOT NULL, sin nueva tabla/GRANT/backfill UPDATE/historial reescrito.
+Downgrade bloqueado. El default constante de PostgreSQL conserva las filas anteriores
+con valor efectivo false y sin ejecutar comandos de edicion/versionado de tareas.
+
+El modelo y TaskCreate/TaskUpdate publican el booleano; TaskUpdate distingue campo
+omitido de false explicito. state/task_view conserva la misma lectura para detalle,
+lista y Kanban. operations.change_task controla rol/alcance, locks de padres/tarea,
+open_task y expected_version antes de cambiar el flag. history incluye antes/despues
+y administrative_event reutiliza el evento auditable cerrado administration_changed.
+
+La regla stage.requires_evidence OR (task.requires_evidence AND kind="completed")
+solo aumenta la exigencia en cierre. available verifica pertenencia/alcance/anulacion/
+integridad de las evidencias seleccionadas. El progreso, originales y reglas de
+subtareas/dependencias/campos obligatorios conservan sus controles anteriores.
+Angular reutiliza Editor/Field check/ayuda contextual y el modal de evidencias.
+
+Entrega exige16 revisiones y readiness0016;0015 no esta lista para ese runtime.
+delivery_support conserva el comparador historico y agrega una guarda limitada:
+columna nueva boolean/NO/default false y tareas antiguas false. Cualquier otro valor
+o cambio historico falla; un no-op0016 conserva flags true ya existentes. No se
+relajan compare_release_snapshot, catalogos, ACL, grants, firma o cercos de reapertura.
+PG1 preparado incluye restore cifrado0015, upgrade/no-op y un segundo dump cifrado0016
+restaurado en otra UUID para comparar el esquema resultante real. No ejecutado;
+la compilacion offline del DDL no homologa pg_restore en PostgreSQL18.4 por si sola.
+
 ### Catalogo0015 Y Validacion De Documentos (2026-12-21)
 
 [Acta57](03-estado-actual-y-roadmap.md#57-catalogo-ampliado-de-evidencias0015-2026-12-21)

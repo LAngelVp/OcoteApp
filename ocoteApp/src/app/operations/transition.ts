@@ -28,7 +28,8 @@ export class Transition {
     const actions: EditorAction[] = [];
     let current = row;
     let message = 'La tarea "' + text(row, 'title') + '" pasara a "' + text(target, 'name') + '".';
-    if (target['requires_evidence']) {
+    const evidenceRequired = !!(target['requires_evidence'] || (row['requires_evidence'] && target['kind'] === 'completed'));
+    if (evidenceRequired) {
       const path = '/tasks/' + text(row, 'id') + '/evidence';
       const page = await this.api.get<Page & { uploads_configured: boolean; upload_limit_bytes:number; validation_label?:string; allowed_types?:EvidenceFormat[]; accept?:string }>(path, { limit: '5' });
       const files = page.next_cursor ? [...page.items, ...await this.api.all(path, { cursor: page.next_cursor })] : page.items;
@@ -50,7 +51,7 @@ export class Transition {
     }
     return firstValueFrom(this.dialog.open(Editor, { width: '640px', maxWidth: '96vw', data: {
       title: 'Cambiar a ' + text(target, 'name'), fields, actions,
-      evidenceLink:target['requires_evidence'] ? '/tareas/' + encodeURIComponent(text(row,'id')) : undefined,
+      evidenceLink:evidenceRequired ? '/tareas/' + encodeURIComponent(text(row,'id')) : undefined,
       message,
       submit: (values: Row) => this.api.command('/tasks/' + text(row, 'id') + '/stage-transitions', {
         ...values, expected_version: version(current), to_stage_id: target!['id'],
