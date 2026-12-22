@@ -2092,7 +2092,8 @@ sin resultados no demuestra ausencia global de tareas.
 
 #### Seleccionar objetivo / Crear tarea / Editar tarea
 
-**Para que sirve:** crear tarea bajo objetivo autorizado o actualizar texto/prioridad.
+**Para que sirve:** crear tarea bajo objetivo autorizado o actualizar texto/prioridad
+y exigencia de evidencia para completar.
 **Acceso y requisitos:** Admin/Lider, plan activo/departamento activo/responsable valido.
 
 | Campo en pantalla | Tipo de control | Obligatorio | Para que sirve | Reglas y restricciones exactas | Ejemplo de llenado |
@@ -2100,6 +2101,7 @@ sin resultados no demuestra ausencia global de tareas.
 | Objetivo de un plan activo | Selector en modal previo | Si al crear | Fijar contexto padre. | Solo objetivos visibles de plan activo; Continuar no crea tarea. | Expedientes documentales revisados |
 | Titulo | Texto en Crear/Editar | Si | Identificar trabajo. | 1 a 200. | `Revisar el expediente documental de ejemplo` |
 | Descripcion | Area de texto en Crear/Editar | No | Detalle de trabajo. | Maximo 10000, vacio permitido. | `Verificar documentos y registrar observaciones en el recurso autorizado.` |
+| Requiere evidencia para completar | Casilla en Crear/Editar | No; false por defecto | Reservar evidencia obligatoria para entregables formales. | Solo Admin/Lider en su alcance; no editar tareas completadas/anuladas. Al cerrar exige seleccionar evidencia verificada de esta tarea. No bloquea etapas intermedias salvo que la etapa exija evidencia. | Marcar para un expediente documental formal; dejar desmarcada para seguimiento ordinario. |
 | Inicio | Fecha, solo Crear | Si | Inicio de tarea. | ISO real, dentro de objetivo y <=Compromiso. | `2027-01-04` |
 | Compromiso | Fecha, solo Crear | Si | Fecha original y vigente inicial. | ISO real >=inicio y <=fin de objetivo; original se sella desde alta. | `2027-01-08` |
 | Responsable | Selector, solo Crear | Si | Persona asignada. | Activo, no Gerente, mismo departamento del objetivo; no nombre libre. | Colaborador autorizado del departamento |
@@ -2109,7 +2111,14 @@ sin resultados no demuestra ausencia global de tareas.
 
 **Ejemplo guiado:** Crear tarea, objetivo/Continuar; complete formulario, Guardar abre
 detalle. Etapa inicial viene del flujo, no del usuario; no hay input Estado/Avance/Cierre/
-Motivo/password. Editar solo titulo/descripcion/prioridad, Guardar/version automatica.
+Motivo/password. Editar titulo/descripcion/prioridad y casilla de evidencia, Guardar/
+version automatica. El Administrador puede desmarcar la exigencia global de Completado
+en Etapas y marcar solo entregables formales; si la etapa requiere evidencia, esa
+regla sigue aplicando aunque la tarea no la requiera. Detalle/Kanban muestran indicador.
+El modal de cierre exige seleccion verificada y avisa si no hay archivos o las cargas
+no estan habilitadas; un archivo ya verificado puede seleccionarse aunque no se puedan
+hacer nuevas cargas. Omitir requires_evidence en una edicion API conserva el valor.
+Contrato0016: [acta58](docs/03-estado-actual-y-roadmap.md#58-evidencia-obligatoria-por-tarea0016-2026-12-21).
 **Errores comunes:** 422 fechas/prioridad/responsable/campo requerido, 409 plan no activo/
 tarea completada/version; no cambiar parent o original a traves de Editar.
 
@@ -2155,12 +2164,20 @@ evidencia/motivo/campos, 409 PENDING_SUBTASKS/dependencias/impedimentos/version.
 #### Subtareas: crear, titulo, fechas y completar
 
 **Para que sirve:** descomponer tarea y calcular avance. **Acceso y requisitos:** Subtareas
-activo para escrituras; gestion Admin/Lider, completar Admin/Lider/Colaborador en tarea
-autorizada, compromiso Admin/Gerente. Heredan responsable/contexto, no asignacion propia.
+activo para escrituras; Admin/Lider en su alcance y Colaborador en su tarea asignada pueden
+crear. Editar titulo o pasos corresponde a Admin/Lider; Gerente solo consulta el detalle.
+Completar y cambiar compromisos conservan sus permisos anteriores. Heredan el responsable.
+
+A partir del esquema0017, la descripcion de la **tarea** ocupa todo el ancho justo antes
+de Subtareas. Cada **subtarea** tiene pasos propios: en Acciones seleccione el ojo
+**Ver detalles**, tambien disponible tras el cierre. El dialogo muestra estado, puntualidad,
+inicio, compromisos original/vigente, cierre real si aplica, version y pasos. Fechas y
+referencias de soporte se pueden desplegar. Abrir o cerrar la consulta no escribe datos.
 
 | Campo en pantalla | Tipo de control | Obligatorio | Para que sirve | Reglas y restricciones exactas | Ejemplo de llenado |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| Titulo | Texto en Crear subtarea / Editar subtarea | Si | Nombre de parte del trabajo. | 1 a 200; edicion solo titulo, sin descripcion/porcentaje/responsable. | `Comprobar anexos documentales` |
+| Titulo | Texto en Crear subtarea / Editar subtarea | Si | Nombre de parte del trabajo. | 1 a 200; no cambia responsable ni avance. | `Comprobar anexos documentales` |
+| Detalle y pasos | Editor enriquecido en Crear/Editar | No | Documentar instrucciones y criterios. | Hasta 10000 caracteres incluido el formato; admite encabezados, listas, negrita, cursiva y enlaces HTTPS seguros. No interpreta HTML. | Lista numerada: revisar los anexos, contrastar las fechas y registrar la conclusion. |
 | Inicio | Fecha en Crear subtarea | Si | Primer dia. | ISO dentro de tarea y <=Compromiso; no posterior al compromiso original de tarea. | `2027-01-04` |
 | Compromiso | Fecha en Crear subtarea | Si | Original/vigente inicial de hijo. | ISO >=inicio, <=original de tarea y <=vigente de tarea. | `2027-01-06` |
 | Nuevo inicio | Fecha en Cambiar inicio de subtarea | Si | Reprogramar inicio. | Dentro de tarea, <=original/vigente del hijo; no altera original. | `2027-01-05` si permitido |
@@ -2168,8 +2185,12 @@ autorizada, compromiso Admin/Gerente. Heredan responsable/contexto, no asignacio
 | Nuevo compromiso | Fecha en Cambiar compromiso de subtarea | Si | Fecha vigente del hijo. | >=inicio, <=vigente de tarea; conserva original hijo y contencion original padre. | `2027-01-07` si aprobado |
 | Motivo | Area de texto en Cambiar compromiso | Si | Justificar decision. | 10 a 2000; Admin/Gerente. | `Aprobar la fecha vigente de la subtarea conservando su compromiso original.` |
 
-**Ejemplo guiado:** Subtarea, titulo/inicio/compromiso, Guardar (sin motivo/password).
-Acciones de subtarea permite titulo/inicio/compromiso/solicitud segun rol. Completar
+**Ejemplo guiado:** Crear subtarea, indicar titulo/inicio/compromiso, anotar pasos y guardar.
+El boton Editar del dialogo abre el mismo formulario de edicion cuando el rol y el estado
+lo permiten. Un conflicto409 mantiene el borrador y bloquea reenvios hasta descarte y
+recarga explicitos. Una descripcion vacia es valida; las subtareas anteriores a0017
+muestran "Sin detalle registrado." hasta que alguien autorizado documente sus pasos.
+Acciones de subtarea permite titulo/pasos/inicio/compromiso/solicitud segun rol. Completar
 definitivamente abre confirmacion **sin inputs**; Guardar sella status/completed_at del
 servidor y no admite reapertura. Solicitar fecha usa apartado 22.
 **Errores comunes:** 409 tarea/subtarea completada/version de padre o hijo, 422 contencion/

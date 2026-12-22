@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { Component, effect, inject, InjectionToken, OnDestroy, OnInit, signal, untracked } from '@angular/core';
 import { ReactiveFormsModule, FormControl, FormGroup, Validators } from '@angular/forms';
@@ -27,6 +28,7 @@ export const SSO_NAVIGATION = new InjectionToken<(url: string) => void>('SSO nav
 });
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
     imports: [ReactiveFormsModule, MatButtonModule, MatFormFieldModule, MatInputModule, MatIconModule, Feedback, LogoImage],
     template: `<main class="login-page"><div class="login-brand"><img ocoteLogo src="/logos/ocote-complete.webp" width="1200" height="660" alt="OCOTE: Sistema de Gestion y Evaluacion" fetchpriority="high">
     <h1 class="sr-only">OCOTE</h1></div>
@@ -176,6 +178,7 @@ export class LoginPage implements OnInit, OnDestroy {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   selector: 'ocote-external-identities',
   imports: [DatePipe, MatButtonModule, MatIconModule, MatTooltipModule, Pager, Feedback],
   styles: [`:host{display:block;min-width:0}.identity{padding:16px 0;border-bottom:1px solid var(--ocote-border);display:flex;justify-content:space-between;gap:12px}.identity div{min-width:0;overflow-wrap:anywhere}.providers{display:flex;gap:8px;flex-wrap:wrap}.providers button{height:auto;min-height:44px;white-space:normal;overflow-wrap:anywhere}.meta{color:var(--ocote-text-secondary);font-size:.875rem}`],
@@ -255,6 +258,7 @@ export class ExternalIdentities implements OnDestroy {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
     imports: [ReactiveFormsModule, MatButtonModule, MatFormFieldModule, MatInputModule, Feedback, ExternalIdentities],
     template: `<header class="page-heading"><div><p class="eyebrow">CUENTA</p><h1>Mi perfil</h1></div></header>
     <section class="profile"><dl><dt>Nombre</dt><dd>{{ session.user()?.display_name }}</dd><dt>Correo</dt><dd>{{ session.user()?.email }}</dd>

@@ -15,13 +15,13 @@ def migration_directory():
 
 def test_0012_upgrade_plans_single_revision_and_second_upgrade_is_noop():
     directory = migration_directory()
-    assert directory.get_heads() == ["20261130_0012"]
-    assert len(directory._upgrade_revs("head", "20261126_0011")) == 1
-    assert directory._upgrade_revs("head", "20261130_0012") == []
+    assert directory.get_revision("20261130_0012").down_revision == "20261126_0011"
+    assert len(directory._upgrade_revs("20261130_0012", "20261126_0011")) == 1
+    assert directory._upgrade_revs("20261130_0012", "20261130_0012") == []
 
 
 def test_0012_preserves_existing_provider_expressions_and_truthful_metadata(monkeypatch):
-    migration = migration_directory().get_revision("head").module
+    migration = migration_directory().get_revision("20261130_0012").module
     operations = MagicMock()
     monkeypatch.setattr(migration, "op", operations)
     migration.upgrade()
@@ -293,7 +293,7 @@ def test_structural_activation_rejects_missing_reason():
         )
 
 
-@pytest.mark.parametrize("source_head", ["20261126_0011", "20261130_0012"])
+@pytest.mark.parametrize("source_head", ["20261126_0011", "20261130_0012", "20261221_0013"])
 def test_upgrade_rehearses_target_before_source_and_preserves_receipt(
     tmp_path,
     monkeypatch,
@@ -308,7 +308,7 @@ def test_upgrade_rehearses_target_before_source_and_preserves_receipt(
     from tools import delivery_support
     from tools import delivery_upgrade as upgrade
 
-    target_head = "20261130_0012"
+    target_head = upgrade.HEAD
     source_name, restore_name = "ocoteAppDatabase", "ocote_f2_restore_" + "a" * 32
     heads = {source_name: source_head, restore_name: source_head}
     stages, ledger = [], []

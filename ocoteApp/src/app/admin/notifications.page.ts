@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { Component, effect, inject, signal, untracked } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
@@ -33,6 +34,7 @@ export function rulePayload(values: Row, record?: Row): Row {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   imports: [DatePipe, MatButtonModule, MatIconModule, MatTabsModule, MatTooltipModule, Feedback],
   styles: [`:host{display:block;min-width:0}section{padding:24px 0;border-bottom:1px solid var(--ocote-border)}h2{font-size:1.25rem}.toolbar,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.line{padding:16px 0;border-bottom:1px solid var(--ocote-border)}.line p{margin:0;min-width:0;overflow-wrap:anywhere}.meta{font-size:.875rem;color:var(--ocote-text-secondary)}.actions{display:flex;gap:4px;flex-wrap:wrap}.empty{padding:24px 0;color:var(--ocote-text-secondary)}.result{padding:12px 0;border-bottom:1px solid var(--ocote-border)}`],
   template: `<header class="page-heading"><div><p class="eyebrow">ADMINISTRACION</p><h1>Notificaciones</h1></div><button mat-icon-button aria-label="Recargar notificaciones" matTooltip="Recargar" (click)="load()" [disabled]="loading()"><mat-icon>refresh</mat-icon></button></header><ocote-feedback [issue]="issue()" />@if (notice()) { <p role="status">{{ notice() }}</p> }@if (loading()) { <p role="status">Cargando configuracion...</p> }

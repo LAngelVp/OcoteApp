@@ -125,7 +125,9 @@ def settings(actor: Administrator, db: Database):
     return {
         "items": [
             service.project(record)
-            for record in db.scalars(select(SystemSetting).order_by(SystemSetting.key))
+            for record in db.scalars(select(SystemSetting).where(
+                SystemSetting.key.in_(service.SETTING_KEYS),
+            ).order_by(SystemSetting.key))
         ]
     }
 

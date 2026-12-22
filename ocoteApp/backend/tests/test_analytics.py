@@ -567,6 +567,31 @@ def test_transport_interruption_records_failure_without_changing_content():
     assert recorded == ["transport_failed"]
     assert response.body == b"synthetic"
 
+def test_large_export_is_streamed_from_private_spool_and_removed_after_disconnect():
+    from pathlib import Path
+
+    import anyio
+
+    from app.services.exports import ExportResponse
+
+    recorded, blocks = [], []
+    response = ExportResponse(b"x" * 300000, media_type="text/csv", filename="synthetic.csv",
+                              failure=lambda: recorded.append("failed"))
+    temporary = Path(response.temporary.name)
+    assert response.body == b"" and temporary.is_dir()
+
+    async def execute():
+        async def send(message):
+            if message["type"] == "http.response.body":
+                blocks.append(message["body"])
+                raise OSError("synthetic disconnect")
+
+        with pytest.raises(OSError):
+            await response({"type": "http"}, None, send)
+
+    anyio.run(execute)
+    assert len(blocks[0]) == 65536 and recorded == ["failed"]
+    assert not temporary.exists() and response.stream.closed
 
 @pytest.mark.parametrize("race", ["create", "recalculate", "finalize"])
 def test_real_evaluation_races_preserve_one_version_and_cohort(historical, race):

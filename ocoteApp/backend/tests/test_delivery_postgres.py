@@ -236,5 +236,232 @@ def test_clean_setup_and_preserving_upgrade_uuid_only(tmp_path):
         assert reports[-1]["stage"] == "complete"
 
 
+def test_real_0012_to_0013_encrypted_restore(tmp_path):
+    schema_restore_rehearsal(tmp_path, "20261130_0012", "20261221_0013")
+
+
+def test_real_0013_to_0014_encrypted_restore(tmp_path):
+    schema_restore_rehearsal(tmp_path, "20261221_0013", "20261221_0014")
+
+
+def test_real_0014_to_0015_encrypted_restore(tmp_path):
+    schema_restore_rehearsal(tmp_path, "20261221_0014", "20261221_0015")
+
+
+def test_real_0015_to_0016_encrypted_restore(tmp_path):
+    schema_restore_rehearsal(tmp_path, "20261221_0015", "20261221_0016")
+
+
+def test_real_0016_to_0017_encrypted_restore(tmp_path):
+    schema_restore_rehearsal(tmp_path, "20261221_0016", "20261221_0017")
+
+
+def seed_restore_task(source, department):
+    from argon2 import PasswordHasher
+
+    actor, horizon, priority, stage, plan, objective, task = [uuid4() for _index in range(7)]
+    source.execute("INSERT INTO system_settings(id,key,value) VALUES(%s,'organization_timezone',"
+                   "%s::jsonb)", (uuid4(), json.dumps("UTC")))
+    source.execute("INSERT INTO users(id,department_id,email,display_name,password_hash,role)"
+                   " VALUES(%s,%s,%s,%s,%s,'admin')", (actor, department,
+                   "restore@example.invalid", "Synthetic restore actor",
+                   PasswordHasher().hash("Synthetic restore fixture only")))
+    source.execute("INSERT INTO horizon_types(id,code,name,position) VALUES(%s,'custom',%s,0)",
+                   (horizon, "Synthetic custom horizon"))
+    source.execute("INSERT INTO priorities(id,code,name,position) VALUES(%s,'normal',%s,0)",
+                   (priority, "Synthetic normal priority"))
+    source.execute("INSERT INTO workflow_stages(id,code,name,position,kind,is_initial)"
+                   " VALUES(%s,'synthetic_open',%s,0,'open',true)",
+                   (stage, "Synthetic open stage"))
+    source.execute("INSERT INTO annual_plans(id,title,horizon_type,start_date,due_date,status,"
+                   "created_by,activated_at) VALUES(%s,%s,'custom','2027-01-01','2027-12-31',"
+                   "'active',%s,clock_timestamp())", (plan, "Synthetic restore plan", actor))
+    source.execute("INSERT INTO objectives(id,annual_plan_id,department_id,title,horizon_type,"
+                   "start_date,due_date,created_by) VALUES(%s,%s,%s,%s,'custom','2027-01-01',"
+                   "'2027-12-31',%s)", (objective, plan, department, "Synthetic objective", actor))
+    source.execute("INSERT INTO tasks(id,objective_id,assignee_id,created_by,stage_id,priority_id,"
+                   "title,start_date,original_due_date,due_date) VALUES(%s,%s,%s,%s,%s,%s,%s,"
+                   "'2027-01-01','2027-12-31','2027-12-31')",
+                   (task, objective, actor, actor, stage, priority, "Synthetic previous task"))
+    source.execute("INSERT INTO task_history(task_id,actor_id,event_type,before_data,after_data,"
+                   "request_id) VALUES(%s,%s,'task_created','{}','{}',%s)", (task, actor, uuid4()))
+    return task
+
+
+def schema_restore_rehearsal(tmp_path, source_head, target_head):
+    import psycopg
+    from alembic.config import Config
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import NullPool
+
+    from alembic import command
+    from tools import delivery_support, delivery_upgrade
+    from tools.delivery_recovery import PG1_CREDENTIALS, uuid_database
+
+    if not PG1_CREDENTIALS:
+        pytest.fail("Run tools.delivery_recovery pg1 for private password capture; "
+                    "never use CLI DSNs")
+    importlib.import_module("app.main")
+    binaries = Path(PG1_CREDENTIALS["pg_bin"])
+    for name in ("pg_dump.exe", "pg_restore.exe"):
+        assert (binaries / name).is_file()
+    admin = {"host": "127.0.0.1", "hostaddr": "127.0.0.1", "port": PG1_CREDENTIALS["port"],
+             "dbname": "postgres", "user": "postgres",
+             "password": PG1_CREDENTIALS["admin_password"],
+             "sslmode": "disable", "connect_timeout": 5, "options": "-c timezone=UTC"}
+    migration = admin | {"user": "ocote_migrador",
+                         "password": PG1_CREDENTIALS["migrator_password"]}
+    comparator = delivery_support.load_support()
+    with uuid_database(admin) as source_name, uuid_database(admin) as destination_name:
+        assert source_name != destination_name and "ocoteAppDatabase" not in {
+            source_name, destination_name,
+        }
+        def migrate_database(name, target):
+            engine = create_engine("postgresql+psycopg://", hide_parameters=True,
+                poolclass=NullPool,
+                creator=lambda: psycopg.connect(**(migration | {"dbname": name})))
+            try:
+                with engine.connect() as connection:
+                    config = Config(str(Path(__file__).parents[1] / "alembic.ini"))
+                    config.set_main_option("script_location",
+                                           str(Path(__file__).parents[1] / "alembic"))
+                    config.attributes.update(connection=connection, expected_database=name)
+                    command.upgrade(config, target)
+            finally:
+                engine.dispose()
+
+        migrate_database(source_name, source_head)
+        with psycopg.connect(**(migration | {"dbname": source_name}), autocommit=True) as source:
+            department = uuid4()
+            source.execute("INSERT INTO departments(id,code,name) VALUES(%s,%s,%s)",
+                           (department, "pg1_delivery", "Synthetic encrypted restore regression"))
+            source.execute("INSERT INTO system_settings(id,key,value) VALUES(%s,%s,%s::jsonb)",
+                           (uuid4(), "evidence_max_bytes", "4096"))
+            task = child = None
+            if target_head in {"20261221_0016", "20261221_0017"}:
+                task = seed_restore_task(source, department)
+            if target_head == "20261221_0017":
+                child = uuid4()
+                source.execute("INSERT INTO subtasks(id,task_id,created_by,title,start_date,"
+                               "original_due_date,due_date) SELECT %s,id,created_by,%s,"
+                               "start_date,original_due_date,due_date FROM tasks WHERE id=%s",
+                               (child, "Previous subtask", task))
+                source.execute("INSERT INTO task_history(task_id,subtask_id,actor_id,event_type,"
+                               "before_data,after_data,request_id) SELECT id,%s,created_by,"
+                               "'subtask_created','{}','{}',%s FROM tasks WHERE id=%s",
+                               (child, uuid4(), task))
+            baseline = comparator.snapshot(source)
+        dump = tmp_path / "before.dump"
+        delivery_upgrade.pg_run(binaries / "pg_dump.exe", migration, source_name,
+                                ["--format=custom", "--file=" + str(dump)])
+        root_key, instance = os.urandom(32), uuid4()
+        encrypted = delivery_upgrade.encrypt_backup(dump, root_key, instance, head=source_head)
+        dump.unlink()
+        with delivery_upgrade.restore_payload(encrypted, root_key, instance) as authenticated:
+            delivery_upgrade.pg_run(binaries / "pg_restore.exe", admin, destination_name,
+                                    ["--exit-on-error", str(authenticated)])
+        assert encrypted.is_file() and not list(tmp_path.glob("*.dump"))
+        with (
+            psycopg.connect(**(migration | {"dbname": source_name}), autocommit=True) as source,
+            psycopg.connect(**(migration | {"dbname": destination_name}),
+                            autocommit=True) as restored,
+        ):
+            assert restored.execute("SELECT version_num FROM alembic_version").fetchall() == [
+                (source_head,),
+            ]
+            delivered = comparator.snapshot(restored)
+            delivery_upgrade.compare_release_snapshot(comparator, baseline, delivered,
+                source, restored, source_head)
+            assert comparator.security_catalog(source) == comparator.security_catalog(restored)
+        migrate_database(destination_name, target_head)
+        with psycopg.connect(**(migration | {"dbname": destination_name}),
+                     autocommit=True) as restored:
+            expected = comparator.snapshot(restored)
+            security = comparator.security_catalog(restored)
+            comparator.preserved(baseline, expected)
+        migrate_database(destination_name, target_head)
+        with psycopg.connect(**(migration | {"dbname": destination_name}),
+                     autocommit=True) as restored:
+            assert comparator.snapshot(restored) == expected
+            assert comparator.security_catalog(restored) == security
+        migrate_database(source_name, target_head)
+        with (
+            psycopg.connect(**(migration | {"dbname": source_name}), autocommit=True) as source,
+            psycopg.connect(**(migration | {"dbname": destination_name}),
+                            autocommit=True) as restored,
+        ):
+            current = comparator.snapshot(source)
+            comparator.preserved(baseline, current)
+            delivery_upgrade.compare_release_snapshot(comparator,
+                expected | {"rows": current["rows"]}, current, restored, source, target_head)
+            assert comparator.security_catalog(source) == security
+        migrate_database(source_name, target_head)
+        with psycopg.connect(**(migration | {"dbname": source_name}), autocommit=True) as source:
+            assert comparator.snapshot(source) == current
+            assert comparator.security_catalog(source) == security
+            assert source.execute("SELECT version_num FROM alembic_version").fetchall() == [
+                (target_head,),
+            ]
+            assert source.execute("SELECT count(*) FROM departments").fetchone() == (1,)
+            assert source.execute("SELECT value FROM system_settings WHERE key=%s",
+                                  ("evidence_max_bytes",)).fetchone() == (4096,)
+            if target_head in {"20261221_0014", "20261221_0015", "20261221_0016", "20261221_0017"}:
+                assert source.execute("SELECT value FROM system_settings WHERE key=%s",
+                    ("evidence_allowed_types",)).fetchone() == (["pdf", "png", "jpeg"],)
+            assert not source.execute(
+                "SELECT has_table_privilege('ocote_runtime','tasks','DELETE')",
+            ).fetchone()[0]
+        if task is not None:
+            for name in (source_name, destination_name):
+                with psycopg.connect(**(migration | {"dbname": name}),
+                                     autocommit=True) as connection:
+                    assert connection.execute("SELECT requires_evidence,version FROM tasks"
+                                              " WHERE id=%s", (task,)).fetchone() == (False, 1)
+                    count = connection.execute("SELECT count(*) FROM task_history WHERE task_id=%s",
+                                               (task,)).fetchone()[0]
+                    assert count == (2 if child else 1)
+                    if child:
+                        assert connection.execute("SELECT description,version FROM subtasks"
+                                                  " WHERE id=%s", (child,)).fetchone() == ("", 1)
+            final_dump = tmp_path / "target.dump"
+            delivery_upgrade.pg_run(binaries / "pg_dump.exe", migration, source_name,
+                ["--format=custom", "--file=" + str(final_dump)])
+            final_encrypted = delivery_upgrade.encrypt_backup(final_dump, root_key,
+                instance, head=target_head)
+            final_dump.unlink()
+            with uuid_database(admin) as target_name:
+                assert target_name not in {source_name, destination_name, "ocoteAppDatabase"}
+                with delivery_upgrade.restore_payload(
+                    final_encrypted, root_key, instance,
+                ) as authenticated:
+                    delivery_upgrade.pg_run(binaries / "pg_restore.exe", admin, target_name,
+                        ["--exit-on-error", str(authenticated)])
+                with (
+                    psycopg.connect(**(migration | {"dbname": source_name}),
+                                    autocommit=True) as source,
+                    psycopg.connect(**(migration | {"dbname": target_name}),
+                                    autocommit=True) as target,
+                ):
+                    final_snapshot = comparator.snapshot(target)
+                    delivery_upgrade.compare_release_snapshot(comparator, current,
+                        final_snapshot, source, target, target_head)
+                    comparator.preserved(baseline, final_snapshot)
+                    assert comparator.security_catalog(target) == security
+                migrate_database(target_name, target_head)
+                with psycopg.connect(**(migration | {"dbname": target_name}),
+                                     autocommit=True) as target:
+                    assert comparator.snapshot(target) == final_snapshot
+                    assert comparator.security_catalog(target) == security
+                    assert target.execute("SELECT requires_evidence FROM tasks WHERE id=%s",
+                                          (task,)).fetchone() == (False,)
+                    if child:
+                        assert target.execute(
+                            "SELECT description,version FROM subtasks WHERE id=%s", (child,),
+                        ).fetchone() == ("", 1)
+                        assert target.execute("SELECT convalidated FROM pg_constraint WHERE"
+                            " conrelid='public.subtasks'::regclass AND conname=%s",
+                            ("ck_subtasks_description_length",)).fetchone() == (True,)
+
+
 if __name__ == "__main__":
     raise SystemExit(packaged_rehearsal())

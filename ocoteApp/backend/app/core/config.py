@@ -65,10 +65,13 @@ class EnvironmentSettings(BaseSettings):
 
 
 class Settings(EnvironmentSettings):
+    runtime_channel: Literal["web", "desktop"] = "web"
     database_url: SecretStr
     health_token: SecretStr = Field(min_length=32)
     organization_timezone: str
     db_pool_size: int = Field(default=3, ge=1, le=20)
+    db_pool_recycle: int = Field(default=1800, ge=60, le=7200)
+    http_concurrency: int = Field(default=64, ge=4, le=128)
     db_max_overflow: int = Field(default=0, ge=0, le=10)
     db_pool_timeout: int = Field(default=3, ge=1, le=30)
     db_connect_timeout: int = Field(default=3, ge=1, le=30)
@@ -77,6 +80,16 @@ class Settings(EnvironmentSettings):
     db_idle_transaction_timeout_ms: int = Field(default=10000, ge=1000, le=60000)
 
     _database = field_validator("database_url")(validate_database_url)
+
+    @model_validator(mode="before")
+    @classmethod
+    def channel_defaults(cls, values):
+        if isinstance(values, dict) and values.get("runtime_channel") == "desktop":
+            values = dict(values)
+            values.setdefault("db_pool_size", 2)
+            values.setdefault("db_max_overflow", 0)
+            values.setdefault("http_concurrency", 64)
+        return values
 
     @field_validator("organization_timezone")
     @classmethod

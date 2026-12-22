@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
@@ -18,6 +19,7 @@ const justification = (): Field => ({ ...reason(), max: 1000 });
 const purposes = ['backup', 'local_storage', 'clamav', 'jwt_signing', 'csrf', 'health_monitor'];
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   standalone: true,
   imports: [MatButtonModule, MatDialogModule, MatIconModule, MatFormFieldModule, MatSelectModule, MatTabsModule, MatTooltipModule, Feedback, FormNoteComponent, FieldHelpComponent],
   styles: [`:host { display:block; min-width:0; } section { padding:24px 0; border-bottom:1px solid var(--ocote-border); }

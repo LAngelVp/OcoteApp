@@ -5,10 +5,10 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import Date, case, func, select
+from sqlalchemy import Date, Numeric, case, cast, func, select
 
 from app.core.errors import CommandError, ServiceUnavailable
-from app.models.evaluations import Evaluation
+from app.models.evaluations import Evaluation, EvaluationItem
 from app.models.identity import (
     Department,
     HorizonType,
@@ -81,7 +81,8 @@ def history(db, request, user, task, before, event, reason=None, subtask=None, d
 
 def configuration(db):
     settings = {record.key: record.value for record in db.scalars(select(SystemSetting))}
-    if set(settings) != SETTING_KEYS or set(db.scalars(select(HorizonType.code))) != HORIZONS:
+    if (set(settings) - {"evidence_allowed_types"} != SETTING_KEYS
+            or set(db.scalars(select(HorizonType.code))) != HORIZONS):
         raise CommandError(409, "CONFIGURATION_INCOMPLETE")
     if not db.scalar(select(Priority.id).where(Priority.code == "normal", Priority.is_active)):
         raise CommandError(409, "CONFIGURATION_INCOMPLETE")
@@ -121,13 +122,22 @@ def task_progress(completed, total, closed):
 
 
 def scope(query, model, user):
+    query = query.where(model.cancelled_at.is_(None))
+    if model is Objective:
+        query = query.where(Objective.annual_plan_id.in_(
+            select(AnnualPlan.id).where(AnnualPlan.cancelled_at.is_(None))))
+    elif model is Task:
+        query = query.where(Task.objective_id.in_(select(Objective.id).where(
+            Objective.cancelled_at.is_(None), Objective.annual_plan_id.in_(
+                select(AnnualPlan.id).where(AnnualPlan.cancelled_at.is_(None))))))
     if model is AnnualPlan:
         permit(user, "admin", "gerente", "lider")
         if user.role == "lider":
             query = query.where(
                 AnnualPlan.id.in_(
                     select(Objective.annual_plan_id).where(
-                        Objective.department_id == user.department_id
+                        Objective.department_id == user.department_id,
+                        Objective.cancelled_at.is_(None),
                     )
                 )
             )
@@ -189,6 +199,8 @@ def lock_context(
         lock_rows(db, Objective, [objective.id])
     if task is not None:
         lock_rows(db, Task, [task.id])
+        if getattr(task, "cancelled_at", None):
+            raise CommandError(409, "RESOURCE_CANCELLED")
         if task.assignee_id not in users:
             raise CommandError(409, "VERSION_CONFLICT")
         visible(db, Task, task.id, user)
@@ -198,12 +210,16 @@ def lock_context(
 
 
 def open_plan(plan, *, active=False):
-    if plan.status == "closed" or (active and plan.status != "active"):
+    if getattr(plan, "cancelled_at", None) or plan.status == "closed" or (
+        active and plan.status != "active"
+    ):
         raise CommandError(409, "PLAN_NOT_EDITABLE")
 
 
 def open_task(plan, task):
     open_plan(plan, active=True)
+    if getattr(task, "cancelled_at", None):
+        raise CommandError(409, "RESOURCE_CANCELLED")
     if task.completed_at is not None:
         raise CommandError(409, "TASK_COMPLETED")
 
@@ -254,33 +270,30 @@ def priority(db, identity=None):
     return record.id
 
 
+def progress_batch(db, user, identities, *, plans=False):
+    identities = set(identities)
+    if not identities:
+        return {}
+    counts = select(
+        Subtask.task_id.label("task"), func.count(Subtask.id).label("total"),
+        func.count(Subtask.id).filter(Subtask.status == "completed").label("done"),
+    ).where(Subtask.cancelled_at.is_(None)).group_by(Subtask.task_id).subquery()
+    grouping = Objective.annual_plan_id if plans else Objective.id
+    progress = case(
+        (func.coalesce(counts.c.total, 0) == 0,
+         case((Task.completed_at.is_not(None), 100), else_=0)),
+        else_=cast(counts.c.done, Numeric) * 100 / func.nullif(counts.c.total, 0),
+    )
+    query = select(grouping, func.avg(progress)).select_from(Task).join(
+        Objective, Objective.id == Task.objective_id,
+    ).outerjoin(counts, counts.c.task == Task.id).where(grouping.in_(identities))
+    rows = db.execute(scope(query, Task, user).group_by(grouping)).all()
+    return {identity: round(float(value), 2) for identity, value in rows}
+
+
 def aggregate_progress(db, user, *, plan=None, objective=None):
-    query = select(
-        Task.id,
-        Task.completed_at,
-        func.count(Subtask.id),
-        func.count(Subtask.id).filter(Subtask.status == "completed"),
-    )
-    query = query.join(Objective, Objective.id == Task.objective_id).outerjoin(
-        Subtask, Subtask.task_id == Task.id
-    )
-    if plan:
-        query = query.where(Objective.annual_plan_id == plan)
-    if objective:
-        query = query.where(Objective.id == objective)
-    rows = db.execute(scope(query, Task, user).group_by(Task.id)).all()
-    if not rows:
-        return None
-    return round(
-        float(
-            sum(
-                (task_progress(done, count, closed is not None) for _, closed, count, done in rows),
-                Fraction(),
-            )
-            / len(rows)
-        ),
-        2,
-    )
+    identity = plan if plan is not None else objective
+    return progress_batch(db, user, [identity], plans=plan is not None).get(identity)
 
 
 def plan_view(db, record, user):
@@ -288,14 +301,18 @@ def plan_view(db, record, user):
 
 
 def objective_view(db, record, user):
-    return {**state(record), "progress_percent": aggregate_progress(db, user, objective=record.id)}
+    return {
+        **state(record), "progress_percent": aggregate_progress(db, user, objective=record.id),
+        "can_change_department": db.scalar(
+            select(Task.id).where(Task.objective_id == record.id).limit(1)) is None,
+    }
 
 
 def subtask_view(db, record, *, moment=None, zone=None):
     return {**state(record), **timeliness(record, moment or instant(db), zone or timezone(db))}
 
 
-def task_view(db, record, user, *, counts=None, moment=None, zone=None):
+def task_view(db, record, user, *, counts=None, moment=None, zone=None, indicators=None):
     from app.services.collaboration import task_indicators
 
     total, completed = (
@@ -304,7 +321,7 @@ def task_view(db, record, user, *, counts=None, moment=None, zone=None):
         else db.execute(
             select(
                 func.count(Subtask.id), func.count(Subtask.id).filter(Subtask.status == "completed")
-            ).where(Subtask.task_id == record.id)
+            ).where(Subtask.task_id == record.id, Subtask.cancelled_at.is_(None))
         ).one()
     )
     objective = db.get(Objective, record.objective_id)
@@ -313,7 +330,8 @@ def task_view(db, record, user, *, counts=None, moment=None, zone=None):
     selected_priority = db.get(Priority, record.priority_id)
     return {
         **state(record),
-        "collaboration": task_indicators(db, user, record),
+        "collaboration": (indicators if indicators is not None
+                  else task_indicators(db, user, record)),
         **timeliness(record, moment or instant(db), zone or timezone(db)),
         "progress_percent": round(
             float(task_progress(completed, total, record.completed_at is not None)), 2
@@ -380,6 +398,14 @@ def update_planning(db, user, record, body, request, command):
     check_version(record, body.expected_version)
     open_plan(plan)
     before = state(record)
+    if isinstance(record, Objective) and getattr(body, "department_id", None) is not None:
+        if body.department_id != record.department_id:
+            if db.scalar(select(Task.id).where(Task.objective_id == record.id).limit(1)):
+                raise CommandError(409, "OBJECTIVE_HAS_TASKS")
+            department = db.get(Department, body.department_id)
+            if department is None or not department.is_active:
+                raise CommandError(422, "INVALID_DEPARTMENT")
+            record.department_id = body.department_id
     if command == "period_changed":
         horizon(db, body.horizon_type, record.horizon_type)
         if isinstance(record, AnnualPlan):
@@ -415,7 +441,8 @@ def update_planning(db, user, record, body, request, command):
             raise CommandError(409, "INVALID_PLAN_TRANSITION")
         if body.status == "active":
             objectives = list(
-                db.scalars(select(Objective).where(Objective.annual_plan_id == plan.id))
+                db.scalars(select(Objective).where(Objective.annual_plan_id == plan.id,
+                                                  Objective.cancelled_at.is_(None)))
             )
             if not objectives or any(
                 not db.get(Department, obj.department_id).is_active for obj in objectives
@@ -426,12 +453,14 @@ def update_planning(db, user, record, body, request, command):
             if db.scalar(
                 select(Task.id)
                 .join(Objective)
-                .where(Objective.annual_plan_id == plan.id, Task.completed_at.is_(None))
+                  .where(Objective.annual_plan_id == plan.id, Task.completed_at.is_(None),
+                      Task.cancelled_at.is_(None), Objective.cancelled_at.is_(None))
                 .limit(1)
             ):
                 raise CommandError(409, "DEPENDENCY_CONFLICT")
             record.closed_at = instant(db)
-    for field, value in body.model_dump(exclude={"expected_version", "reason"}).items():
+    values = body.model_dump(exclude={"expected_version", "reason", "department_id"})
+    for field, value in values.items():
         setattr(record, field, value)
     bump(db, record)
     db.flush()
@@ -468,6 +497,7 @@ def create_task(db, user, body, request, *, template_version_id=None):
     db.flush()
     initial_metadata(db, user, record, body, request, "task")
     history(db, request, user, record, {}, "task_created")
+    administrative_event(db, request, user, record, {}, "task_created")
     return task_view(db, record, user)
 
 
@@ -506,7 +536,10 @@ def change_task(db, user, identity, body, request, command):
         )
         if not target or not target.is_active or not edge or user.role not in edge.allowed_roles:
             raise CommandError(422, "INVALID_TRANSITION")
-        if target.requires_evidence and not body.evidence_ids:
+        evidence_required = target.requires_evidence or (
+            task.requires_evidence and target.kind == "completed"
+        )
+        if evidence_required and not body.evidence_ids:
             raise CommandError(422, "EVIDENCE_REQUIRED")
         if body.evidence_ids:
             from app.services.evidence import available
@@ -524,7 +557,8 @@ def change_task(db, user, identity, body, request, command):
             completion_allowed(db, task)
             if db.scalar(
                 select(Subtask.id)
-                .where(Subtask.task_id == task.id, Subtask.status != "completed")
+                .where(Subtask.task_id == task.id, Subtask.status != "completed",
+                       Subtask.cancelled_at.is_(None))
                 .limit(1)
             ):
                 raise CommandError(409, "PENDING_SUBTASKS")
@@ -537,6 +571,8 @@ def change_task(db, user, identity, body, request, command):
         task.title, task.description = body.title, body.description
         if "priority_id" in body.model_fields_set:
             task.priority_id = priority(db, body.priority_id)
+        if "requires_evidence" in body.model_fields_set:
+            task.requires_evidence = body.requires_evidence
     else:
         setattr(
             task,
@@ -544,7 +580,8 @@ def change_task(db, user, identity, body, request, command):
             body.due_date if command == "due_date_changed" else body.start_date,
         )
         contained(task.start_date, task.original_due_date, task.due_date, objective)
-        for child in db.scalars(select(Subtask).where(Subtask.task_id == task.id)):
+        for child in db.scalars(select(Subtask).where(
+            Subtask.task_id == task.id, Subtask.cancelled_at.is_(None))):
             try:
                 child_dates(task, child)
             except CommandError:
@@ -554,6 +591,7 @@ def change_task(db, user, identity, body, request, command):
     if command == "stage_changed":
         details = {
             "evidence_ids": body.evidence_ids,
+            "evidence_required": bool(evidence_required),
             "stage_rules": {
                 field: getattr(target, field)
                 for field in ("id", "version", "kind", "requires_reason", "requires_evidence")
@@ -564,10 +602,16 @@ def change_task(db, user, identity, body, request, command):
     history(
         db, request, user, task, before, command, getattr(body, "reason", None), details=details
     )
+    if command == "task_updated" and task.requires_evidence != before["requires_evidence"]:
+        administrative_event(db, request, user, task, before, command)
     return task_view(db, task, user)
 
 
 def change_subtask(db, user, identity, body, request, command):
+    if user.role == "colaborador" and command == "subtask_created":
+        owner_task = db.get(Task, identity)
+        if owner_task is not None and owner_task.assignee_id != user.id:
+            raise CommandError(403, "FORBIDDEN")
     plan, _, task, child = task_context(db, user, identity, subtask=command != "subtask_created")
     permit(
         user,
@@ -576,7 +620,7 @@ def change_subtask(db, user, identity, body, request, command):
             if command == "subtask_due_date_changed"
             else (
                 ("admin", "lider", "colaborador")
-                if command == "subtask_completed"
+                if command in ("subtask_completed", "subtask_created")
                 else ("admin", "lider")
             )
         ),
@@ -587,6 +631,8 @@ def change_subtask(db, user, identity, body, request, command):
         check_version(child, body.expected_version)
         if child.status == "completed":
             raise CommandError(409, "SUBTASK_COMPLETED")
+        if getattr(child, "cancelled_at", None) is not None:
+            raise CommandError(409, "RESOURCE_CANCELLED")
     else:
         check_version(task, body.expected_version)
     before = state(child) if child else {}
@@ -602,6 +648,8 @@ def change_subtask(db, user, identity, body, request, command):
         child.status, child.completed_at = "completed", instant(db)
     elif command == "subtask_updated":
         child.title = body.title
+        if "description" in body.model_fields_set:
+            child.description = body.description
     else:
         setattr(
             child,
@@ -613,7 +661,82 @@ def change_subtask(db, user, identity, body, request, command):
         bump(db, child)
     bump(db, task)
     history(db, request, user, task, before, command, getattr(body, "reason", None), child)
+    if command == "subtask_created" or (
+        command == "subtask_updated" and child.description != before["description"]
+    ):
+        administrative_event(db, request, user, child, before, command)
     return {"subtask": subtask_view(db, child), "task": task_view(db, task, user)}
+
+
+def cancel_record(db, user, model, identity, body, request):
+    permit(user, *(("admin", "gerente") if model in (AnnualPlan, Objective) else
+                  ("admin", "lider", "colaborador") if model is Subtask else ("admin", "lider")))
+    record = db.get(model, identity)
+    if record is None:
+        raise CommandError(404, "RESOURCE_NOT_FOUND")
+    task = record if model is Task else db.get(Task, record.task_id) if model is Subtask else None
+    objective = (record if model is Objective else db.get(Objective, task.objective_id)
+                 if task else None)
+    if task is not None:
+        if user.role == "colaborador" and task.assignee_id != user.id:
+            raise CommandError(403, "FORBIDDEN")
+        if user.role == "lider" and objective.department_id != user.department_id:
+            raise CommandError(403, "FORBIDDEN")
+    if record.cancelled_at is not None:
+        raise CommandError(409, "RESOURCE_CANCELLED")
+    plan, objective, task, child = lock_context(
+        db, user, plan=record if model is AnnualPlan else None, objective=objective,
+        task=task, subtask=record if model is Subtask else None,
+    )
+    check_version(record, body.expected_version)
+    open_plan(plan)
+    if objective is not None and objective.cancelled_at is not None:
+        raise CommandError(409, "RESOURCE_CANCELLED")
+    if task is not None:
+        open_task(plan, task)
+        evaluations = select(EvaluationItem.id).join(Evaluation).where(
+            EvaluationItem.task_id == task.id)
+        if model is Task:
+            evaluations = evaluations.where(Evaluation.status == "final")
+        if db.scalar(evaluations.limit(1)):
+            raise CommandError(409, "FINAL_EVALUATION" if model is Task else "LINKED_EVALUATION")
+    if model is AnnualPlan:
+        if db.scalar(select(Objective.id).where(
+            Objective.annual_plan_id == record.id, Objective.cancelled_at.is_(None)).limit(1)):
+            raise CommandError(409, "ACTIVE_CHILDREN")
+        if db.scalar(select(Evaluation.id).where(
+            Evaluation.annual_plan_id == record.id).limit(1)):
+            raise CommandError(409, "LINKED_EVALUATION")
+    elif model is Objective:
+        if db.scalar(select(Task.id).where(
+            Task.objective_id == record.id, Task.cancelled_at.is_(None)).limit(1)):
+            raise CommandError(409, "ACTIVE_CHILDREN")
+        if db.scalar(select(Evaluation.id).where(
+            Evaluation.annual_plan_id == plan.id,
+            Evaluation.department_id == record.department_id).limit(1)):
+            raise CommandError(409, "LINKED_EVALUATION")
+    elif model is Subtask:
+        check_version(task, body.expected_task_version)
+        if child.completed_at is not None:
+            raise CommandError(409, "SUBTASK_COMPLETED")
+    before = state(record)
+    record.cancelled_at, record.cancelled_by = instant(db), user.id
+    record.cancel_reason = body.reason
+    bump(db, record)
+    event = {AnnualPlan: "plan_cancelled", Objective: "objective_cancelled",
+             Task: "task_cancelled", Subtask: "subtask_cancelled"}[model]
+    if child is not None:
+        bump(db, task)
+    administrative_event(db, request, user, record, before, event, body.reason)
+    if task is not None:
+        history(db, request, user, task, before, event, body.reason, child)
+    if model is Task:
+        from app.services.evaluations import remove_cancelled_task
+
+        remove_cancelled_task(db, record, user, request)
+    db.flush()
+    return ({"subtask": state(child), "task": task_view(db, task, user)}
+            if child is not None else state(record))
 
 
 def request_date(db, user, identity, body, request, *, subtask=False):
@@ -622,6 +745,8 @@ def request_date(db, user, identity, body, request, *, subtask=False):
     open_task(plan, task)
     check_version(task, body.expected_task_version)
     if child:
+        if getattr(child, "cancelled_at", None):
+            raise CommandError(409, "RESOURCE_CANCELLED")
         check_version(child, body.expected_subtask_version)
         if child.status == "completed":
             raise CommandError(409, "SUBTASK_COMPLETED")

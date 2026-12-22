@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
@@ -47,6 +48,7 @@ export async function fileContent(file: File): Promise<string> {
 export const BULK_STYLES = `:host{display:block;min-width:0}.toolbar,.actions,.record-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.toolbar,.record-heading{justify-content:space-between;padding:16px 0}.field-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:16px}.field-grid>*{min-width:0;max-width:100%}.wide{grid-column:1/-1}.section{border-top:1px solid var(--ocote-border);padding:20px 0}.meta{color:var(--ocote-text-secondary);font-size:.875rem;overflow-wrap:anywhere}h2{font-size:1.25rem}h3{font-size:1rem}mat-form-field{width:100%;min-width:0}.record-heading strong,.data-table td,.data-table th{overflow-wrap:anywhere}.status-line{display:flex;gap:20px;flex-wrap:wrap}.status-line div{min-width:0}.status-line dt{font-size:.875rem;color:var(--ocote-text-secondary)}.status-line dd{margin:4px 0;font-weight:600}.data-table button{width:40px;height:40px;flex:0 0 40px}.selected{background:var(--ocote-surface-variant)}button{max-width:100%}.file-name{overflow-wrap:anywhere;min-width:0}.mapping-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px 16px}.table-wrap{max-width:100%;overflow:auto}.data-table{min-width:600px}@media(max-width:480px){.status-line{gap:12px}.toolbar{align-items:flex-start}}`;
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   imports: [DatePipe, ReactiveFormsModule, MatButtonModule, MatDialogModule, MatIconModule, MatInputModule, MatSelectModule, MatTooltipModule, Feedback, Pager],
   styles: [BULK_STYLES],
   template: `<header class="page-heading"><div><p class="eyebrow">OPERACION</p><h1>Importaciones</h1></div><div class="actions"><button mat-icon-button aria-label="Nuevo archivo" matTooltip="Nuevo archivo" [disabled]="busy()" (click)="reset()"><mat-icon>upload_file</mat-icon></button><button mat-icon-button aria-label="Recargar importaciones" matTooltip="Recargar" [disabled]="busy() || !!issue()?.conflict" (click)="load()"><mat-icon>refresh</mat-icon></button></div></header>
@@ -167,6 +169,7 @@ export class ImportsPage {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   imports: [DatePipe, MatButtonModule, MatDialogModule, MatIconModule, MatTooltipModule, Feedback, Pager],
   styles: [BULK_STYLES],
   template: `<header class="page-heading"><div><p class="eyebrow">GERENCIA</p><h1>Reportes ejecutivos</h1></div><div class="actions"><button mat-icon-button aria-label="Recargar reportes" matTooltip="Recargar" (click)="load()" [disabled]="busy()"><mat-icon>refresh</mat-icon></button>@if (available()) { <button mat-flat-button (click)="create()" [disabled]="busy()"><mat-icon>add_chart</mat-icon>Generar reporte</button> }</div></header>

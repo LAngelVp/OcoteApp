@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, inject, signal } from '@angular/core';
 import { FormArray, FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
@@ -54,6 +55,7 @@ export function workflowProblem(stages: Row[], transitions: Row[]): string | nul
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
     imports: [ReactiveFormsModule, MatDialogModule, MatButtonModule, MatIconModule, MatInputModule, MatSelectModule, MatCheckboxModule, Feedback, FormNoteComponent, FieldHelpComponent],
     template: `<h2 mat-dialog-title>Grafo de trabajo</h2><form [formGroup]="form" (ngSubmit)="save()"><mat-dialog-content><ocote-feedback [issue]="issue()" />
     <ocote-form-note text="Organiza las etapas del trabajo y los movimientos permitidos entre ellas. Guardar grafo aplica estas reglas en conjunto si son validas; no mueve tareas automaticamente ni elimina su historial." />

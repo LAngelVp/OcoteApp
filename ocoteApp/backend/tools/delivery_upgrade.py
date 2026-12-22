@@ -7,7 +7,9 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
@@ -41,8 +43,28 @@ from app.services.installation import (
 from app.services.platform import seal_path
 from tools.delivery import sha, verify
 
+_operation_deadline = ContextVar("ocote_upgrade_deadline", default=None)
+
+
+@contextmanager
+def operation_budget(seconds):
+    if type(seconds) is not int or not 1 <= seconds <= 3600:
+        raise CommandError(422, "DELIVERY_OPERATION_BUDGET_INVALID")
+    token = _operation_deadline.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _operation_deadline.reset(token)
+
+
+def budget_checkpoint():
+    deadline = _operation_deadline.get()
+    if deadline is not None and time.monotonic() >= deadline:
+        raise CommandError(503, "DELIVERY_OPERATION_BUDGET_EXCEEDED")
+
 
 def quiet(connection):
+    budget_checkpoint()
     if connection.execute(
         "SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()"
         " AND pid<>pg_backend_pid() AND backend_type='client backend'",
@@ -176,6 +198,7 @@ def encrypt_backup(dump, root, instance, *, head=HEAD):
 
 
 def pg_run(executable, options, database, extra):
+    budget_checkpoint()
     environment = {name: value for name, value in os.environ.items() if not name.startswith("PG")}
     environment.update(
         PGPASSWORD=options["password"],
@@ -215,8 +238,48 @@ def pg_run(executable, options, database, extra):
         raise CommandError(503, code)
 
 
+def file_validator_revision(head):
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+    config.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    directory = ScriptDirectory.from_config(config)
+    revision = directory.get_revision(head)
+    while revision is not None:
+        if revision.revision == "20261130_0012":
+            return True
+        if isinstance(revision.down_revision, tuple):
+            raise CommandError(409, "DELIVERY_TARGET_UNSUPPORTED")
+        revision = (directory.get_revision(revision.down_revision)
+                if revision.down_revision else None)
+    return False
+
+
 def compare_release_snapshot(comparator, before, recovered, source, destination, head):
-    if head != "20261130_0012":
+    try:
+        return compare_release_catalog(comparator, before, recovered, source, destination, head)
+    except Exception as error:
+        code = getattr(error, "code", "SNAPSHOT_COMPARE_FAILED")
+        if not isinstance(code, str) or not re.fullmatch(r"[A-Z][A-Z_]{1,79}", code):
+            code = "SNAPSHOT_COMPARE_FAILED"
+        if not code.startswith("DELIVERY_"):
+            code = "DELIVERY_" + code
+        failure = error if isinstance(error, CommandError) else CommandError(409, code)
+        affected = sorted(name for name in set(dict(before.get("indexes", [])))
+                          | set(dict(recovered.get("indexes", [])))
+                          if dict(before.get("indexes", [])).get(name)
+                          != dict(recovered.get("indexes", [])).get(name))
+        failure.delivery_diagnostic = {
+            "substage": "schema_snapshot_comparison",
+            "comparison_code": code,
+            "sections": sorted(key for key in before if before[key] != recovered.get(key)),
+            "indexes": [name for name in affected if re.fullmatch(r"[a-z][a-z0-9_]{0,62}", name)],
+            "expected_sha256": sha(canonical(before)),
+            "actual_sha256": sha(canonical(recovered)),
+        }
+        raise failure from None
+
+
+def compare_release_catalog(comparator, before, recovered, source, destination, head):
+    if not file_validator_revision(head):
         return comparator.compare_restored(before, recovered, source, destination)
     validators = {
         "uq_active_file_validator": ("clamav", "windows_defender", "structural_only"),
@@ -408,7 +471,14 @@ def upgrade(
                             "restored_sha256": sha(canonical(recovered)),
                             "exception_type": type(error).__name__,
                         }))
-                        raise CommandError(409, "DELIVERY_RESTORED_SNAPSHOT_DIFFERS") from None
+                        failure = error if isinstance(error, CommandError) else CommandError(
+                            409, "DELIVERY_RESTORED_SNAPSHOT_DIFFERS",
+                        )
+                        details = getattr(error, "delivery_diagnostic", {})
+                        failure.delivery_diagnostic = {
+                            **details, "substage": "before_restore_comparison",
+                        }
+                        raise failure from None
                     verify_vault(destination, root, instance)
                     if comparator.security_catalog(destination) != security:
                         raise CommandError(409, "DELIVERY_RESTORED_SECURITY_DIFFERS")
@@ -474,8 +544,12 @@ def upgrade(
             comparator.preserved(original, first, ledger=True)
             with psycopg.connect(**(migration | {"dbname": restore_database}),
                                  autocommit=True) as destination:
-                compare_release_snapshot(comparator, expected_target | {"rows": first["rows"]},
-                                         first, destination, source, HEAD)
+                try:
+                    compare_release_snapshot(comparator, expected_target | {"rows": first["rows"]},
+                                             first, destination, source, HEAD)
+                except CommandError as error:
+                    error.delivery_diagnostic["substage"] = "target_catalog_comparison"
+                    raise
             if comparator.security_catalog(source) != expected_security:
                 raise CommandError(409, "DELIVERY_TARGET_SECURITY_DIFFERS")
             migrate(migration)

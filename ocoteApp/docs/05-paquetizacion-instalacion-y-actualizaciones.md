@@ -1,5 +1,295 @@
 # OCOTE: paquetizacion, instalacion y actualizaciones
 
+## 27. Ensayo De Subtareas0017 (2026-12-21)
+
+El paquete requiere 17 revisiones y el runtime espera `20261221_0017`. No arrancarlo
+sobre0016. No se aplica0017 ni se recompila el instalador en este incremento.
+La puerta previa a empaquetar sigue siendo PG1 real sobre PostgreSQL18.4. Desde la
+raiz del checkout, en Git Bash con el cluster local autorizado activo y roles separados:
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=1 PYTHONPATH=backend \
+  PYTHONUTF8=1 PYTHONIOENCODING=utf-8 \
+  backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery pg1 \
+  --schema-step 0016-0017 --pg-bin database/postgres/bin --port 5432
+```
+
+El selector captura las credenciales sin eco. Solo usa bases UUID aisladas: crea tarea,
+subtarea e historial sinteticos en0016, restaura el dump cifrado y migra ambos destinos.
+Comprueba detalle vacio, versiones/filas anteriores, no-op y catalogos/ACL/seguridad;
+restaura tambien el dump final0017 en una tercera UUID para `compare_release_snapshot`.
+El engine temporal conserva `NullPool`/dispose en finally. Se cierran las conexiones
+directas antes de migrar o volcar, sin aumentar limites del rol. PG0 no certifica el
+restore real; no reutilizar los artefactos rc32 como si contuvieran0017.
+
+## 26. Evidencia Por Tarea Y Ensayo0016 (2026-12-21)
+
+[Acta58](03-estado-actual-y-roadmap.md#58-evidencia-obligatoria-por-tarea0016-2026-12-21)
+registra head20261221_0016/16 revisiones.0015 y anteriores inmutables. Nueva columna
+tasks.requires_evidence BOOLEAN NOT NULL DEFAULT false; datos/historia/versiones
+anteriores conservados, sin privilegios SQL nuevos ni cambio de politica de archivos.
+El runtime0016 requiere esquema0016: no desplegarlo directamente contra0015.
+
+El Administrador puede quitar evidencia obligatoria global de Completado en Etapas
+con el comando administrativo versionado existente. No se hace automaticamente:
+active "Requiere evidencia para completar" solo en las tareas formales que correspondan.
+Admin/lider en su departamento pueden editar tareas abiertas; la regla OR de etapa/
+cierre de tarea y la seleccion verificada siguen siendo servidor, no solo checkbox.
+
+Desde raiz Git Bash con PostgreSQL18.4 de desarrollo ya activo y roles existentes:
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=1 PYTHONPATH=backend PYTHONUTF8=1 PYTHONIOENCODING=utf-8 backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery pg1 --schema-step 0015-0016 --pg-bin database/postgres/bin --port 5432
+```
+
+El programa captura postgres/migrador sin eco; no passwords/DSN por argumentos o chat.
+Default pg1 ahora0015-0016; pasos historicos disponibles con selector explicito.
+Ensayo en tres UUID propias: fuente0015 con tarea/historia sinteticas y zona UTC,
+dump cifrado/descifrado autenticado/restore UUID, upgrade0016/no-op en fuente y destino,
+requires_evidence=false/version1/historial preservado; segundo dump cifrado0016 y
+restore en tercera UUID, compare_release_snapshot de catalogos reales/ACL/seguridad/
+datos y no-op. Temporales/UUID se limpian en finally, nunca el origen del operador.
+
+delivery_support solo permite la columna nueva boolean/NO/default false y valores
+false para tareas anteriores. No normaliza true/null/string ni cambios historicos;
+un origen0016 conserva sus flags en no-op. El comparador estricto de pg_restore18.4
+y cercos/firma/backup/reapertura no se relajan para aprobar. Este ensayo no se ejecuto
+en la implementacion actual; gates PG0/Angular no lo sustituyen.
+
+No cambiar rc31, instalacion/LOCALAPPDATA, claves, servicios o historiales para simular
+actualizacion. Solo tras PG1 aprobada procede un nuevo artefacto firmado coherente
+con0016 y actualizacion autorizada usando el protocolo vigente; no reusar recover
+rc28 como actualizador generico ni modificar evidencias firmadas anteriores.
+
+## 25. Catalogo21 Y Puerta De Entrega0015 (2026-12-21)
+
+[Acta57](03-estado-actual-y-roadmap.md#57-catalogo-ampliado-de-evidencias0015-2026-12-21)
+registra decision21/0015, conservando0014 ya versionada de174a2. No alterar payload
+rc30, evidencia firmada ni migraciones0001-0014. Nuevo paquete requiere15 revisiones
+y ensayo PG1 real0014->0015, no basta PG0 ni compilacion Angular.
+
+La politica vigente contiene21 tipos curados y categorias; tipos base pdf/png/jpeg
+y limites globales/proveedor no se regeneran. Nuevos formatos solo se habilitan por
+Administrador con reautenticacion/motivo/versiones/auditoria. Defender/ClamAV o modo
+StructuralOnly auditado siguen obligatorios, sin fallback ante error. Archivos
+documentales siempre se descargan como attachment/nosniff, nunca HTML en OCOTE.
+
+Validacion: firmas/Pillow acotadas para WebP/GIF/TIFF; ZIP seguro+mimetype/body/
+manifiesto para ODF sin Basic/Scripts/referencias activas; UTF-8 sin NUL para texto,
+JSON sintactico, XML sin DTD/XXE, RTF basico sin objetos. YAML no se interpreta ni
+adquiere permisos de ejecutar etiquetas. No nuevo pin, libreria ni privilegio SQL.
+
+Desde raiz Git Bash con PostgreSQL18.4 de desarrollo ya activo y roles existentes:
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=1 PYTHONPATH=backend backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery pg1 --schema-step 0014-0015 --pg-bin database/postgres/bin --port 5432
+```
+
+Captura postgres/migrador sin eco; prepara dos UUID, fuente0014/datos validos, dump
+cifrado/descifrado autenticado/restore/migracion0015/no-op en ambos destinos, catalogos
+vivos/ACL/seguridad y preservacion. Limpia UUID propias en finally, nunca ocoteAppDatabase.
+No se ejecuta este ensayo en la implementacion actual. El default del comando pg1
+ahora selecciona0014-0015; los ensayos historicos requieren --schema-step explicito.
+Solo tras aprobarlo procede nuevo build firmado y actualizacion con protocolo vigente;
+no reusar el recuperador historico rc28 como actualizador generico ni reescribir0014.
+
+## 24. Politica De Evidencias0014 Y Puerta PG1 (2026-12-21)
+
+[Acta56](03-estado-actual-y-roadmap.md#56-politica-curada-de-evidencias0014-2026-12-21)
+registra implementacion y gates offline, no aplicacion ni promocion.0014 posterior
+a0013 agrega politica global curada y amplia CHECK de MIME, conservando techo10 MiB,
+datos/evidencia/historia/configuracion y privilegios. Paquete nuevo exige14 revisiones.
+
+Antes de empaquetar el salto0014 debe aprobar el ensayo real PG18.4 en dos UUID aisladas:
+fuente0013/datos validos/tamano4096, pg_dump cifrado, descifrado autenticado, pg_restore
+administrador solo en UUID, migracion0014/no-op, catalogos vivos/ACL/seguridad y datos
+originales preservados. Nueva fila base solo pdf/png/jpeg; snapshot de cada segunda
+corrida identico. finally limpia UUID propias con identidad/owner/sesiones, sin FORCE.
+
+Desde raiz en Git Bash, PostgreSQL18.4 de desarrollo ya activo, roles existentes:
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=1 PYTHONPATH=backend backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery pg1 --schema-step 0013-0014 --pg-bin database/postgres/bin --port 5432
+```
+
+Captura postgres/migrador con getpass sin eco, secretos solo memoria y entorno privado
+acotado de pg_dump/restore. No migra ocoteAppDatabase ni inicia cluster de desarrollo.
+PG0 omite el ensayo; un test omitido no aprueba la puerta. Para reproducir el salto
+historico0012->0013 usar `--schema-step 0012-0013`.
+El recuperador rc28 no constituye una autorizacion ni un actualizador de0014.
+
+Tras futura entrega firmada y upgrade autorizado, Administracion -> Configuracion ->
+Politica de evidencias controla tipos/tamano con reautenticacion/motivo/versiones.
+Parametros conserva evidence_max_bytes; destinos externos solo restringen sus propios
+tipos/limites. Probar/activar almacenamiento y proveedor sigue separado, fail-closed.
+Metadata de tareas muestra interseccion y minimo efectivos, no promete antivirus cuando
+el modo auditado es StructuralOnly. Cambiar tipos no reescribe ni retira archivos previos.
+No SQL/PG1/instalacion/LOCALAPPDATA/commit ni cambios de protegidos en esta pasada.
+
+## 23. Comparador0013 Y Recuperacion Verificada (2026-12-21)
+
+[Acta54](03-estado-actual-y-roadmap.md#54-comparador0013-y-recuperacion-verificada-rc28-2026-12-21)
+registra defecto/regresiones y limites. Normalizacion estricta de los dos indices0012
+aplica a descendientes por ascendencia Alembic; forma/catalogo/tabla de verdad y resto
+del snapshot siguen estrictos. Diagnostico DELIVERY_* conserva subetapa/secciones/
+indices/hashes, nunca SQL, datos o secretos. No cambiar revisiones ya aplicadas.
+
+Antes de empaquetar cualquier nuevo salto de esquema, PG1 real de extremo a extremo
+debe aprobar contra PostgreSQL18.4 y UUID aisladas. PG0/mocks/no-op simulado no lo
+sustituyen. Desde raiz en Git Bash, con el PostgreSQL de desarrollo ya iniciado y
+roles existentes (el comando no inicia el cluster ni cambia privilegios):
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=1 PYTHONPATH=backend backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery pg1 --pg-bin database/postgres/bin --port 5432
+```
+
+Captura postgres y ocote_migrador sin eco; GetPassWarning bloquea si no hay captura
+segura. Crea dos UUID propias, prepara0012/datos sinteticos, dump AES-GCM, descifrado
+autenticado, pg_restore administrador solo en UUID, migracion0013/no-op y comparador
+real de ambos catalogos/seguridad. finally intenta limpiar todas las UUID propias
+con OID/owner/sesiones verificados, sin FORCE. Nunca migra ocoteAppDatabase.
+
+Recuperacion especifica de rc28, solo tras PG1 aprobada y decision del operador:
+
+Cerrar OCOTE Desktop y detener por cuenta del operador el PostgreSQL de desarrollo
+antes de recuperar: ambos perfiles usan5432. El recuperador exige el puerto libre,
+no detiene procesos preexistentes ni confunde el cluster de desarrollo con el propio.
+
+```bash
+env -u PGPASSWORD OCOTE_RUN_PG_TESTS=0 PYTHONPATH=backend backend/.venv/Scripts/python.exe -B -m tools.delivery_recovery recover --base "$LOCALAPPDATA/OCOTE"
+```
+
+1. Verifica pendiente rc28/intento exacto, firma/ancla/manifiesto/root y backup original;
+  respalda archivos y hashes bajo desktop-installation/recovery-UUID antes de iniciar PG.
+2. Captura postgres/migrador con getpass, runtime desde DPAPI o getpass. Solo admite
+  PG propio inicialmente detenido, nunca PID ajeno/borrado de PID. Confirma directorio
+  real/instancia/head0013/request/version/estado en REPEATABLE READ READ ONLY.
+3. Restaura before.dump.enc autenticado en una UUID nueva, verifica fuente0012,
+  preservacion, migra0013 y exige no-op. Nunca restaura sobre el origen.
+4. Compara datos originales/catalogo/triggers/ACL/politicas/boveda/raiz con origen;
+  solo descuenta la release d963a21d-2bce-4d1a-9b29-37c6008d7590 del ledger esperado.
+5. Locks/sin escritores/revalidacion/no-op preceden CAS version1/validation/running
+  del mismo intento. No INSERT ni nueva release; fallo no retira mantenimiento.
+6. Genera complete.json HMAC ligado al ZIP rc28 original, backup, instancia/release/
+  request y mantenimiento. Nunca sobrescribe un complete diferente ni el failure original.
+7. Usa resume_reopening/reopen TLS estricto y cierre cooperativo; detiene PG propio
+  antes de cerrar el pendiente y confirmar commit_transition/binding rc28. Limpia UUID
+  y garantiza intento de stop en finally. Fallo conserva/reconstituye cercado y evidencia.
+
+No reemplazar archivos instalados por el checkout, instalar otra version, borrar marcas,
+repetir upgrade() ni conceder privilegios. Herramienta externa no altera ZIP/proof/firma.
+La evidencia nueva registra fallos sin sobrescribir la carpeta upgrade original. Si
+existen recibos parciales de reapertura incompatibles o no puede acreditarse cierre,
+bloquea para diagnostico; no promete reintento automatico ni rollback de datos.
+Esta pasada solo implementa/valida offline: PG1 y recuperacion quedan para el operador.
+
+## 22. Oleadas De Endurecimiento rc27 (2026-12-07)
+
+[Acta50](03-estado-actual-y-roadmap.md#50-oleadas-p0-p1-p2-para-rc27-2026-12-07)
+registra fuentes/gates P0->P1->P2 y limites. No nuevo EXE ni permiso de instalar sobre
+operador; perfil y database/data intactos. Protegidos/locks no cambian.
+
+Desktop detecta pending antes de reemplazar payload y ofrece reanudar con operador,
+config original, firma Ed25519, HMAC, instancia, TLS y artefacto exactos. Validacion
+previa no inicia PG; luego runtime temporal, reopen y STOP limpio antes de confirmar
+binding. Sin complete autentico solo diagnostico; no reset de maintenance/pending.
+Fallo temprano verificado sin mutacion conserva reintento existente. Web reabrir usa
+target pendiente validado sin cambiar state/TLS/origen, no supervisor Desktop.
+
+Instalador espera IPC; Python vivo bloquea copia y PG solo fast/wait, sin immediate.
+Presupuesto de disco incluye payload/version/cluster/backups. Solo retira obsoletos
+del inventario anterior verificado y hash igual, nunca desconocidos/datos. Reemplazo
+Inno sigue sin ser transaccion atomica NTFS; corte requiere reparacion validada, no
+rollback de datos silencioso. Promocion de build reintenta5 bloqueos5/32, sin overwrite.
+
+Job KILL_ON_JOB_CLOSE restringido al navegador del perfil UUID: PG/pg_ctl/host/SQL
+quedan fuera. Arranque parcial de PG registra propiedad bajo lock antes de salir por
+error. Perfil Desktop32MB shared_buffers/20 conexiones/2MB work_mem/autovacuum y
+durabilidad on; Web conserva perfil previo. PoolDesktop2/Web3,overflow0,recycle1800s;
+concurrenciaHTTP8/64. Limites SQL existentes intactos. No objetivo RAM acreditado.
+
+Bytecode backend derivado CHECKED_HASH dentro del payload/inventario Desktop, ligado
+a fuente del ZIP firmado; loader mantiene **file**, verifica fuente/cache y no altera
+ZIP Web. Recepcion metadata reutiliza snapshot del mismo proceso sin omitir firma ni
+deep-on-change. Logs tecnicos2MiB/14dias/3 rotaciones; limpieza solo perfiles UUID con
+cierre verificado/recibo, nunca activos o perfil personal. No purga auditoria/evidencia.
+
+Upgrade Desktop tiene presupuesto1800s cooperativo por checkpoints seguros;120s para
+reapertura. No se mata SQL al expirar el global; operacion en curso debe finalizar
+seguramente. Imports/reportes mantienen limites; spool/transporte privado no elimina
+los buffers finales AEAD ni autoriza archivos sin scanner o configuracion explicita.
+ParalelismoPG/imports se difiere por frontera de bootstrap/propiedad, no se debilita.
+
+Gates647 aprobadas/47 omitidas,Angular286/286,production453.40kB/59archivos,Ruff/pip
+aprobados. PG/instalacion/reinicio reales pendientes; pruebas sinteticas no homologan
+cliente ni convierten rc26 en rc27. Comandos de revision/commit/build futuro en acta50.
+
+## 21. Reapertura Temporal Y Recuperacion rc25 (2026-12-06)
+
+[Acta49](03-estado-actual-y-roadmap.md#49-reopen-rc25-y-recuperacion-pendiente-2026-12-06)
+registra inspeccion estrictamente de solo lectura, causa, inventario y plan. El host
+temporal liga cache a config.parent/desktop/verification, nunca al directorio del log.
+Config de upgrade bajo desktop-installation usa desktop-installation/desktop/verification;
+el config normal bajo OCOTE sigue usando OCOTE/desktop/verification. La misma regla
+se valida en el CLI antes de run/STOP; --reopen con JSON/EOF tiene su rama separada.
+
+Fallo de cierre no sustituye la causa primaria: failure.json conserva code/phase y
+cleanup_code seguro; launcher.log recibe DESKTOP_REOPEN:causa. Rechazos de ruta,
+manifiesto/estado/recibo/HMAC/TLS/salud y timeout/salida/cierre tienen codigos propios,
+sin secretos. Mantenimiento/pending no se retiran por corregir solo el codigo.
+
+Instancia observada: complete rc25 verificado-pendiente segun recibo, sealed0012,
+mantenimiento activo, pending rc25 y binding rc23. Reabrir exige el mismo ZIP/manifiesto
+rc25 y recibo autenticado; rc26 no puede satisfacer sus hashes. No instalar otro payload
+primero, repetir upgrade ni borrar marcas. El helper corregido se usa externamente
+en una recuperacion autorizada separada, primero runtime en mantenimiento/pipe abierto,
+despues reopen con solo operador, STOP/cierre verificado y confirmacion del mismo intento.
+Solo tras eso procede la actualizacion normal a rc26 con nueva evidencia y backups.
+
+La orquestacion de reanudacion debe validar pendientes/recibos y usar las primitivas
+existentes de reapertura/commit; no es un bypass ni un comando automatico incorporado
+al instalador por esta correccion. No se autoriza operacion del perfil por este documento.
+Gates250/2 omitidas, Ruff aprobados; proceso/DPAPI/TLS/HMAC nativos con SQL sintetico,
+sin nuevo EXE/SQL real/keygen/commit. Firma y mecanismos Web/tools.delivery intactos.
+
+## 20. Apertura Desktop Y Recepcion Local (2026-12-06)
+
+[Acta48](03-estado-actual-y-roadmap.md#48-arranque-desktop-cancelable-y-recepcion-rapida-2026-12-06)
+registra diagnostico previo, mediciones y gates. Es cambio de fuentes sin nuevo EXE:
+rc23/firma/proof no se alteran y no incluyen esta correccion. No autoriza instalacion,
+SQL, keygen, publicacion o commit; Web/tools.delivery conserva su contrato independiente.
+
+Una apertura estable puede reutilizar recepcion de verificacion profunda protegida por
+DPAPI CurrentUser/DACL privada en desktop/verification. Vincula ruta/inventario/metadata
+de todas las entradas del runtime. Falta/corrupcion/cambio exige verificacion profunda
+cancelable antes de crear otra recepcion; no acepta un hash externo como autoridad.
+Cada apertura verifica Ed25519 del manifiesto del ZIP con la publica autorizada y el
+hash del artefacto procedente del inventario previamente verificado. El host verifica
+independientemente el bundle y release antes de cargar backend. Setup/upgrade y los
+verificadores sin recepcion conservan hashing profundo. No descarga ni residente AV.
+
+Esta politica no acredita hashing actual de cada byte: detecta cambios ordinarios de
+size/mtime_ns/ctime_ns/identidad/tipo/atributos, no un ataque del mismo usuario capaz de
+restaurar metadata o controlar DPAPI/Python/ancla. CPython/bootstrap siguen formando
+parte de la raiz confiable del EXE; el ancla offline no se presenta como firma nueva.
+Primera apertura o cambio no tiene la latencia de una recepcion ya establecida. El
+payload describe la politica dentro del manifiesto/ancla; no puede llevar una recepcion
+DPAPI portable creada en el equipo del desarrollador para otro usuario/host.
+
+X durante STARTING cancela el preflight y solicita STOP al host propio, sin destruir
+antes el splash. Antes de entrar a runtime-build no existe PG iniciado por ese host y
+puede salir codigo0 inmediatamente. Despues siempre HTTP -> pool -> PG propio/fast;
+un timeout conserva cierre pendiente visible, no fuerza PG para cumplir <2s. El mutex
+vivo no se borra por un IPC roto: se ofrece STOP autenticado/espera o soporte. Solo
+reserva Win32 adquirida permite sustituir un registro huerfano. PROBE necesita respuesta
+del hilo UI y ventana visible; RUNNING sano enfoca/reutiliza y CLOSING espera sin duplicar.
+
+launcher.log registra LAUNCHER_BOOT desde la primera instruccion del pyw, ENTRY_VERIFIED,
+TK_READY/PRIVATE_ACL/IPC_ACQUIRED/BUNDLE_VERIFY/SIGNATURE_VERIFIED/BOOTSTRAP_END/HOST_SPAWN,
+con timestamp UTC, PID y launcher_elapsed_ms; etapas del host conservan elapsed_ms
+relativo al host. No registra secretos. Un proceso nuevo no equivale a disco frio;
+piloto tras reinicio, foco Chromium y latencia con PG real requieren nueva validacion.
+
 ## 19. Ciclo Desktop Y Reemplazo Gestionado (2026-12-04)
 
 Gate local final aprobado en [acta47](03-estado-actual-y-roadmap.md#47-ciclo-desktop-y-actualizaciones-sucesivas-2026-12-04):

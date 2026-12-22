@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { FormControl, FormGroup, ReactiveFormsModule, ValidatorFn, Validators } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -6,21 +7,26 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatCheckboxModule } from '@angular/material/checkbox';
+import { MatIconModule } from '@angular/material/icon';
 import { Row } from '../core/api';
 import { problem, Problem } from '../core/problem';
 import { Feedback } from './feedback';
 import { FieldHelpComponent } from './field-help';
 import { FormNoteComponent } from './form-note';
 import { fieldGuidance, formGuidance } from './form-guidance';
+import { RichTextEditor } from './rich-text-editor';
+import { RouterLink } from '@angular/router';
 
 export interface Option { value: string; label: string; disabled?: boolean; }
 export interface Field {
-  key: string; label: string; type?: 'text' | 'textarea' | 'secret' | 'date' | 'datetime-local' | 'time' | 'number' | 'decimal' | 'password' | 'email' | 'select' | 'multi' | 'check';
+  key: string; label: string; type?: 'rich' | 'text' | 'textarea' | 'secret' | 'date' | 'datetime-local' | 'time' | 'number' | 'decimal' | 'password' | 'email' | 'select' | 'multi' | 'check';
   required?: boolean; min?: number; max?: number; pattern?: string; options?: Option[]; value?: unknown; hint?: string;
   preserveWhitespace?: boolean; help?: string;
+  disabled?: boolean;
   requiredWhen?: { key: string; values: string[] };
 }
-export interface EditData { title: string; fields: Field[]; note?: string; message?: string; confirm?: string; validate?: (values: Row) => string | null; submit: (values: Row) => Promise<unknown>; }
+export interface EditorAction { label: string; icon: string; run: () => Promise<Row | undefined>; }
+export interface EditData { title: string; fields: Field[]; actions?: EditorAction[]; evidenceLink?: string; note?: string; message?: string; confirm?: string; validate?: (values: Row) => string | null; submit: (values: Row) => Promise<unknown>; }
 export function reason(): Field { return { key: 'reason', label: 'Motivo', type: 'textarea', required: true, min: 10, max: 2000, hint: 'Justificacion de la operacion actual.' }; }
 export function textValidator(field: Field): ValidatorFn {
   return control => {
@@ -56,11 +62,13 @@ export const decimalValidator: ValidatorFn = control => {
 };
 
 @Component({
-    imports: [ReactiveFormsModule, MatDialogModule, MatButtonModule, MatInputModule, MatSelectModule, MatCheckboxModule, Feedback, FormNoteComponent, FieldHelpComponent],
+  changeDetection: OcoteChangeDetection.OnPush,
+    imports: [RouterLink, MatIconModule, RichTextEditor, ReactiveFormsModule, MatDialogModule, MatButtonModule, MatInputModule, MatSelectModule, MatCheckboxModule, Feedback, FormNoteComponent, FieldHelpComponent],
     template: `<h2 mat-dialog-title>{{ data.title }}</h2><form [formGroup]="form" (ngSubmit)="save()" [attr.aria-busy]="busy()">
     <mat-dialog-content><ocote-form-note [text]="data.note ?? formGuidance(data.title)" /><ocote-feedback [issue]="issue()" />@if (data.message) { <p>{{ data.message }}</p> }<div class="field-grid">
       @for (field of data.fields; track field.key) {
         @if (field.type === 'check') { <div class="field-with-help"><mat-checkbox [formControlName]="field.key">{{ field.label }}</mat-checkbox><ocote-field-help [label]="field.label" [text]="fieldGuidance(field)" /></div> }
+        @else if (field.type === 'rich') { <div class="wide"><label>{{field.label}}</label><ocote-rich-editor [label]="field.label" [formControlName]="field.key" />@if (form.controls[field.key].invalid) { <p class="problem" role="alert">Revisa {{field.label.toLowerCase()}}: maximo 10000 caracteres incluyendo formato.</p> }</div> }
         @else { <div class="field-with-help" [class.wide]="field.type === 'textarea' || field.type === 'secret'"><mat-form-field>
           <mat-label>{{ field.label }}</mat-label>
           @if (field.type === 'select' || field.type === 'multi') {
@@ -77,7 +85,7 @@ export const decimalValidator: ValidatorFn = control => {
           <mat-error>Revisa {{ field.label.toLowerCase() }}{{ field.type === 'number' ? ' (numero entero)' : '' }}{{ field.min && field.type !== 'number' ? ' (minimo ' + field.min + ' caracteres)' : '' }}.</mat-error>
         </mat-form-field><ocote-field-help [label]="field.label" [text]="fieldGuidance(field)" /></div> }
       }
-    </div>@if (form.hasError('period')) { <p role="alert">El inicio no puede ser posterior al fin del periodo.</p> }
+    </div>@for (action of data.actions ?? []; track action.label) { <button mat-stroked-button type="button" [disabled]="busy() || !!issue()?.conflict" (click)="performAction(action)"><mat-icon>{{action.icon}}</mat-icon>{{action.label}}</button> }@if (data.evidenceLink) { <a mat-button [routerLink]="data.evidenceLink" fragment="evidencias" [mat-dialog-close]="'reload'">Ir a evidencias de la tarea</a> }@if (form.hasError('period')) { <p role="alert">El inicio no puede ser posterior al fin del periodo.</p> }
     @if (form.getError('command'); as message) { <p class="problem" role="alert">{{ message }}</p> }</mat-dialog-content><mat-dialog-actions align="end">
       <button mat-button type="button" [mat-dialog-close]="false" [disabled]="busy()">Cancelar</button>
       @if (issue()?.conflict) { <button mat-stroked-button type="button" [mat-dialog-close]="'reload'">Descartar cambios y recargar</button> }
@@ -118,7 +126,8 @@ export class Editor {
         return /^\d{4}-\d{2}-\d{2}$/.test(value) && value >= '0001-01-01' && Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0,10) === value ? null : { civilDate: true };
       });
       const value = field.key === 'reason' ? null : field.value ?? (field.type === 'check' ? false : field.type === 'multi' ? [] : null);
-      this.form.addControl(field.key, new FormControl(field.type === 'number' ? integerValue(value) : field.type === 'decimal' ? decimalValue(value) : value, validators));
+      const initial = field.type === 'number' ? integerValue(value) : field.type === 'decimal' ? decimalValue(value) : value;
+      this.form.addControl(field.key, new FormControl({value:initial,disabled:!!field.disabled}, validators));
     }
     this.form.addValidators(group => {
       const start = group.get('start_date')?.value, due = group.get('due_date')?.value;
@@ -135,6 +144,13 @@ export class Editor {
   }
   required(field: Field): boolean {
     return !!field.required || !!field.requiredWhen?.values.includes(String(this.form.get(field.requiredWhen.key)?.value));
+  }
+  async performAction(action: EditorAction): Promise<void> {
+    if (this.busy() || this.issue()?.conflict) return;
+    this.busy.set(true); this.ref.disableClose = true;
+    try { const values = await action.run(); if (values?.['action_complete']) this.ref.close(true); else if (values) this.form.patchValue(values); }
+    catch (error) { this.issue.set(problem(error)); }
+    finally { this.busy.set(false); this.ref.disableClose = false; }
   }
   async save(): Promise<void> {
     if (this.busy() || this.form.invalid || this.issue()?.conflict) return;

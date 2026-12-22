@@ -2,6 +2,8 @@ import csv
 import io
 import json
 import re
+import tempfile
+from pathlib import Path
 
 from anyio import CancelScope, to_thread
 from fastapi.encoders import jsonable_encoder
@@ -104,20 +106,54 @@ def log_export(request, user, event, context, *, outcome="success"):
 
 class ExportResponse(Response):
     def __init__(self, content, *, media_type, filename, failure):
+        self.temporary = None
+        self.stream = None
+        if len(content) > MAX_BYTES:
+            raise CommandError(413, "EXPORT_TOO_LARGE")
+        if len(content) > 262144:
+            from app.services.installation import private_directory
+
+            self.temporary = tempfile.TemporaryDirectory(prefix="ocote-export-")
+            try:
+                private_directory(Path(self.temporary.name))
+                self.stream = tempfile.TemporaryFile(mode="w+b", dir=self.temporary.name)
+                self.stream.write(content)
+                self.stream.seek(0)
+            except BaseException:
+                if self.stream is not None:
+                    self.stream.close()
+                self.temporary.cleanup()
+                raise
         super().__init__(
-            content,
+            content if self.stream is None else b"",
             media_type=media_type,
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": f'attachment; filename="{filename}"',
+                     "Content-Length": str(len(content))},
         )
         self.failure = failure
 
     async def __call__(self, scope, receive, send):
         try:
-            await super().__call__(scope, receive, send)
+            if self.stream is None:
+                await super().__call__(scope, receive, send)
+            else:
+                await send({"type": "http.response.start", "status": self.status_code,
+                            "headers": self.raw_headers})
+                while True:
+                    block = await to_thread.run_sync(self.stream.read, 65536)
+                    if not block:
+                        break
+                    await send({"type": "http.response.body", "body": block, "more_body": True})
+                await send({"type": "http.response.body", "body": b"", "more_body": False})
         except BaseException:
             with CancelScope(shield=True):
                 await to_thread.run_sync(self.failure)
             raise
+        finally:
+            if self.stream is not None:
+                self.stream.close()
+            if self.temporary is not None:
+                self.temporary.cleanup()
 
 
 def prepare(db, user, body, request, *, evaluation_id=None):

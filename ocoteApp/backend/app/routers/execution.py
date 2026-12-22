@@ -11,6 +11,7 @@ from app.core.errors import CommandError
 from app.models.identity import WorkflowStage
 from app.models.operations import AnnualPlan, EvidenceFile, Objective, Subtask, Task
 from app.routers.operations import Limit, page
+from app.schemas.operations import EvidenceChange
 from app.services import evidence
 from app.services import operations as service
 from app.services.identity import CurrentUser, Database, audit
@@ -131,7 +132,8 @@ def timeline(
                     AnnualPlan.id.in_(objectives.with_only_columns(Objective.annual_plan_id))
                 )
     elif kind == "subtask":
-        model, query = Subtask, select(Subtask).where(Subtask.task_id.in_(task_ids))
+        model, query = Subtask, select(Subtask).where(
+            Subtask.task_id.in_(task_ids), Subtask.cancelled_at.is_(None))
     else:
         model, query = Task, task_selection
     rows, following = page(db, query, model, limit, cursor)
@@ -168,13 +170,17 @@ def evidence_list(
     service.visible(db, Task, identity, user)
     rows, following = page(
         db,
-        select(EvidenceFile).where(EvidenceFile.task_id == identity),
+        evidence.active_query(identity),
         EvidenceFile,
         limit,
         cursor,
     )
     configured = False
     validation = {}
+    from app.core.evidence import policy_metadata
+
+    settings = service.configuration(db)
+    policy = policy_metadata(settings)
     try:
         _, objective, _, _ = service.task_context(db, user, identity)
         storage = evidence.store(request, db, department_id=objective.department_id)
@@ -185,16 +191,17 @@ def evidence_list(
                 else "clamav")
         validation = {"validation_mode": selected, "validation_label": LABELS[selected],
                   "antimalware_verified": selected != "structural_only"}
-        configured = True
+        policy = policy_metadata(settings, storage)
+        configured = bool(policy["allowed_types"])
     except CommandError:
         pass
     from app.services.read_labels import task_actors
 
     task = service.visible(db, Task, identity, user)
     return {
-        "items": task_actors(db, task, [evidence.view(row) for row in rows], "uploaded_by"),
+        "items": task_actors(db, task, evidence.list_views(db, rows), "uploaded_by"),
         "next_cursor": following,
-        "upload_limit_bytes": service.configuration(db)["evidence_max_bytes"],
+        **policy,
         "uploads_configured": configured,
         **validation,
     }
@@ -224,6 +231,40 @@ async def upload(
     )
 
 
+@router.post("/evidence/{identity}/metadata")
+def evidence_metadata(identity: UUID, body: EvidenceChange,
+                      request: Request, user: CurrentUser, db: Database):
+    return evidence.change_metadata(db, user, identity, body, request)
+
+
+@router.post("/evidence/{identity}/withdrawals")
+def evidence_withdraw(identity: UUID, body: EvidenceChange,
+                      request: Request, user: CurrentUser, db: Database):
+    return evidence.change_metadata(db, user, identity, body, request, withdraw=True)
+
+
+@router.post("/evidence/{identity}/replacement", status_code=201)
+async def evidence_replace(
+    identity: UUID, request: Request, user: CurrentUser, db: Database,
+    expected_version: Annotated[int, Query(ge=1)],
+    file_name: Annotated[str, Header(alias="X-File-Name", max_length=1024)],
+    reason: Annotated[str, Header(alias="X-Evidence-Reason", min_length=10, max_length=12000)],
+):
+    from pydantic import ValidationError
+
+    name = unquote(file_name, errors="strict").strip()
+    try:
+        validated = EvidenceChange(expected_version=expected_version, reason=unquote(reason))
+    except ValidationError:
+        raise CommandError(422, "EVIDENCE_REASON_INVALID") from None
+    content = await request.body()
+    return await run_in_threadpool(
+        evidence.replace, db, user, identity, expected_version, content, name,
+        request.headers.get("content-type", "").split(";", 1)[0].strip().lower(),
+        validated.reason, request,
+    )
+
+
 @router.get("/evidence/{identity}/content")
 def download(identity: UUID, request: Request, user: CurrentUser, db: Database):
     record, path = evidence.available(db, user, identity, request)
@@ -241,11 +282,12 @@ def download(identity: UUID, request: Request, user: CurrentUser, db: Database):
         return Response(
             path, media_type=record.media_type,
             headers={"Content-Disposition": "attachment; filename*=UTF-8''" +
-                     quote(record.original_name, safe="")},
+                     quote(record.original_name, safe=""), "X-Content-Type-Options": "nosniff"},
         )
     return FileResponse(
         path,
         media_type=record.media_type,
         filename=record.original_name,
         content_disposition_type="attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
     )

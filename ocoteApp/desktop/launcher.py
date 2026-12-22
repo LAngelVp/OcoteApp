@@ -166,10 +166,82 @@ def runtime_environment():
     return values
 
 
-def silent_process(arguments, **options):
-    return subprocess.Popen(
-        arguments, creationflags=NO_WINDOW, shell=False, env=runtime_environment(), **options
-    )
+class AuxiliaryJob:
+    def __init__(self):
+        from ctypes import wintypes
+
+        self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        pointer = ctypes.c_void_p
+        self.kernel.CreateJobObjectW.argtypes = [pointer, wintypes.LPCWSTR]
+        self.kernel.CreateJobObjectW.restype = pointer
+        self.kernel.CloseHandle.argtypes = [pointer]
+        self.kernel.SetInformationJobObject.argtypes = [
+            pointer, ctypes.c_int, pointer, wintypes.DWORD,
+        ]
+        self.kernel.AssignProcessToJobObject.argtypes = [pointer, pointer]
+        self.kernel.QueryInformationJobObject.argtypes = [pointer, ctypes.c_int, pointer,
+                                                        wintypes.DWORD, pointer]
+        self.handle = self.kernel.CreateJobObjectW(None, None)
+        limits = ctypes.create_string_buffer(144)
+        struct.pack_into("<I", limits, 16, 0x2000)
+        if not self.handle or not self.kernel.SetInformationJobObject(self.handle, 9, limits, 144):
+            self.close()
+            raise DesktopError("DESKTOP_AUX_JOB_REJECTED", "No se pudo aislar el navegador propio.")
+
+    def assign(self, process):
+        if not self.kernel.AssignProcessToJobObject(self.handle, int(process._handle)):
+            raise DesktopError("DESKTOP_AUX_JOB_REJECTED", "El navegador no quedo aislado.")
+        native = ctypes.WinDLL("ntdll")
+        native.NtResumeProcess.argtypes = [ctypes.c_void_p]
+        if native.NtResumeProcess(int(process._handle)):
+            raise DesktopError("DESKTOP_AUX_JOB_REJECTED",
+                               "No se pudo iniciar el navegador aislado.")
+
+    def active(self):
+        accounting = ctypes.create_string_buffer(48)
+        if not self.kernel.QueryInformationJobObject(self.handle, 1, accounting, 48, None):
+            raise DesktopError("DESKTOP_AUX_JOB_REJECTED",
+                               "No se pudo confirmar cierre del navegador.")
+        return struct.unpack_from("<I", accounting, 40)[0]
+
+    def close(self):
+        if self.handle:
+            self.kernel.CloseHandle(self.handle)
+            self.handle = None
+
+
+def silent_process(arguments, *, auxiliary_profile=None, **options):
+    job = None
+    if auxiliary_profile is not None:
+        from bootstrap import plain_path
+
+        profile = plain_path(Path(auxiliary_profile).absolute())
+        allowed = Path(os.environ["LOCALAPPDATA"]) / "OCOTE/desktop/browser-profile"
+        if (Path(arguments[0]).name.lower() not in {"chrome.exe", "msedge.exe"}
+                or profile.parent != allowed or len(profile.name) != 32
+                or any(char not in "0123456789abcdef" for char in profile.name)
+                or "--user-data-dir=" + str(profile) not in arguments):
+            raise DesktopError("DESKTOP_AUX_JOB_FORBIDDEN", "Solo el navegador propio admite Job.")
+        job = AuxiliaryJob()
+    try:
+        process = subprocess.Popen(
+            arguments, creationflags=NO_WINDOW | (4 if job is not None else 0),
+            shell=False, env=runtime_environment(), **options
+        )
+    except Exception:
+        if job is not None:
+            job.close()
+        raise
+    if job is not None:
+        try:
+            job.assign(process)
+        except Exception:
+            process.terminate()
+            process.wait(timeout=5)
+            job.close()
+            raise
+        process.desktop_job = job
+    return process
 
 
 def native_port_open(port):
@@ -256,8 +328,10 @@ class Lifecycle:
 
 
 class RuntimeSession:
-    def __init__(self, config, config_path, log_path):
+    def __init__(self, config, config_path, log_path, *, cancelled=None, started=None):
         self.config, self.config_path, self.log_path = config, config_path, log_path
+        self.cancelled = cancelled if cancelled is not None else threading.Event()
+        self.started = started if started is not None else time.monotonic()
         self.process = None
         self.log = None
         self.messages = []
@@ -303,12 +377,16 @@ class RuntimeSession:
             str(Path(__file__).with_name("runtime_host.py")),
             "--config",
             str(self.config_path),
+            "--verification-cache",
+            str(self.config_path.absolute().parent / "desktop/verification"),
         ]
         return command + (["--check-running"] if check else []) + (
             ["--maintenance-runtime"] if self.allow_maintenance else []
         )
 
     def start(self, *, allow_maintenance=False):
+        if self.cancelled.is_set():
+            raise DesktopError("START_CANCELLED", "El inicio fue cancelado.")
         if self.config.mode == "remote":
             self.lifecycle.transition("RUNNING")
             return "remote"
@@ -336,11 +414,17 @@ class RuntimeSession:
                 "PACKAGE_REQUIRED",
                 "Falta instalar el paquete, Python, un certificado o el estado sellado de OCOTE.",
             )
+        from bootstrap import rotate_technical_log
+
+        rotate_technical_log(self.log_path)
         self.log = self.log_path.open("a", encoding="utf-8")
         with self.control_lock:
-            if self.stop_requested or self.closed:
+            if self.stop_requested or self.closed or self.cancelled.is_set():
                 self.log.close()
                 raise DesktopError("START_CANCELLED", "El inicio fue cancelado.")
+            from bootstrap import startup_log
+
+            startup_log("HOST_SPAWN", self.started, path=self.log_path)
             self.process = silent_process(
                 self.command(),
                 stdin=subprocess.PIPE,
@@ -354,7 +438,7 @@ class RuntimeSession:
         self.reader.start()
         deadline = time.monotonic() + self.config.startup_timeout
         while time.monotonic() < deadline:
-            if self.stop_requested:
+            if self.stop_requested or self.cancelled.is_set():
                 raise DesktopError("START_CANCELLED", "El inicio fue cancelado.")
             if self.failure is not None:
                 raise self.failure
@@ -366,6 +450,8 @@ class RuntimeSession:
                 self.lifecycle.transition("RUNNING")
                 return "started"
             if self.process.poll() is not None:
+                if self.reader is not None:
+                    self.reader.join(timeout=0.5)
                 if self.failure is not None:
                     raise self.failure
                 raise DesktopError(
@@ -419,6 +505,7 @@ class RuntimeSession:
                     + code
                     + "). Revisa el log privado y la instalacion firmada.",
                 )
+                self.failure.stage = message.get("stage", "RUNTIME_START")
                 if self.log is not None:
                     stage = message.get("stage", "RUNTIME_START")
                     if stage not in {
@@ -505,6 +592,7 @@ class RuntimeSession:
         with self.control_lock:
             first_stop = not self.stop_requested
             self.stop_requested = True
+            self.cancelled.set()
         self.lifecycle.transition("CLOSING")
         try:
             if self.process is not None:
@@ -713,16 +801,59 @@ class BrowserSession:
             self.pid, focus=focus, close=close, executable=self.executable, profile=self.profile
         )
 
+    def active(self):
+        job = vars(self.process).get("desktop_job")
+        if job is not None:
+            return job.active()
+        return bool(profile_processes(self.executable, self.profile))
+
+
+def profile_processes(executable, profile):
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD),
+                    ("pid", wintypes.DWORD), ("heap", ctypes.c_size_t),
+                    ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+                    ("parent", wintypes.DWORD), ("priority", wintypes.LONG),
+                    ("flags", wintypes.DWORD), ("name", wintypes.WCHAR * 260)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    kernel.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(Entry)]
+    kernel.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(Entry)]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
+    if snapshot in {None, ctypes.c_void_p(-1).value}:
+        raise DesktopError("DESKTOP_BROWSER_PROCESS_UNAVAILABLE", "No se verificaron procesos.")
+    result = []
+    try:
+        entry = Entry(size=ctypes.sizeof(Entry))
+        available = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while available:
+            if (entry.name.lower() == Path(executable).name.lower()
+                    and browser_owns_window(entry.pid, executable, profile)):
+                result.append(entry.pid)
+            available = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
+    return result
+
 
 def close_browser(process):
     if isinstance(process, BrowserSession):
         process.visible(close=True)
         deadline = time.monotonic() + 10
         waiting = threading.Event()
-        while process.visible():
+        while process.visible() or process.active():
             if time.monotonic() >= deadline:
                 raise DesktopError("BROWSER_CLOSE_PENDING", "La ventana propia sigue cerrando.")
             waiting.wait(0.1)
+        job = vars(process.process).get("desktop_job")
+        if job is not None:
+            job.close()
+        close_profile(process.executable, process.profile)
         return
     if process is None or process.poll() is not None:
         return
@@ -734,6 +865,53 @@ def close_browser(process):
             "BROWSER_CLOSE_PENDING",
             "La ventana sigue cerrando. No se forzo el navegador; cierra sus dialogos y reintenta.",
         ) from None
+
+
+def close_profile(executable, profile):
+    import shutil
+
+    from bootstrap import atomic_json, plain_path, private_directory
+
+    profile = Path(profile).absolute()
+    private = Path(os.environ["LOCALAPPDATA"]) / "OCOTE/desktop"
+    if (profile.parent != private / "browser-profile" or len(profile.name) != 32
+            or any(char not in "0123456789abcdef" for char in profile.name)):
+        return
+    plain_path(profile)
+    if profile_processes(executable, profile):
+        raise DesktopError("DESKTOP_BROWSER_CLOSE_PENDING", "El perfil sigue en uso.")
+    receipts = private_directory(private / "closed-browser-profiles")
+    receipt = receipts / (profile.name + ".json")
+    atomic_json(receipt, {"format": "ocote-closed-browser-profile-v1",
+                         "profile": str(profile), "executable": str(executable)})
+    if profile.exists():
+        for entry in profile.rglob("*"):
+            plain_path(entry)
+        try:
+            shutil.rmtree(profile)
+        except PermissionError:
+            return
+    receipt.unlink(missing_ok=True)
+
+
+def clean_closed_profiles(private):
+    receipts = Path(private) / "closed-browser-profiles"
+    if not receipts.is_dir():
+        return
+    from bootstrap import plain_path
+
+    plain_path(receipts.absolute())
+    for receipt in receipts.glob("*.json"):
+        plain_path(receipt)
+        if receipt.stat().st_size > 32768:
+            continue
+        value = json.loads(receipt.read_text())
+        if (value.get("format") != "ocote-closed-browser-profile-v1"
+                or Path(value.get("profile", "")).name != receipt.stem
+                or Path(value.get("executable", "")).name.lower()
+                not in {"chrome.exe", "msedge.exe"}):
+            continue
+        close_profile(value["executable"], value["profile"])
 
 
 class PairingDialog:
@@ -822,6 +1000,9 @@ class SingleInstance:
         self.stopping = threading.Event()
         self.state_provider = lambda: "STARTING"
         self.remote_state = "STARTING"
+        self.remote_visible = False
+        self.recovering = False
+        self.worker = None
 
     def acquire(self):
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -845,27 +1026,32 @@ class SingleInstance:
             try:
                 self.focus_existing()
             except DesktopError:
-                self.remote_state = "STARTING"
+                self.remote_state = "UNRESPONSIVE"
+                self.remote_visible = False
             return False
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         self.server.bind(("127.0.0.1", 0))
         self.server.listen(4)
-        self.server.settimeout(0.5)
+        self.server.settimeout(0.2)
         from bootstrap import atomic_json
 
         atomic_json(self.path, {"port": self.server.getsockname()[1], "token": self.token})
-        threading.Thread(target=self._serve, daemon=True).start()
+        self.worker = threading.Thread(target=self._serve, daemon=True)
+        self.worker.start()
         return True
 
-    def focus_existing(self):
+    def focus_existing(self, *, command="PROBE"):
         try:
+            if (self.path.stat().st_size > 32768
+                    or self.path.is_symlink() or self.path.is_junction()):
+                raise ValueError()
             record = json.loads(self.path.read_text())
             if type(record["port"]) is not int or not 1 <= record["port"] <= 65535:
                 raise ValueError()
-            with socket.create_connection(("127.0.0.1", record["port"]), timeout=1) as connection:
+            with socket.create_connection(("127.0.0.1", record["port"]), timeout=0.2) as connection:
                 connection.settimeout(0.5)
-                connection.sendall((record["token"] + "\n").encode("ascii"))
+                connection.sendall((record["token"] + " " + command + "\n").encode("ascii"))
                 reply = bytearray()
                 deadline = time.monotonic() + 0.5
                 while len(reply) <= 512 and not reply.endswith(b"\n"):
@@ -879,10 +1065,12 @@ class SingleInstance:
                     reply.extend(chunk)
                 if len(reply) > 512:
                     raise ValueError()
-                state = json.loads(reply)["state"]
+                response = json.loads(reply)
+                state = response["state"]
                 if state not in LIFECYCLE_STATES:
                     raise ValueError()
                 self.remote_state = state
+                self.remote_visible = response.get("visible") is True
         except (OSError, ValueError, KeyError):
             raise DesktopError(
                 "INSTANCE_BUSY",
@@ -895,14 +1083,23 @@ class SingleInstance:
             try:
                 connection, _address = self.server.accept()
                 with connection:
-                    connection.settimeout(1)
+                    connection.settimeout(0.2)
                     value = connection.recv(256).decode("ascii").strip()
                     token, _, command = value.partition(" ")
-                    if secrets.compare_digest(token, self.token) and command in {"", "STOP"}:
-                        self.requests.put("stop" if command == "STOP" else "focus")
+                    if (secrets.compare_digest(token, self.token)
+                            and command in {"", "STOP", "PROBE"}):
+                        visible = False
+                        if command == "PROBE":
+                            acknowledged, answer = threading.Event(), []
+                            self.requests.put((acknowledged, answer))
+                            if acknowledged.wait(0.35):
+                                visible = bool(answer and answer[0])
+                        else:
+                            self.requests.put("stop" if command == "STOP" else "focus")
                         state = self.state_provider()
                         state = state if state in LIFECYCLE_STATES else "STOP_PENDING"
-                        connection.sendall((json.dumps({"state": state}) + "\n").encode("ascii"))
+                        connection.sendall((json.dumps({"state": state, "visible": visible})
+                                            + "\n").encode("ascii"))
             except (OSError, UnicodeError):
                 continue
 
@@ -910,12 +1107,29 @@ class SingleInstance:
         self.stopping.set()
         if self.server is not None:
             self.server.close()
+            if self.worker is not None:
+                self.worker.join(timeout=1.5)
             self.path.unlink(missing_ok=True)
         if self.handle is not None:
             kernel = ctypes.WinDLL("kernel32", use_last_error=True)
             kernel.CloseHandle.argtypes = [ctypes.c_void_p]
             kernel.CloseHandle(self.handle)
             self.handle = None
+
+
+def service_instance(instance, focus, stop):
+    while not instance.requests.empty():
+        request = instance.requests.get()
+        if isinstance(request, tuple):
+            signal, answer = request
+            try:
+                answer.append(bool(focus()))
+            finally:
+                signal.set()
+        elif request == "stop":
+            stop()
+        else:
+            focus()
 
 
 class ReopenWait:
@@ -926,8 +1140,17 @@ class ReopenWait:
     def check(self):
         if self.instance.acquire():
             return "acquired"
-        if self.instance.remote_state in {"STARTING", "RUNNING"}:
+        if (self.instance.remote_state in {"STARTING", "RUNNING"}
+                and self.instance.remote_visible is True):
             return "focused"
+        if (self.instance.remote_state in {"UNRESPONSIVE", "STARTING", "RUNNING"}
+                and not self.instance.recovering):
+            raise DesktopError(
+                "INSTANCE_UNRESPONSIVE",
+                "La otra instancia no confirma una ventana visible. "
+                "Se puede solicitar su cierre seguro por IPC; si no responde, "
+                "requiere revision de soporte. No borres state ni postmaster.pid.",
+            )
         if self.clock() >= self.deadline:
             raise DesktopError(
                 "STOP_PENDING",
@@ -943,7 +1166,24 @@ def wait_for_instance(root, instance):
     from tkinter import messagebox, ttk
 
     waiter = ReopenWait(instance)
-    result = waiter.check()
+    try:
+        result = waiter.check()
+    except DesktopError as error:
+        if error.code != "INSTANCE_UNRESPONSIVE":
+            raise
+        if not messagebox.askyesno(
+            "OCOTE - Recuperacion segura",
+            error.message + "\n\nSolicitar cierre seguro y reintentar?",
+            parent=root,
+        ):
+            return False
+        try:
+            instance.focus_existing(command="STOP")
+        except DesktopError:
+            messagebox.showwarning("OCOTE - Recuperacion pendiente", error.message, parent=root)
+            return False
+        instance.recovering = True
+        result = "waiting"
     if result != "waiting":
         return result == "acquired"
     window = tk.Toplevel(root)
@@ -1005,13 +1245,20 @@ def wait_for_instance(root, instance):
     return bool(acquired)
 
 
-def run_preflight(root, instance, splash, operation):
+def run_preflight(root, instance, splash, operation, *, cancelled=None):
     import tkinter as tk
 
     events = queue.SimpleQueue()
-    cancelled = threading.Event()
+    cancelled = cancelled if cancelled is not None else threading.Event()
     done = tk.BooleanVar(root, value=False)
     result, failures = [], []
+
+    def cancel():
+        cancelled.set()
+        instance.state_provider = lambda: "CLOSING"
+        done.set(True)
+
+    splash.protocol("WM_DELETE_WINDOW", cancel)
 
     def on_ui(action):
         signal, value, error = threading.Event(), [], []
@@ -1033,14 +1280,15 @@ def run_preflight(root, instance, splash, operation):
             events.put(("error", error))
 
     def poll():
-        while not instance.requests.empty():
-            request = instance.requests.get()
-            if request == "stop":
-                cancelled.set()
-                instance.state_provider = lambda: "CLOSING"
-            splash.deiconify()
-            splash.lift()
-            splash.focus_force()
+        def focus():
+            if splash.winfo_exists():
+                splash.deiconify()
+                splash.lift()
+                splash.focus_force()
+                return splash.winfo_ismapped()
+            return False
+
+        service_instance(instance, focus, cancel)
         while not events.empty():
             event, value = events.get()
             if event == "ui":
@@ -1062,8 +1310,14 @@ def run_preflight(root, instance, splash, operation):
     worker = threading.Thread(target=prepare, daemon=True)
     worker.start()
     root.after(50, poll)
-    root.wait_variable(done)
-    worker.join()
+    completed = False
+    try:
+        root.wait_variable(done)
+        completed = True
+    finally:
+        if not completed:
+            cancelled.set()
+        worker.join(timeout=1)
     if cancelled.is_set():
         return None
     if failures:
@@ -1179,12 +1433,16 @@ def installer_active():
     return False
 
 
-def main():
+def main(*, started=None):
+    started = started if started is not None else time.monotonic()
     import tkinter as tk
     from tkinter import messagebox, ttk
 
     root = tk.Tk()
     root.withdraw()
+    from bootstrap import startup_log
+
+    startup_log("TK_READY", started)
     icon = Path(__file__).with_name("assets") / "ocote.ico"
     if icon.is_file():
         root.iconbitmap(default=str(icon))
@@ -1206,6 +1464,7 @@ def main():
         if private.exists():
             ensure_private(private)
         private_directory(private)
+        startup_log("PRIVATE_ACL", started, path=log_path)
         if installer_active():
             raise DesktopError("INSTALLER_ACTIVE", "Termina el instalador antes de abrir OCOTE.")
         config_path = base / "desktop-config.json"
@@ -1214,6 +1473,8 @@ def main():
         instance.state_provider = lambda: application_lifecycle.state
         if not wait_for_instance(root, instance):
             return
+        startup_log("IPC_ACQUIRED", started, path=log_path)
+        cancelled = threading.Event()
         splash = getattr(instance, "waiting_window", None) or tk.Toplevel(root)
         for child in splash.winfo_children():
             child.destroy()
@@ -1235,7 +1496,9 @@ def main():
 
             startup_stage = "RUNTIME_INVENTORY"
             def prepare(on_ui):
-                opening = activate_bundle(bundle)
+                startup_log("BUNDLE_VERIFY", started, path=log_path)
+                opening = activate_bundle(bundle, cache_directory=private / "verification")
+                startup_log("SIGNATURE_VERIFIED", started, path=log_path)
                 from managed_update import guided_upgrade
 
                 return configure_installed(
@@ -1243,9 +1506,11 @@ def main():
                     update_sealed=lambda plan: on_ui(lambda: guided_upgrade(root, plan)),
                 )
 
-            prepared = run_preflight(root, instance, splash, prepare)
+            prepared = run_preflight(root, instance, splash, prepare, cancelled=cancelled)
             if prepared is None:
                 return
+            instance.state_provider = lambda: application_lifecycle.state
+            clean_closed_profiles(private)
             config_path, created = prepared
             if created or "--trust-ca" in __import__("sys").argv:
                 candidate = load_config(config_path)
@@ -1266,9 +1531,12 @@ def main():
         )
         if config is None:
             return
+        startup_log("BOOTSTRAP_END", started, path=log_path)
         startup_stage = "BROWSER_RESOLVE"
         executable = browser_executable(config.browser)
-        session = RuntimeSession(config, config_path, log_path)
+        session = RuntimeSession(
+            config, config_path, log_path, cancelled=cancelled, started=started,
+        )
         events = queue.SimpleQueue()
         closing = False
         window_seen = False
@@ -1287,6 +1555,7 @@ def main():
             if closing:
                 return
             closing = True
+            cancelled.set()
             application_lifecycle.transition("CLOSING")
             def show_pending_shutdown():
                 if closing and application_lifecycle.state in {"CLOSING", "STOP_PENDING"}:
@@ -1308,7 +1577,7 @@ def main():
 
             threading.Thread(target=finish, daemon=True).start()
 
-        splash.protocol("WM_DELETE_WINDOW", lambda: None)
+        splash.protocol("WM_DELETE_WINDOW", shutdown)
 
         def report(error):
             code = error.code if isinstance(error, DesktopError) else "DESKTOP_UNAVAILABLE"
@@ -1327,19 +1596,23 @@ def main():
 
         def poll():
             nonlocal browser, window_seen, browser_deadline, pairing_dialog
-            while not instance.requests.empty():
-                request = instance.requests.get()
-                if request == "stop":
-                    shutdown()
+            def focus():
                 if closing and splash.winfo_exists():
                     splash.deiconify()
                     splash.lift()
+                    return splash.winfo_ismapped()
                 elif browser is not None:
-                    browser.visible(focus=True)
+                    visible = browser.visible(focus=True)
                     if pairing_dialog is not None:
                         pairing_dialog.window.deiconify()
+                    return visible
                 elif splash.winfo_exists():
+                    splash.deiconify()
                     splash.lift()
+                    return splash.winfo_ismapped()
+                return False
+
+            service_instance(instance, focus, shutdown)
             while not events.empty():
                 event, value = events.get()
                 if event == "ready":
@@ -1362,6 +1635,7 @@ def main():
                             stdin=subprocess.DEVNULL,
                             stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL,
+                            auxiliary_profile=profile,
                         )
                         browser = BrowserSession(process, executable, profile)
                         browser_deadline = time.monotonic() + 30
@@ -1372,7 +1646,8 @@ def main():
                         report(error)
                         shutdown()
                 elif event == "error":
-                    report(value)
+                    if not closing:
+                        report(value)
                     shutdown()
                 elif event == "close_error":
                     application_lifecycle.transition("STOP_PENDING")

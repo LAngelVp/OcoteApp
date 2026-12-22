@@ -497,7 +497,8 @@ La recomendación es una elección operativa inicial, no un nuevo default en BD 
 | --- | --- | --- | --- | --- |
 | Configuración, personas, proveedores | Global, excepcional y auditada | No | No | No |
 | Crear/gestionar planes y objetivos | Global | Global | Consulta dentro de su alcance | Solo contexto mínimo en sus tareas |
-| Crear/reasignar/programar tareas y gestionar subtareas | Global | Consulta global | Su departamento | No crea ni reasigna |
+| Crear/reasignar/programar tareas | Global | Consulta global | Su departamento | No crea ni reasigna tareas |
+| Documentar pasos de subtareas (0017) | Crear y editar | Solo consulta | Crear y editar en su departamento | Puede documentar al crear bajo su tarea asignada; no edita pasos existentes |
 | Mover etapa y adjuntar evidencia | Global | Solo consulta | Su departamento | Solo sus tareas asignadas |
 | Completar subtarea existente | Global | Solo consulta | Su departamento | Solo sus tareas asignadas |
 | Solicitar/cancelar cambio de compromiso | Global | Global | Solicita en su departamento y cancela las propias pendientes | No |
@@ -505,6 +506,8 @@ La recomendación es una elección operativa inicial, no un nuevo default en BD 
 | Kanban/Timeline/historial | Global | Global | Su departamento | Solo asignadas, sin totales de otros |
 | Analítica/exportación | Global | Global | Su departamento | No |
 | Crear/finalizar evaluaciones | Global | Global | Solo consulta de finales propias | No |
+
+En el detalle de la tarea, la descripción precede a la tabla de subtareas. El ojo **Ver detalles** abre los pasos y fechas de la fila seleccionada sin cambiar el avance. Para editar, padre e hija deben seguir abiertos. Consulte el [manual de formularios](MANUAL-FORMULARIOS-OCOTE.md#subtareas-crear-titulo-fechas-y-completar).
 
 Ver un botón o conocer el identificador de una tarea no concede permisos. El servidor comprueba el rol y qué información pertenece a cada usuario. Para soporte, los códigos de rol son `admin`, `gerente`, `lider` y `colaborador`;404 significa que el recurso no existe o no es accesible, y403 que la acción no está permitida. Los identificadores internos siguen existiendo, pero el usuario ve nombres legibles.
 

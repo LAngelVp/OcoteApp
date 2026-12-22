@@ -57,12 +57,90 @@ def test_runtime_bytecode_is_checked_hash_and_reproducible(tmp_path, monkeypatch
     assert binaries[0] == binaries[1]
 
 
+def test_backend_bytecode_is_deterministic_source_bound_and_preserves_file(tmp_path, monkeypatch):
+    import hashlib
+    import importlib
+    import json
+    import zipfile
+
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.syspath_prepend(str(root / "desktop"))
+    import bootstrap
+
+    spec = importlib.util.spec_from_file_location(
+        "backend_cache_builder", root / "desktop/installer/prepare_payload.py",
+    )
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    artifact = tmp_path / "signed-synthetic.zip"
+    sources = {"backend/app/__init__.py": b"", "backend/app/cache_sample.py": b"VALUE=42\n"}
+    with zipfile.ZipFile(artifact, "w") as archive:
+        for name, content in sources.items():
+            archive.writestr(name, content)
+    inventories = []
+    for name in ("first", "second"):
+        desktop = tmp_path / name / "desktop"
+        desktop.mkdir(parents=True)
+        inventories.append(builder.compile_backend_bytecode(artifact, desktop))
+    assert inventories[0] == inventories[1]
+    bundle = tmp_path / "first"
+    (bundle / "runtime-inventory.json").write_text(json.dumps({"backend_bytecode": inventories[0]}))
+    release = tmp_path / "release"
+    for name, content in sources.items():
+        path = release / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    (release / "manifest.json").write_text(json.dumps({"files": {
+        name: {"sha256": hashlib.sha256(content).hexdigest()} for name, content in sources.items()
+    }}))
+    monkeypatch.syspath_prepend(str(release / "backend"))
+    for name in list(sys.modules):
+        if name == "app" or name.startswith("app."):
+            monkeypatch.delitem(sys.modules, name)
+    finder = bootstrap.install_backend_bytecode(bundle, release)
+    try:
+        module = importlib.import_module("app.cache_sample")
+        assert module.VALUE == 42
+        assert Path(module.__file__) == release / "backend/app/cache_sample.py"
+    finally:
+        sys.meta_path.remove(finder)
+        sys.modules.pop("app.cache_sample", None)
+        sys.modules.pop("app", None)
+
+
 def public_key(path):
     key = Ed25519PrivateKey.generate()
     path.write_bytes(key.public_key().public_bytes(
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
     ))
     return path
+
+
+def test_promotion_retries_only_transient_permission_and_never_merges(release_tools, tmp_path):
+    candidate, output = MagicMock(), tmp_path / "new-output"
+    candidate.rename.side_effect = [PermissionError("busy"), PermissionError("busy"), None]
+    waiting = MagicMock()
+    release_tools.promote_directory(candidate, output, wait=waiting)
+    assert candidate.rename.call_count == 3
+    assert waiting.call_count == 2
+    output.mkdir()
+    with pytest.raises(FileExistsError):
+        release_tools.promote_directory(candidate, output, wait=waiting)
+    assert candidate.rename.call_count == 3
+
+
+def test_technical_rotation_never_touches_receipts_or_evidence(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "desktop"))
+    import bootstrap
+
+    log = tmp_path / "launcher.log"
+    receipt = tmp_path / "complete.json"
+    log.write_bytes(b"x" * 2048)
+    receipt.write_bytes(b"preserved authenticated receipt")
+    bootstrap.rotate_technical_log(log, maximum=1024)
+    assert not log.exists() and (tmp_path / "launcher.log.1").stat().st_size == 2048
+    bootstrap.rotate_technical_log(receipt, maximum=1024)
+    assert receipt.read_bytes() == b"preserved authenticated receipt"
 
 
 def test_rendered_cmd_embeds_current_public_and_bootstrap_without_private_key(
@@ -298,6 +376,15 @@ def test_prepare_to_install_uses_new_temporary_helper_not_legacy_apps(
     for name in ("installer_maintenance.py", "bootstrap.py", "launcher.py",
                  "managed_update.py", "runtime_host.py"):
         (payload / "desktop" / name).write_bytes((root / "desktop" / name).read_bytes())
+    maintenance.bootstrap.atomic_json(payload / "offline-manifest.json", {
+        "format": "ocote-desktop-offline-v1", "files": maintenance.bootstrap.tree_files(payload),
+    })
+    (payload / "desktop/offline-anchor.sha256").write_text(
+        maintenance.bootstrap.digest(payload / "offline-manifest.json"),
+    )
+    monkeypatch.setattr(maintenance.shutil, "disk_usage", lambda _path: SimpleNamespace(
+        free=10 * 1024**3,
+    ))
     order = []
     monkeypatch.setenv("LOCALAPPDATA", str(base))
     monkeypatch.setattr(sys, "argv", [str(payload / "desktop/installer_maintenance.py"),

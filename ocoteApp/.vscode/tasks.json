@@ -3,6 +3,56 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "OCOTE rc27: visual sintetico",
+      "type": "process",
+      "command": "node",
+      "args": ["packaging/rc27_visual.cjs"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "OCOTE_RUN_PG_TESTS": "0", "PGPASSWORD": "" }
+      },
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OCOTE rc27: produccion",
+      "type": "process",
+      "command": "npm.cmd",
+      "args": ["run", "build"],
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "env": { "NG_CLI_ANALYTICS": "false" }
+      },
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OCOTE rc27: backend offline",
+      "type": "process",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-B",
+        "-c",
+        "import os,subprocess,sys,tempfile;from pathlib import Path;environment={key:value for key,value in os.environ.items() if key.upper()!='PGPASSWORD'};environment.update(OCOTE_RUN_PG_TESTS='0',PYTHONPATH='backend');report=Path(tempfile.gettempdir())/'ocote-rc27-backend-gate.xml';raise SystemExit(subprocess.run([sys.executable,'-m','pytest','-q','--tb=short','--junitxml='+str(report),'backend/tests/test_desktop_launcher.py','backend/tests/test_packaging.py','backend/tests/test_f11.py','backend/tests/test_f12.py','backend/tests/test_operations.py','backend/tests/test_execution.py','backend/tests/test_analytics.py','backend/tests/test_f9.py','backend/tests/test_delivery.py'],env=environment).returncode)"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
+      "label": "OCOTE rc27: Ruff y dependencias",
+      "type": "process",
+      "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",
+      "args": [
+        "-B",
+        "-c",
+        "import subprocess,sys;result=subprocess.run([sys.executable,'-m','ruff','check','backend','desktop','packaging']);raise SystemExit(result.returncode or subprocess.run([sys.executable,'-m','pip','check']).returncode)"
+      ],
+      "options": { "cwd": "${workspaceFolder}" },
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+    },
+    {
       "label": "OCOTE Desktop: verificar rc23",
       "type": "process",
       "command": "${workspaceFolder}/backend/.venv/Scripts/python.exe",

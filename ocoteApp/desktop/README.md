@@ -1,5 +1,80 @@
 # OCOTE Escritorio Para Windows
 
+## Preparacion rc27 (2026-12-07)
+
+[Acta50: P0/P1/P2 y gates](../docs/03-estado-actual-y-roadmap.md#50-oleadas-p0-p1-p2-para-rc27-2026-12-07)
+y [contrato22](../docs/05-paquetizacion-instalacion-y-actualizaciones.md#22-oleadas-de-endurecimiento-rc27-2026-12-07).
+Fuentes listas para revision; no EXE construido/instalado en esta pasada.
+
+Reanudacion oficial de reopen usa recibo HMAC/config/artefacto originales y operador,
+sin passwords SQL; rechazo conserva mantenimiento. Instalador atiende pending antes
+de copiar, espera IPC y no fuerza runtime/PG para liberar binarios. Obsoletos solo del
+inventario verificado, presupuesto real de disco y promociones con reintento acotado.
+Job exclusivo de Chrome/Edge UUID; nunca host/PG/pg_ctl/migraciones/backups SQL.
+
+PerfilPG Desktop explicito y durable, pool2/overflow0/recycle1800s/concurrencia8;
+Web independiente. Caches CHECKED_HASH backend source-bound en payload, no ZIPWeb.
+Rotacion solo launcher.log/desktop-upgrade.log; perfiles UUID solo tras procesos0,
+sin borrar perfiles antiguos no acreditados ni datos personales del navegador.
+Upgrade tiene limite cooperativo entre etapas seguras, no kill al vencer durante SQL.
+
+Backend por lotes, reportes con spool privado/transporte64KiB,Angular39/39OnPush y
+Kanban virtual/Timeline lazy. Gates647/47 omitidas,Angular286,produccion453.40kB/59,
+Ruff/pip aprobados. No pruebaPG real/PC recien encendida ni garantia40-80MB de RAM.
+
+Tras revisar/commitear en feature/desktop-app con checkout limpio y version nueva:
+
+```bash
+bash packaging/build-desktop.sh v1.2.0-rc27
+```
+
+No reutilizar rc26/renombrar EXE ni generar claves. Tareas OCOTE rc27 permiten repetir
+backend offline, Ruff/dependencias, build production y visual sintetico. La instalacion
+real requiere revision posterior; no se toco el perfil del operador durante estos gates.
+
+## Reopen rc25 (2026-12-06)
+
+Se corrige la ruta de cache del runtime temporal: depende del config, no del log.
+Fallo primario y fallo de cierre quedan separados en diagnosticos seguros. Regresion
+con proceso CLI/DPAPI/firma/TLS/HMAC reales y SQL simulado:250 pruebas/2 omitidas,
+Ruff aprobado. No nuevo EXE ni modificacion de la instalacion actual.
+
+Si un intento rc25 ya tiene complete.json pero conserva mantenimiento/pending, no
+instalar rc26 primero ni borrar marcas. [Estado y plan del intento observado](../docs/03-estado-actual-y-roadmap.md#49-reopen-rc25-y-recuperacion-pendiente-2026-12-06)
+y [contrato de recuperacion](../docs/05-paquetizacion-instalacion-y-actualizaciones.md#21-reapertura-temporal-y-recuperacion-rc25-2026-12-06).
+Primero debe completarse una reapertura autenticada del mismo artefacto rc25 con el
+helper corregido externo y autorizacion propia; luego procede actualizar a rc26.
+La ruta normal de actualizar no reanuda automaticamente ese pending. No Setup/reset,
+regeneracion de secretos, fuerza de procesos o retirada manual de mantenimiento.
+
+## Arranque Y Cancelacion (2026-12-06)
+
+Fuentes corregidas tras diagnostico de arranque frio y ventana cerrada sin proceso
+terminado; [mediciones y limites](../docs/03-estado-actual-y-roadmap.md#48-arranque-desktop-cancelable-y-recepcion-rapida-2026-12-06)
+y [contrato de recepcion](../docs/05-paquetizacion-instalacion-y-actualizaciones.md#20-apertura-desktop-y-recepcion-local-2026-12-06).
+No nuevo EXE ni modificacion de rc23; el icono instalado necesita otra entrega autorizada.
+
+X en STARTING cancela inventario/esperas o solicita STOP al host propio, mantiene
+ventana hasta cierre seguro y libera IPC/mutex al terminar. IPC exige ventana visible
+confirmada por Tk; instancia sin ventana/no respuesta ofrece cierre seguro y soporte,
+no se acepta STARTING como foco exitoso ni se fuerza postgres.exe/borran PID. Cierre
+normal conserva HTTP -> pool -> pg_ctl fast propio. <2s se acredita antes del runtime,
+no para un PG activo lento; cierre pendiente sigue visible y no finge salida sana.
+
+Recepcion DPAPI privada en LOCALAPPDATA/OCOTE/desktop/verification evita hashing completo
+en aperturas estables: metadata del arbol + Ed25519/manifiesto por apertura, con deep
+obligatorio ante falta/corrupcion/cambio. No equivale a verificar otra vez todos los bytes
+ni defiende ataques de la misma cuenta que restauren metadata/controle el verificador.
+Primera recepcion sigue costando verificacion profunda; no se distribuye cache DPAPI
+del desarrollador. Verificadores standalone/upgrade mantienen comprobaciones completas.
+
+Log desde LAUNCHER_BOOT/ENTRY_VERIFIED/TK_READY hasta BOOTSTRAP_END/HOST_SPAWN, UTC/PID/
+launcher_elapsed_ms y etapas del host. Ultimas muestras, sin PG: activate_bundle1.8-2.2s,
+verify_release1.7-1.9s; imports app.main4.35s frente8.66s con mismo Python instalado.
+No son tiempo completo de login ni benchmark de PC recien encendida. Pruebas
+Desktop/packaging241/2 omitidas y F11/F12 completas223 aprobadas; GUI Chromium/PG real y
+arranque tras reinicio siguen pendientes. Sin commit/keygen/build/instalacion/SQL.
+
 ## Ciclo Desktop Vigente (2026-12-04)
 
 ### Candidato Y Alcance Actual

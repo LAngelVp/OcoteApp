@@ -38,6 +38,72 @@ def add_child(client, task):
     )
 
 
+def test_progress_batch_is_one_scoped_group_query_and_preserves_empty_null():
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from sqlalchemy.dialects import postgresql
+
+    from app.services.operations import progress_batch
+
+    first, second = uuid4(), uuid4()
+    db = MagicMock()
+    db.execute.return_value.all.return_value = [(first, 50)]
+    result = progress_batch(db, SimpleNamespace(role="admin"), [first, second], plans=True)
+    assert result == {first: 50.0} and result.get(second) is None
+    db.execute.assert_called_once()
+    compiled = str(db.execute.call_args.args[0].compile(dialect=postgresql.dialect()))
+    assert "avg(CASE" in compiled and "GROUP BY objectives.annual_plan_id" in compiled
+    assert progress_batch(db, SimpleNamespace(role="admin"), []) == {}
+    db.execute.assert_called_once()
+
+
+def test_rich_description_preserves_plain_text_and_rejects_unknown_marks_and_links():
+    import json
+
+    from app.core.rich_text import PREFIX, validate_description
+
+    plain = "Legacy <script>plain text</script>"
+    assert validate_description(plain) == plain
+    document = {"blocks": [{"kind": "heading", "runs": [{"text": "Safe title", "bold": True}]}]}
+    assert json.loads(validate_description(PREFIX + json.dumps(document))[len(PREFIX):]) == document
+    run = document["blocks"][0]["runs"][0]
+    for href in ("javascript:alert(1)", "data:text/html,<script>x</script>",
+                 "https://user:password@example.invalid", "https://exa\nmple.invalid"):
+        run["href"] = href
+        with pytest.raises(ValueError, match="Invalid safe rich-text"):
+            validate_description(PREFIX + json.dumps(document))
+    run.pop("href")
+    run["onclick"] = "alert(1)"
+    with pytest.raises(ValueError):
+        validate_description(PREFIX + json.dumps(document))
+    with pytest.raises(ValueError):
+        validate_description("x" * 10001)
+
+
+def test_task_indicators_batch_uses_two_queries_and_merges_overlapping_intervals(monkeypatch):
+    from unittest.mock import MagicMock
+    from uuid import uuid4
+
+    from app.services import collaboration
+
+    first, second = uuid4(), uuid4()
+    moment = datetime(2026, 12, 7, 12, tzinfo=UTC)
+    opened = datetime(2026, 12, 7, 11, tzinfo=UTC)
+    db = MagicMock()
+    db.execute.return_value.all.side_effect = [[(first, 2)], [
+        (first, opened, None), (first, opened, moment),
+    ]]
+    monkeypatch.setattr(collaboration, "enabled", lambda *_args: True)
+    values = collaboration.task_indicators_batch(
+        db, SimpleNamespace(role="admin"), [first, second], moment=moment,
+    )
+    assert db.execute.call_count == 2
+    assert values[first] == {"pending_predecessors": 2, "open_impediments": 1,
+                             "impeded_seconds": 3600.0}
+    assert values[second]["impeded_seconds"] == 0
+
+
 def test_real_flexible_periods_and_contractions(core):
     client, _, task, plan, objective, person, _ = core
     duplicate = command(
@@ -1038,3 +1104,423 @@ def test_periods_and_mass_assignment():
         TaskUpdate(
             title="Synthetic", description="", expected_version=1, original_due_date="2028-01-01"
         )
+
+
+@pytest.fixture
+def task_evidence_command(monkeypatch):
+    from unittest.mock import MagicMock, create_autospec
+    from uuid import uuid4
+
+    from app.models.identity import Department
+    from app.models.operations import Task
+    from app.services import collaboration, evidence, operations
+
+    user = SimpleNamespace(id=uuid4(), role="admin", department_id=uuid4())
+    plan = SimpleNamespace(id=uuid4(), status="active", cancelled_at=None)
+    objective = SimpleNamespace(
+        id=uuid4(), annual_plan_id=plan.id, department_id=user.department_id,
+        start_date=date(2027, 1, 1), due_date=date(2027, 12, 31),
+    )
+    target = SimpleNamespace(
+        id=uuid4(), version=1, kind="completed", is_active=True,
+        requires_reason=False, requires_evidence=False,
+    )
+    task = Task(
+        id=uuid4(), version=1, objective_id=objective.id, assignee_id=user.id,
+        created_by=user.id, stage_id=uuid4(), priority_id=uuid4(), title="Synthetic",
+        description="", requires_evidence=False, start_date=date(2027, 1, 1),
+        due_date=date(2027, 12, 31), original_due_date=date(2027, 12, 31),
+    )
+    edge = SimpleNamespace(
+        id=uuid4(), version=1, allowed_roles=["admin", "lider", "colaborador"],
+    )
+    database = MagicMock()
+    database.get.side_effect = lambda model, identity: (
+        SimpleNamespace(is_active=True) if model is Department else target
+    )
+    database.scalar.side_effect = [edge, None]
+
+    def flush():
+        for call in database.add.call_args_list:
+            record = call.args[0]
+            if isinstance(record, Task):
+                record.id = record.id or uuid4()
+                record.version = record.version or 1
+
+    database.flush.side_effect = flush
+    monkeypatch.setattr(operations, "visible", lambda db, model, identity, actor:
+                        task if model is Task else objective)
+    monkeypatch.setattr(operations, "lock_context", lambda db, actor, **options:
+                        (plan, objective, task, None))
+    monkeypatch.setattr(operations, "configuration", create_autospec(operations.configuration))
+    monkeypatch.setattr(operations, "valid_assignee", create_autospec(operations.valid_assignee))
+    monkeypatch.setattr(operations, "priority", lambda db, identity: task.priority_id)
+    monkeypatch.setattr(operations, "initial_metadata",
+                        create_autospec(operations.initial_metadata))
+    monkeypatch.setattr(operations, "instant", lambda db: datetime(2027, 1, 1, tzinfo=UTC))
+    monkeypatch.setattr(operations, "task_view", lambda db, record, actor: operations.state(record))
+    monkeypatch.setattr(collaboration, "ensure_required", create_autospec(
+        collaboration.ensure_required))
+    monkeypatch.setattr(collaboration, "completion_allowed", create_autospec(
+        collaboration.completion_allowed))
+    verified = create_autospec(evidence.available)
+    monkeypatch.setattr(evidence, "available", verified)
+    audit = create_autospec(operations.audit)
+    monkeypatch.setattr(operations, "audit", audit)
+    request = SimpleNamespace(state=SimpleNamespace(request_id=str(uuid4())))
+    return SimpleNamespace(
+        db=database, user=user, task=task, target=target, objective=objective,
+        plan=plan, request=request, audit=audit, verified=verified,
+    )
+
+
+@pytest.mark.parametrize("role", ["admin", "lider", "colaborador", "gerente"])
+@pytest.mark.parametrize("required", [False, True])
+def test_task_evidence_creation_permissions_and_trace(task_evidence_command, role, required):
+    from app.core.errors import CommandError
+    from app.models.operations import TaskHistory
+    from app.schemas.operations import TaskCreate
+    from app.services.operations import create_task
+
+    context = task_evidence_command
+    context.user.role = role
+    body = TaskCreate(
+        objective_id=context.objective.id, assignee_id=context.user.id, title="Synthetic",
+        start_date="2027-01-01", due_date="2027-12-31", requires_evidence=required,
+    )
+    context.db.scalar.side_effect = None
+    context.db.scalar.return_value = context.target
+    if role not in {"admin", "lider"}:
+        with pytest.raises(CommandError, match="FORBIDDEN"):
+            create_task(context.db, context.user, body, context.request)
+        context.db.add.assert_not_called()
+        return
+    result = create_task(context.db, context.user, body, context.request)
+    assert result["requires_evidence"] is required and result["version"] == 1
+    event = next(call.args[0] for call in context.db.add.call_args_list
+                 if isinstance(call.args[0], TaskHistory))
+    assert event.event_type == "task_created" and event.after_data["requires_evidence"] is required
+    assert context.audit.call_args.kwargs["after"]["requires_evidence"] is required
+
+
+@pytest.mark.parametrize("role", ["admin", "lider", "colaborador", "gerente"])
+@pytest.mark.parametrize("required", [False, True])
+def test_task_evidence_edit_permissions_versions_and_trace(task_evidence_command, role, required):
+    from app.core.errors import CommandError
+    from app.models.operations import TaskHistory
+    from app.services.operations import change_task
+
+    context = task_evidence_command
+    context.user.role = role
+    context.task.requires_evidence = not required
+    body = TaskUpdate(title="Synthetic", description="", expected_version=1,
+                      requires_evidence=required)
+    if role not in {"admin", "lider"}:
+        with pytest.raises(CommandError, match="FORBIDDEN"):
+            change_task(context.db, context.user, context.task.id, body, context.request,
+                        "task_updated")
+        assert context.task.requires_evidence is not required
+        context.db.add.assert_not_called()
+        return
+    result = change_task(context.db, context.user, context.task.id, body, context.request,
+                         "task_updated")
+    assert result["requires_evidence"] is required and result["version"] == 2
+    event = next(call.args[0] for call in context.db.add.call_args_list
+                 if isinstance(call.args[0], TaskHistory))
+    assert event.before_data["requires_evidence"] is not required
+    assert event.after_data["requires_evidence"] is required
+    assert context.audit.call_args.kwargs["before"]["requires_evidence"] is not required
+    assert context.audit.call_args.kwargs["after"]["requires_evidence"] is required
+
+
+@pytest.mark.parametrize("blocked", ["completed", "cancelled", "stale"])
+def test_task_evidence_edit_blocks_terminal_and_stale_tasks(task_evidence_command, blocked):
+    from app.core.errors import CommandError
+    from app.services.operations import change_task
+
+    context = task_evidence_command
+    if blocked == "completed":
+        context.task.completed_at = datetime(2027, 1, 1, tzinfo=UTC)
+    elif blocked == "cancelled":
+        context.task.cancelled_at = datetime(2027, 1, 1, tzinfo=UTC)
+    body = TaskUpdate(title="Synthetic", description="", expected_version=2 if blocked == "stale"
+                      else 1, requires_evidence=True)
+    with pytest.raises(CommandError) as error:
+        change_task(context.db, context.user, context.task.id, body, context.request,
+                    "task_updated")
+    assert error.value.status == 409
+    assert context.task.requires_evidence is False and context.task.version == 1
+    context.db.add.assert_not_called()
+    context.audit.assert_not_called()
+
+
+def test_task_evidence_omitted_edit_preserves_flag(task_evidence_command):
+    from app.services.operations import change_task
+
+    context = task_evidence_command
+    context.task.requires_evidence = True
+    result = change_task(context.db, context.user, context.task.id,
+                         TaskUpdate(title="Synthetic", description="", expected_version=1),
+                         context.request, "task_updated")
+    assert result["requires_evidence"] is True
+    context.audit.assert_not_called()
+
+
+@pytest.mark.parametrize("task_required,stage_required,kind,selected,allowed", [
+    (False, False, "completed", False, True),
+    (True, False, "completed", False, False),
+    (True, False, "completed", True, True),
+    (True, False, "open", False, True),
+    (False, True, "completed", False, False),
+    (False, True, "completed", True, True),
+    (False, True, "open", False, False),
+    (True, True, "open", True, True),
+])
+def test_task_evidence_transition_effective_rule(
+    task_evidence_command, task_required, stage_required, kind, selected, allowed,
+):
+    from uuid import uuid4
+
+    from app.core.errors import CommandError
+    from app.schemas.operations import StageChange
+    from app.services.operations import change_task
+
+    context = task_evidence_command
+    context.task.requires_evidence = task_required
+    context.target.requires_evidence = stage_required
+    context.target.kind = kind
+    body = StageChange(expected_version=1, to_stage_id=context.target.id,
+                       evidence_ids=[uuid4()] if selected else [])
+    if not allowed:
+        with pytest.raises(CommandError, match="EVIDENCE_REQUIRED"):
+            change_task(context.db, context.user, context.task.id, body, context.request,
+                        "stage_changed")
+        assert context.task.version == 1 and context.task.completed_at is None
+        context.db.add.assert_not_called()
+        return
+    result = change_task(context.db, context.user, context.task.id, body, context.request,
+                         "stage_changed")
+    assert result["version"] == 2
+    assert bool(result["completed_at"]) == (kind == "completed")
+    if selected:
+        context.verified.assert_called_once_with(
+            context.db, context.user, body.evidence_ids[0], context.request,
+            task_id=context.task.id,
+        )
+    else:
+        context.verified.assert_not_called()
+
+
+@pytest.mark.parametrize("value", [None, "true", 1])
+def test_task_evidence_field_requires_boolean(value):
+    with pytest.raises(ValidationError):
+        TaskUpdate(title="Synthetic", description="", expected_version=1, requires_evidence=value)
+
+
+@pytest.mark.parametrize("creation", [False, True])
+def test_task_evidence_lider_scopes_creation_and_edit_to_department(monkeypatch, creation):
+    from unittest.mock import MagicMock, create_autospec
+    from uuid import uuid4
+
+    from sqlalchemy.dialects import postgresql
+
+    from app.core.errors import CommandError
+    from app.schemas.operations import TaskCreate
+    from app.services import operations
+
+    user = SimpleNamespace(id=uuid4(), role="lider", department_id=uuid4())
+    db = MagicMock()
+    db.scalar.return_value = None
+    monkeypatch.setattr(operations, "configuration", create_autospec(operations.configuration))
+    body = TaskCreate(objective_id=uuid4(), assignee_id=uuid4(), title="Synthetic",
+                      start_date="2027-01-01", due_date="2027-12-31", requires_evidence=True)
+    with pytest.raises(CommandError, match="RESOURCE_NOT_FOUND") as error:
+        if creation:
+            operations.create_task(db, user, body, object())
+        else:
+            operations.change_task(db, user, uuid4(),
+                TaskUpdate(title="Synthetic", description="", expected_version=1,
+                           requires_evidence=True), object(), "task_updated")
+    assert error.value.status == 404
+    query = db.scalar.call_args.args[0].compile(dialect=postgresql.dialect())
+    assert "objectives.department_id" in str(query)
+    assert user.department_id in query.params.values()
+    db.add.assert_not_called()
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_task_evidence_closure_rejects_unavailable_and_duplicate_files(
+    task_evidence_command, duplicate,
+):
+    from uuid import uuid4
+
+    from app.core.errors import CommandError
+    from app.schemas.operations import StageChange
+    from app.services.operations import change_task
+
+    context = task_evidence_command
+    context.task.requires_evidence = True
+    identity = uuid4()
+    context.verified.side_effect = CommandError(404, "RESOURCE_NOT_FOUND")
+    body = StageChange(expected_version=1, to_stage_id=context.target.id,
+                       evidence_ids=[identity, identity] if duplicate else [identity])
+    with pytest.raises(CommandError, match=(
+        "INVALID_EVIDENCE" if duplicate else "RESOURCE_NOT_FOUND"
+    )):
+        change_task(context.db, context.user, context.task.id, body, context.request,
+                    "stage_changed")
+    assert context.task.version == 1 and context.task.completed_at is None
+    context.db.add.assert_not_called()
+    if duplicate:
+        context.verified.assert_not_called()
+
+
+def test_task_evidence_read_and_write_contract_have_false_default():
+    from sqlalchemy.dialects import postgresql
+
+    from app.models.operations import Task
+    from app.schemas.operations import TaskCreate
+
+    for schema in (TaskCreate, TaskUpdate):
+        field = schema.model_json_schema()["properties"]["requires_evidence"]
+        assert field["type"] == "boolean" and field["default"] is False
+    column = Task.__table__.columns["requires_evidence"]
+    assert column.nullable is False and column.default.arg is False
+    assert str(column.server_default.arg.compile(dialect=postgresql.dialect())) == "false"
+
+
+@pytest.mark.parametrize("creating", [True, False])
+def test_subtask_description_uses_same_rich_contract(creating):
+    import json
+
+    from app.core.rich_text import PREFIX, validate_description
+    from app.schemas.operations import SubtaskCreate, SubtaskUpdate
+
+    schema = SubtaskCreate if creating else SubtaskUpdate
+    values = {"title": "Steps", "expected_version": 1} | (
+        {"start_date": "2027-01-01", "due_date": "2027-12-31"} if creating else
+        {"expected_task_version": 2})
+    document = {"blocks": [{"kind": "number", "runs": [{"text": "First", "bold": True}]}]}
+    rich = PREFIX + json.dumps(document)
+    assert schema(**values, description=rich).description == validate_description(rich)
+    assert schema(**values).description == ""
+    literal = "<strong>Legacy plain text</strong>"
+    assert schema(**values, description=literal).description == literal
+    document["blocks"][0]["runs"][0].update(href="javascript:void(0)")
+    for invalid in [PREFIX + json.dumps(document), PREFIX + "{}", "x" * 10001, None]:
+        with pytest.raises(ValidationError):
+            schema(**values, description=invalid)
+
+
+@pytest.fixture
+def subtask_description_command(task_evidence_command, monkeypatch):
+    from uuid import uuid4
+
+    from app.models.operations import Subtask
+    from app.services import operations
+
+    context = task_evidence_command
+    task = context.task
+    child = Subtask(id=uuid4(), task_id=task.id, title="Previous", description="Previous steps",
+                    version=2, start_date=task.start_date, original_due_date=task.due_date,
+                    due_date=task.due_date, status="pending", created_by=context.user.id)
+    context.db.get.return_value = task
+    context.db.get.side_effect = None
+    monkeypatch.setattr(operations, "task_context", lambda db, user, identity, subtask:
+                        (context.plan, context.objective, task, child if subtask else None))
+    monkeypatch.setattr(operations, "timezone", lambda db: UTC)
+
+    def flush():
+        for call in context.db.add.call_args_list:
+            row = call.args[0]
+            if isinstance(row, Subtask) and row.id is None:
+                row.id, row.version, row.status = uuid4(), 1, "pending"
+
+    context.db.flush.side_effect = flush
+    context.child = child
+    return context
+
+
+@pytest.mark.parametrize("role,own,allowed", [
+    ("admin", True, True), ("lider", True, True), ("colaborador", True, True),
+    ("colaborador", False, False), ("gerente", True, False),
+])
+def test_subtask_description_creation_permissions(subtask_description_command, role, own, allowed):
+    from uuid import uuid4
+
+    from app.core.errors import CommandError
+    from app.schemas.operations import SubtaskCreate
+    from app.services.operations import change_subtask
+
+    ctx = subtask_description_command
+    ctx.user.role = role
+    if not own:
+        ctx.task.assignee_id = uuid4()
+    body = SubtaskCreate(title="Child", description="Review the instructions", expected_version=1,
+                         start_date=ctx.task.start_date, due_date=ctx.task.due_date)
+    args = (ctx.db, ctx.user, ctx.task.id, body, ctx.request, "subtask_created")
+    if not allowed:
+        with pytest.raises(CommandError, match="FORBIDDEN"):
+            change_subtask(*args)
+        ctx.db.add.assert_not_called()
+        return
+    result = change_subtask(*args)
+    assert result["subtask"]["description"] == body.description and result["task"]["version"] == 2
+    event = ctx.db.add.call_args.args[0]
+    assert event.event_type == "subtask_created"
+    assert event.after_data["description"] == body.description
+    assert ctx.audit.call_args.kwargs["after"]["description"] == body.description
+
+
+@pytest.mark.parametrize("role", ["admin", "lider", "gerente", "colaborador"])
+@pytest.mark.parametrize("update", [{}, {"description": "New steps"}, {"description": ""}])
+def test_subtask_description_edit_and_omission(subtask_description_command, role, update):
+    from app.core.errors import CommandError
+    from app.schemas.operations import SubtaskUpdate
+    from app.services.operations import change_subtask
+
+    ctx = subtask_description_command
+    ctx.user.role = role
+    body = SubtaskUpdate(title="Changed", expected_version=2, expected_task_version=1, **update)
+    args = (ctx.db, ctx.user, ctx.child.id, body, ctx.request, "subtask_updated")
+    if role not in {"admin", "lider"}:
+        with pytest.raises(CommandError, match="FORBIDDEN"):
+            change_subtask(*args)
+        ctx.db.add.assert_not_called()
+        return
+    result = change_subtask(*args)
+    expected = update.get("description", "Previous steps")
+    assert result["subtask"]["description"] == expected
+    assert (result["subtask"]["version"], result["task"]["version"]) == (3, 2)
+    event = ctx.db.add.call_args.args[0]
+    assert event.before_data["description"] == "Previous steps"
+    assert event.after_data["description"] == expected
+    if update:
+        assert ctx.audit.call_args.kwargs["before"]["description"] == "Previous steps"
+        assert ctx.audit.call_args.kwargs["after"]["description"] == expected
+
+
+@pytest.mark.parametrize("block", ["task_closed", "task_cancelled", "child_closed",
+                                   "child_cancelled", "task_version", "child_version"])
+def test_subtask_description_terminal_or_conflict(subtask_description_command, block):
+    from app.core.errors import CommandError
+    from app.schemas.operations import SubtaskUpdate
+    from app.services.operations import change_subtask
+
+    ctx = subtask_description_command
+    if block == "task_closed":
+        ctx.task.completed_at = datetime(2027, 1, 1, tzinfo=UTC)
+    elif block == "task_cancelled":
+        ctx.task.cancelled_at = datetime(2027, 1, 1, tzinfo=UTC)
+    elif block == "child_closed":
+        ctx.child.status = "completed"
+    elif block == "child_cancelled":
+        ctx.child.cancelled_at = datetime(2027, 1, 1, tzinfo=UTC)
+    body = SubtaskUpdate(title="Changed", description="New steps",
+                         expected_version=3 if block == "child_version" else 2,
+                         expected_task_version=2 if block == "task_version" else 1)
+    with pytest.raises(CommandError) as error:
+        change_subtask(ctx.db, ctx.user, ctx.child.id, body, ctx.request, "subtask_updated")
+    assert error.value.status == 409 and ctx.child.description == "Previous steps"
+    ctx.db.add.assert_not_called()
+    ctx.audit.assert_not_called()

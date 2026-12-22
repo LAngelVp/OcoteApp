@@ -1,5 +1,193 @@
 # OCOTE: especificacion funcional y visual
 
+### Detalle Enriquecido De Subtareas0017 (2026-12-21)
+
+En `/tareas/:id`, la descripcion de tarea se lee a todo el ancho antes de Subtareas.
+El ojo de cada fila abre una consulta sin escritura para cualquier lector autorizado,
+incluso tras el cierre. Muestra estado, puntualidad, fechas, version y pasos propios;
+no confundir las instrucciones con evidencia de archivo ni con una accion de completar.
+
+`SubtaskCreate` y `SubtaskUpdate` reutilizan el tipo de `tasks.description`: texto
+literal o documento `OCOTE_RICH_V1` validado, hasta 10000 caracteres incluido formato.
+El visor no interpreta HTML. El alta sin detalle usa `''`; en PATCH omitir el campo
+lo preserva, enviarlo vacio lo borra. Las lecturas de lista y detalle devuelven el campo.
+Admin y lider pueden editar dentro del alcance; colaborador puede escribir pasos al
+crear bajo su tarea asignada, no modificarlos despues. Gerente solo consulta estos datos.
+El modal permite editar solo en estado editable; se conservan ambos expected_version,
+historial, auditoria y el borrador ante409. [Acta59](03-estado-actual-y-roadmap.md#59-detalle-enriquecido-de-subtareas0017-2026-12-21).
+
+### Evidencia Por Tarea0016 (2026-12-21)
+
+[Acta58](03-estado-actual-y-roadmap.md#58-evidencia-obligatoria-por-tarea0016-2026-12-21)
+registra el incremento autorizado, sin reabrir RF/RN/D/F ni reescribir0015 o anteriores.
+tasks.requires_evidence es booleano no nulo, false por defecto. Las tareas anteriores
+quedan false; no se cambia su version, fechas, etapa, historial ni auditoria existente.
+No se cambia automaticamente la configuracion de etapas ni la politica de archivos.
+
+La exigencia efectiva al mover es stage.requires_evidence OR
+(task.requires_evidence AND stage.kind="completed"). El kind tecnico decide el cierre,
+no el nombre visible de la etapa. Debe seleccionarse al menos una evidencia disponible
+y verificada de la misma tarea; se conserva la comprobacion de integridad y anulacion.
+
+| Etapa exige | Tarea exige | Destino | Evidencia obligatoria |
+| --- | --- | --- | --- |
+| false | false | completed | No |
+| false | true | completed | Si |
+| false | true | open o blocked | No |
+| true | Cualquier valor | Cualquier etapa | Si |
+
+Solo admin y lider dentro de su departamento pueden establecer/editar el flag.
+colaborador/gerente no pueden modificarlo, tampoco enviando false; no se admiten
+ediciones de tareas completadas/anuladas. Crear acepta booleano estricto/default false;
+editar usa expected_version, y omitir el campo conserva su valor. Cambios a false/true
+quedan en task_history task_updated y audit_events administration_changed, con antes/
+despues y version, en la transaccion del comando; el alta registra task_created.
+Detalle/listados/Kanban lo exponen mediante la lectura existente del estado de tarea.
+
+Crear/Editar agrega "Requiere evidencia para completar" solo en formularios de gestion
+autorizados, con ayuda; detalle/Kanban muestran indicador. El modal usa la misma regla
+efectiva, seleccion obligatoria y avisos de ausencia/cargas deshabilitadas, sin bypass.
+El Administrador puede desmarcar la exigencia global de Completado en Etapas y marcar
+solo tareas de entregables formales. Una etapa que siga exigiendo evidencia prevalece.
+0016/PG1 real pendientes de aplicacion/ensayo; no nueva instalacion por gates locales.
+
+### Catalogo Ampliado De Evidencias0015 (2026-12-21)
+
+[Acta57](03-estado-actual-y-roadmap.md#57-catalogo-ampliado-de-evidencias0015-2026-12-21)
+registra decision explicita: la lista solicitada suma21 codigos, todos conservados;
+0014 ya versionada en de174a2 permanece inmutable y se crea0015 posterior. Sustituye
+solo el catalogo vigente de ocho tipos descrito abajo, no su evidencia historica.
+Base pdf/png/jpeg, techo10 MiB, permisos, escaneo y auditoria permanecen iguales.
+
+| Categoria | Codigos curados |
+| --- | --- |
+| Imagenes | png, jpeg, webp, gif, tiff (.tif/.tiff) |
+| Ofimatica sin macros | docx, xlsx, pptx, odt, ods, odp |
+| Documentacion | pdf, txt, md, rtf, log |
+| Datos | csv, tsv, json, yaml (.yaml/.yml), xml |
+
+Todos son opciones cerradas, nunca MIME/extensiones libres. Prohibidos doc/xls/ppt,
+formatos con macros, ejecutables/scripts, HTML/SVG y ZIP/RAR/7z genericos. Al menos
+un codigo unico activo. UI ordena/etiqueta por categoria tanto politica como S3/Azure.
+MIME nuevos canonicos: image/webp, image/gif, image/tiff; application/vnd.oasis.opendocument.
+text/spreadsheet/presentation; text/markdown, application/rtf, text/x-log,
+text/tab-separated-values, application/json, application/yaml y application/xml.
+
+WebP/GIF/TIFF clasico: firma real, Pillow verify/load, dimensiones<=4096 por eje,
+<=16777216 pixeles por cuadro,<=100 cuadros y<=33554432 pixeles acumulados; avisos
+de corrupcion/decompression bomb fallan cerrado. ODF comparte guardas ZIP de OOXML,
+exige mimetype exacto primero/sin comprimir, content.xml y META-INF/manifest.xml,
+body y tipo de manifiesto coincidentes. Rechaza Basic/Scripts, referencias activas,
+scripts inline y MIME de macros/scripts incluso con un payload renombrado .bin.
+
+MD/LOG/TSV/YAML/JSON/XML/RTF requieren UTF-8 sin NUL. JSON exige sintaxis valida y
+sin constantes no finitas; XML usa defusedxml sin DTD ni entidades externas. RTF
+exige encabezado/cierre y rechaza object/objdata/filetbl/htmltag; no es un procesador
+RTF completo. YAML solo valida texto UTF-8, no ejecuta ni interpreta etiquetas.
+Browser MIME vacio/text/plain/octet-stream no sustituye contenido; se guarda el
+MIME canonico. Todas las descargas, local/remota, son attachment con nosniff;
+Markdown/XML/JSON nunca se renderizan como HTML por OCOTE.
+
+0015 solo amplia CHECK; no agrega defaults ni reescribe configuracion/evidencias.
+0014 conserva inicializacion pdf/png/jpeg. PG1 real0014->0015 preparado/no ejecutado;
+gates offline no homologan motores, cliente ni una migracion aplicada.
+
+### Politica Curada De Evidencias0014 (2026-12-21)
+
+[Acta56](03-estado-actual-y-roadmap.md#56-politica-curada-de-evidencias0014-2026-12-21)
+autoriza0014 despues de0013, sin alterar RF/RN/D/F, revisiones historicas, evidencias
+o configuraciones anteriores. Base nueva evidence_allowed_types=[pdf,png,jpeg];
+no sobrescribe evidence_max_bytes. Catalogo cerrado: PDF/PNG/JPEG, DOCX/XLSX/PPTX
+sin macros y CSV/TXT UTF-8. Extension/MIME arbitrarios no son configurables; al menos
+un codigo unico activo. Ejecutables/scripts/SVG/HTML/ZIP genericos y macros prohibidos.
+
+Administracion -> Configuracion -> Politica de evidencias edita tipos y el mismo
+evidence_max_bytes de Parametros, con contrasena actual, motivo y ambas versiones.
+Servidor audita ambos ajustes en una transaccion;409 conserva/bloquea hasta descarte.
+Techo10485760 bytes=10 MiB=10.48576 MB. Se muestran bytes/MiB/MB, sin otro ajuste global.
+S3/Azure conservan limites propios y seleccion curada; tipos efectivos son interseccion
+con politica global, tamano efectivo=min(techo,global,destino). Interseccion vacia cierra cargas.
+
+PDF/PNG/JPEG conservan sus firmas actuales. OOXML exige ZIP con firma, hasta1024
+entradas/64 MiB totales/32 MiB por entrada/expansion100:1, sin traversal, enlaces,
+entradas duplicadas, cifrado ni contenido activo/embebido. Comprueba Content_Types,
+relaciones y parte principal word/xl/ppt con namespaces exactos; rechaza vbaProject,
+tipos macroEnabled, ActiveX y formatos activos. Relaciones de macros/objetos activos
+se rechazan incluso con binarios renombrados. TXT/CSV exige UTF-8 sin NUL.
+MIME del navegador no decide formatos nuevos: se deriva canonico del contenido y
+extension curada. Proveedor activo obligatorio; StructuralOnly sigue siendo decision
+auditada sin antivirus, nunca fallback automatico ante error.
+
+GET /tasks/{id}/evidence agrega allowed_types/allowed_extensions/accept y limite
+efectivo. Detalle, dialogo y transicion usan esos metadatos; sin politica valida no
+habilitan carga, y recargar descarta un archivo fuera de la politica vigente.
+Cambiar politica no retira ni reescanea originales historicos.0014 no aplicada en
+esta pasada; PG0 no sustituye la certificacion PG1 real ni homologacion de proveedores.
+
+### Anulacion Canonica0013 Y Subtareas Del Colaborador (2026-12-21)
+
+Contrato autorizado [acta53](03-estado-actual-y-roadmap.md#53-anulacion-canonica0013-y-subtareas-propias-2026-12-21),
+sin renumerar RF/RN/D/F. Codigo head20261221_0013, down_revision20261130_0012;
+no aplicada al origen ni validada con SQL real en esta pasada. Sustituye la parada
+documental de acta52 solo en el alcance expresamente autorizado.
+
+Planes, objetivos, tareas y subtareas incorporan cancelled_at/cancelled_by/cancel_reason.
+Los tres campos son nulos o una anulacion completa con motivo de10..2000 caracteres,
+actor y timestamp. No se modifica status ni se concede DELETE. Originales, trabajo
+completado, anulaciones terminales, historia y evaluaciones finales siguen inmutables.
+
+| Recurso | Permiso para anular | Guardas |
+| --- | --- | --- |
+| Plan | admin/gerente |409 con objetivos no anulados, plan cerrado o cualquier evaluacion vinculada. |
+| Objetivo | admin/gerente |409 con tareas no anuladas, padre cerrado/anulado o evaluacion del mismo plan/departamento. department_id cambia solo sin ninguna tarea, incluidas anuladas; annual_plan_id no cambia. |
+| Tarea | admin/lider del departamento |409 completada, padre cerrado/anulado o item de evaluacion final; gerente/colaborador403. |
+| Subtarea | admin/lider del departamento y colaborador en tarea propia |409 completada, padre cerrado/anulado/evaluado o version distinta. Colaborador sobre tarea de tercero403. |
+
+Colaborador puede crear, completar y anular subtareas pendientes en sus tareas
+asignadas abiertas. No adquiere permiso para crear/editar/anular planes, objetivos o
+tareas, reasignar ni cambiar compromiso. La edicion de subtarea sigue admin/lider;
+el compromiso vigente, admin/gerente. No se cambian datos de apertura de impedimentos.
+
+POST /api/v1/{annual-plans|objectives|tasks|subtasks}/{id}/cancellation exige motivo y
+expected_version; subtarea tambien expected_task_version. Guarda anulacion/version,
+audit_events y task_cancelled/subtask_cancelled en una transaccion. SQL exige auditoria
+e historial diferidos, sin UPDATE/DELETE de historia ni cascadas destructivas.
+
+Consultas activas excluyen anulados y sus ancestros: listas, selectores, Timeline,
+Kanban, busqueda y Analitica. RN-03 excluye subtareas anuladas de todo COUNT, tambien
+pending_closure;1/3=33.33% pasa a1/2=50% al anular una pendiente. Finales conservan
+sus snapshots. Anular una tarea retira solo su item de borradores vinculados y recompone
+metricas/version con auditoria, sin regenerar otros snapshots ni ampliar permisos de
+recalculo del Lider. Anular subtarea evaluada queda bloqueado.
+
+Angular ofrece Editar/Eliminar en filas y Detalle, motivo/confirmacion explicita y
+conservacion409 hasta descarte/recarga. Departamento del objetivo muestra bloqueo
+explicativo si hay tareas historicas. Desactivar/Archivar secundarios reutiliza
+comandos existentes y reautenticacion donde aplica, nunca purga versiones o ejecuciones.
+Validacion visual completa1280/360 y AA pendiente por decision expresa del titular;
+las pruebas de codigo no sustituyen esa comprobacion.
+
+### Descripcion Enriquecida Y Evidencias De Tareas (2026-12-21)
+
+Incremento [acta51](03-estado-actual-y-roadmap.md#51-evidencias-y-descripcion-enriquecida-de-tareas-2026-12-21),
+sin renumerar RF/RN/D/F ni cambiar permisos, finales o revisiones aplicadas.
+Descripcion admite texto plano heredado o documento versionado OCOTE_RICH_V1:
+parrafos, encabezados, listas, negrita, cursiva y enlaces HTTPS sin credenciales.
+El limite existente de10000 caracteres incluye serializacion; maximo200 bloques y500
+segmentos. Editor con API nativa, pegado como texto y render estructurado; nunca HTML
+ejecutable, innerHTML, atributos libres ni URLs javascript/data. Servidor valida el
+documento antes de persistir; objetivos conservan su contrato de texto plano.
+
+Evidencias mantienen almacenamiento privado y validador unico configurado. Kanban,
+Detalle y transicion usan pagina5 y next_cursor. Completar requiere IDs activos de la
+misma tarea; la carga dentro del dialogo devuelve la nueva version para el comando.
+Modificar anota o reemplaza mediante nuevo archivo escaneado. Eliminar anula con
+motivo, sin DELETE ni alterar originales; anuladas dejan de estar disponibles para
+lectura activa, descarga o transicion. Anotacion, anulacion y reemplazo requieren rol
+y alcance servidor, tarea abierta, expected_version de tarea y motivo, con historia,
+auditoria e incremento de version en la misma transaccion.409 conserva y bloquea
+reenvio hasta descarte/recarga. No se modifica una tarea cerrada ni un corte final.
+
 ### Alcance Vigente Y Lectura Del Documento (2026-12-01)
 
 Esta especificacion conserva las reglas de negocio y su historia. Para el entorno y la entrega actuales prevalecen [acta33](03-estado-actual-y-roadmap.md#33-migracion-controlada-a-python31312-2026-12-01), [entrega17](05-paquetizacion-instalacion-y-actualizaciones.md#17-entrega-vigente-con-python31312-2026-12-01) y [AGENTS](../AGENTS.md). Las referencias312 y los pendientes de puntos ya completados en actas anteriores son antecedentes, no ordenes actuales. No se renumeran RF/RN/D/F ni se reabren fases por esta alineacion documental.

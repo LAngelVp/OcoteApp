@@ -2,7 +2,6 @@ import json
 from urllib.parse import unquote, urlencode, urlsplit
 
 import httpx
-from authlib.integrations.httpx_client import OAuth2Client
 
 from app.core.errors import CommandError
 from app.core.federation import oidc_identity
@@ -82,6 +81,8 @@ class OAuthTransport(httpx.BaseTransport):
 
 def oidc_authorization(config, *, redirect_uri, state, nonce, verifier):
     try:
+        from authlib.integrations.httpx_client import OAuth2Client
+
         config = OIDCConfig.model_validate(config)
         if not all(endpoint.audience_approved for endpoint in (
             config.authorization_endpoint, config.token_endpoint, config.jwks_endpoint
@@ -107,6 +108,8 @@ def oidc_exchange(
     config, credential, *, redirect_uri, code, verifier, nonce, transport=None,
 ):
     try:
+        from authlib.integrations.httpx_client import OAuth2Client
+
         config = OIDCConfig.model_validate(config)
         if not isinstance(code, str) or not 1 <= len(code) <= 8192:
             raise ValueError

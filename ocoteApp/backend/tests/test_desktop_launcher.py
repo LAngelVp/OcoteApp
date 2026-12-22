@@ -5,6 +5,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from app.services.installation import HEAD
+
 
 @pytest.fixture(scope="module")
 def desktop():
@@ -45,6 +47,336 @@ def bootstrap():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def test_partial_postgres_start_captures_verified_owner_under_start_lock(
+    host, tmp_path, monkeypatch,
+):
+    import json
+
+    from app.services import portable_postgres as portable
+
+    state = tmp_path / "state"
+    data = state / "postgres-data"
+    data.mkdir(parents=True)
+    (data / "PG_VERSION").write_text("18")
+    metadata = {"kind": "local-portable-v1", "host": "127.0.0.1", "major": 18,
+                "data_directory": str(data), "port": 15432}
+    (state / "portable-postgres.json").write_text(json.dumps(metadata))
+    binaries = tmp_path / "binaries"
+    monkeypatch.setattr(portable, "private_root", lambda _path: None)
+    monkeypatch.setattr(portable, "validate_binaries", lambda _path: binaries)
+    monkeypatch.setattr(portable, "verify_version", lambda _path: None)
+    monkeypatch.setattr(portable, "port_available", lambda _port: None)
+    monkeypatch.setattr(portable, "process_matches", lambda *_arguments: True)
+    monkeypatch.setattr(portable, "state_data_directory", lambda *_arguments: data)
+    owner = host.OwnedPostgres()
+
+    def command(_binary, _arguments, _state, *, label, **_options):
+        if label == "pg-status":
+            return 3
+        if label == "pg-runtime-start":
+            assert (state / "postgres-start.lock").exists()
+            (data / "postmaster.pid").write_text("12345\n" + str(data) + "\n100\n15432\n")
+            raise portable.failure("SETUP_LOCAL_PREPARATION_FAILED")
+        assert label == "desktop-safe-stop"
+        assert _arguments[-1] == "stop" and "fast" in _arguments
+
+    monkeypatch.setattr(portable, "native_command", command)
+    with pytest.raises(Exception, match="SETUP_LOCAL_PREPARATION_FAILED"):
+        owner.observe(portable.ensure_started, state, metadata, binaries)
+    assert owner.record is not None
+    assert not (state / "postgres-start.lock").exists()
+    owner.close()
+    assert owner.record is None
+
+
+def test_upgrade_budget_stops_only_at_safe_checkpoint_without_terminating_sql(monkeypatch):
+    from app.core.errors import CommandError
+    from tools import delivery_upgrade
+
+    moment = [0.0]
+    monkeypatch.setattr(delivery_upgrade.time, "monotonic", lambda: moment[0])
+    execute = MagicMock()
+    monkeypatch.setattr(delivery_upgrade.subprocess, "run", execute)
+    with delivery_upgrade.operation_budget(1):
+        delivery_upgrade.budget_checkpoint()
+        moment[0] = 2
+        with pytest.raises(CommandError, match="DELIVERY_OPERATION_BUDGET_EXCEEDED"):
+            delivery_upgrade.pg_run(Path("pg_restore.exe"), {}, "synthetic", [])
+    execute.assert_not_called()
+    delivery_upgrade.budget_checkpoint()
+
+
+def test_installer_disk_budget_and_obsolete_cleanup_are_scoped(
+    installer_maintenance, tmp_path, monkeypatch,
+):
+    from types import SimpleNamespace
+
+    helper = installer_maintenance
+    programs, payload, data = (tmp_path / name for name in ("programs", "payload", "data"))
+    for path in (programs / "desktop", payload, data):
+        path.mkdir(parents=True)
+    obsolete = programs / "desktop/removed.py"
+    obsolete.write_bytes(b"old verified source")
+    (programs / "offline-manifest.json").write_text("{}")
+    (data / "preserved").write_bytes(b"operator data")
+    previous = {"files": {"desktop/removed.py": {"bytes": obsolete.stat().st_size,
+                "sha256": helper.bootstrap.digest(obsolete)}}}
+    following = {"files": {"desktop/new.py": {"bytes": 100, "sha256": "0" * 64}}}
+    monkeypatch.setattr(helper.bootstrap, "verify_bundle", lambda _path: previous)
+    monkeypatch.setattr(helper.bootstrap, "bundle_manifest", lambda _path: following)
+    monkeypatch.setattr(helper.shutil, "disk_usage", lambda _path: SimpleNamespace(free=100))
+    with pytest.raises(helper.DesktopError) as error:
+        helper.check_disk_budget(programs, payload)
+    assert error.value.code == "DESKTOP_DISK_SPACE_REQUIRED"
+    assert obsolete.exists()
+    removed = helper.remove_obsolete_binary_files(programs, payload)
+    assert removed == [str(Path("desktop/removed.py"))]
+    assert not obsolete.exists()
+    assert (data / "preserved").read_bytes() == b"operator data"
+
+
+def test_disk_budget_counts_only_managed_cluster_metadata(installer_maintenance, tmp_path):
+    import json
+
+    base = tmp_path / "profile"
+    data = base / "desktop-installation/state/postgres-data"
+    data.mkdir(parents=True)
+    (data / "synthetic-page").write_bytes(b"not a real database")
+    metadata = data.parent / "portable-postgres.json"
+    metadata.write_text(json.dumps({"data_directory": str(data)}))
+    assert installer_maintenance.managed_cluster_size(base) == len(b"not a real database")
+    metadata.write_text(json.dumps({"data_directory": str(tmp_path)}))
+    with pytest.raises(installer_maintenance.DesktopError):
+        installer_maintenance.managed_cluster_size(base)
+
+
+def test_auxiliary_job_cannot_contain_postgres_or_sql_host(desktop, tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    profile = tmp_path / "OCOTE/desktop/browser-profile" / ("a" * 32)
+    profile.mkdir(parents=True)
+    create = MagicMock()
+    monkeypatch.setattr(desktop.subprocess, "Popen", create)
+    for name in ("postgres.exe", "pg_ctl.exe", "python.exe", "pythonw.exe"):
+        with pytest.raises(desktop.DesktopError) as error:
+            desktop.silent_process([name, "--user-data-dir=" + str(profile)],
+                                   auxiliary_profile=profile)
+        assert error.value.code == "DESKTOP_AUX_JOB_FORBIDDEN"
+    create.assert_not_called()
+    assert os.environ["LOCALAPPDATA"] == str(tmp_path)
+
+
+def test_browser_close_waits_for_job_processes_after_window_disappears(desktop):
+    process = MagicMock()
+    process.desktop_job = MagicMock()
+    process.desktop_job.active.side_effect = [1, 0]
+    browser = desktop.BrowserSession(process, Path("chrome.exe"), Path("synthetic-profile"))
+    browser.visible = MagicMock(return_value=False)
+    desktop.close_browser(browser)
+    assert process.desktop_job.active.call_count == 2
+    process.desktop_job.close.assert_called_once()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native nontransactional Job Object")
+def test_native_job_closes_only_its_benign_suspended_child(desktop):
+    import subprocess
+
+    process = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", "print('AUXILIARY_READY',flush=True);input()"],
+        creationflags=4 | desktop.NO_WINDOW, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, text=True,
+    )
+    job = desktop.AuxiliaryJob()
+    try:
+        job.assign(process)
+        assert process.stdout.readline().strip() == "AUXILIARY_READY"
+        assert job.active() >= 1
+        job.close()
+        process.wait(timeout=5)
+        assert process.poll() is not None
+    finally:
+        job.close()
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)
+        process.stdin.close()
+        process.stdout.close()
+
+
+@pytest.mark.parametrize("failure", [False, True])
+def test_official_resume_uses_original_config_without_upgrade_and_keeps_pending_on_failure(
+    managed_transition, desktop, monkeypatch, failure,
+):
+    import json
+    import subprocess
+
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    state.mkdir()
+    (state / "sealed.json").write_text('{"state":"sealed","instance":"synthetic"}')
+    (state / "maintenance.json").write_text('{"state":"maintenance"}')
+    evidence = base / "desktop-installation/upgrade-synthetic"
+    evidence.mkdir()
+    (evidence / "complete.json").write_text('{"state":"verified_pending_reopening"}')
+    temporary = base / "desktop-installation/upgrade-config-synthetic.json"
+    values = desktop.load_config(config).document()
+    values["local"].update(
+        python_executable=str(current / "python/python.exe"),
+        artifact=str(current / "delivery/release.zip"),
+        signature=str(current / "delivery/release.zip.sig"),
+        public_key=str(base / "desktop-installation/signing-public.pem"),
+    )
+    managed.bootstrap.atomic_json(temporary, values)
+    pending = base / "desktop-installation/desktop-update.pending.json"
+    managed.bootstrap.atomic_json(pending, {"version": "1.2.0rc5", "config": str(temporary),
+                                           "evidence": str(evidence)})
+    session = MagicMock()
+    monkeypatch.setitem(sys.modules, "launcher", desktop)
+    monkeypatch.setattr(desktop, "RuntimeSession", lambda *_args: session)
+    commands = []
+
+    def run(arguments, **_options):
+        commands.append(arguments)
+        assert "--upgrade" not in arguments
+        if "--validate-reopen" in arguments:
+            return subprocess.CompletedProcess(arguments, 1 if failure else 0, json.dumps({
+                "event": "error", "code": "DESKTOP_REOPEN_RECEIPT_AUTH_REJECTED",
+            }), "")
+        (state / "maintenance.json").unlink()
+        managed.bootstrap.atomic_json(evidence / "reopen.json", {
+            "state": "reopened", "instance": "synthetic",
+            "artifact_sha256": managed.bootstrap.digest(current / "delivery/release.zip"),
+        })
+        return subprocess.CompletedProcess(arguments, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    plan = managed.pending_reopening(base)
+    if failure:
+        with pytest.raises(managed.DesktopError):
+            managed.resume_reopening(plan, "synthetic")
+        assert pending.exists() and (state / "maintenance.json").exists()
+        session.start.assert_not_called()
+    else:
+        assert managed.resume_reopening(plan, "synthetic") == evidence / "reopen.json"
+        assert not pending.exists()
+        binding = base / "desktop-installation/desktop-binding.json"
+        assert json.loads(binding.read_text())["version"] == "1.2.0rc5"
+        session.close.assert_called_once()
+
+
+@pytest.mark.parametrize("role", ["RUNTIME", "MIGRATOR", "RESTORE_ADMIN"])
+def test_desktop_resource_profile_is_bounded_and_web_is_unchanged(role):
+    from app.core.config import Settings
+    from app.core.errors import CommandError
+    from app.services import portable_postgres as portable
+
+    baseline = portable.startup_options(15432)
+    assert "shared_buffers" not in baseline
+    with portable.desktop_profile():
+        options = portable.startup_options(15432)
+        for value in ("shared_buffers=32MB", "work_mem=2MB", "max_connections=20",
+                      "fsync=on", "full_page_writes=on", "autovacuum=on"):
+            assert value in options
+    assert portable.startup_options(15432) == baseline
+    with pytest.raises(CommandError):
+        with portable.desktop_profile({"max_connections": 1000}):
+            pytest.fail("unbounded profile")
+    values = Settings.channel_defaults({"runtime_channel": "desktop"})
+    assert values["db_pool_size"] == 2 and values["http_concurrency"] == 64
+    assert Settings.model_fields["db_pool_recycle"].default == 1800
+
+
+def test_desktop_cold_start_serves_24_concurrent_static_requests_without_503():
+    import asyncio
+    import socket
+    import threading
+
+    import httpx
+    import uvicorn
+
+    from app.core.config import Settings
+
+    ready = threading.Event()
+    active, peak = 0, 0
+    arrivals = None
+    payload = b"synthetic cold-start resource"
+
+    async def app(scope, _receive, send):
+        nonlocal active, peak, arrivals
+        assert scope["type"] == "http"
+        if arrivals is None:
+            arrivals = asyncio.Event()
+        active += 1
+        peak = max(peak, active)
+        if active == 24:
+            arrivals.set()
+        try:
+            await asyncio.wait_for(arrivals.wait(), timeout=5)
+            content_type = (b"text/css" if scope["path"].endswith(".css")
+                            else b"application/javascript")
+            await send({"type": "http.response.start", "status": 200,
+                        "headers": [(b"content-type", content_type),
+                                    (b"cache-control", b"no-store")]})
+            await send({"type": "http.response.body", "body": payload})
+        finally:
+            active -= 1
+
+    class ReadyServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            ready.set()
+
+    concurrency = Settings.channel_defaults({"runtime_channel": "desktop"})["http_concurrency"]
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        server = ReadyServer(uvicorn.Config(app, host="127.0.0.1", port=port,
+            limit_concurrency=concurrency, lifespan="off", access_log=False, log_config=None,
+            timeout_graceful_shutdown=2, timeout_keep_alive=2, proxy_headers=False))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+
+        async def burst():
+            limits = httpx.Limits(max_connections=24, max_keepalive_connections=0)
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False,
+                                         timeout=10, limits=limits) as client:
+                paths = ["/styles-cold.css"] + [f"/chunk-cold-{index}.js" for index in range(23)]
+                return await asyncio.gather(*(client.get(path) for path in paths))
+
+        try:
+            assert ready.wait(5) and server.started
+            responses = asyncio.run(burst())
+            assert len(responses) == 24 and peak == 24
+            assert all(response.status_code == 200 for response in responses)
+            assert all(response.content == payload for response in responses)
+            assert responses[0].headers["content-type"] == "text/css"
+        finally:
+            server.should_exit = True
+            thread.join(10)
+            assert not thread.is_alive()
+
+
+def test_closed_browser_profile_cleanup_is_uuid_scoped_and_requires_no_process(
+    desktop, tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    profile = tmp_path / "OCOTE/desktop/browser-profile" / ("a" * 32)
+    profile.mkdir(parents=True)
+    (profile / "cache").write_bytes(b"temporary browser cache")
+    personal = tmp_path / "personal-chrome"
+    personal.mkdir()
+    (personal / "data").write_bytes(b"personal data")
+    monkeypatch.setattr(desktop, "profile_processes", lambda *_arguments: [123])
+    with pytest.raises(desktop.DesktopError):
+        desktop.close_profile(Path("chrome.exe"), profile)
+    assert profile.exists()
+    monkeypatch.setattr(desktop, "profile_processes", lambda *_arguments: [])
+    desktop.close_profile(Path("chrome.exe"), profile)
+    assert not profile.exists()
+    desktop.close_profile(Path("chrome.exe"), personal)
+    assert (personal / "data").read_bytes() == b"personal data"
 
 
 @pytest.mark.parametrize("role", ["RUNTIME", "MIGRATOR", "RESTORE_ADMIN"])
@@ -129,6 +461,262 @@ def test_desktop_update_host_cause_excludes_exception_content(host):
     assert "never-log-secret" not in str(result)
 
 
+def test_reopen_cache_is_bound_to_config_not_upgrade_log(desktop, tmp_path):
+    config = desktop.Configuration.parse(local_values(tmp_path))
+    home = tmp_path / "desktop-installation"
+    path = home / "upgrade-config-synthetic.json"
+    session = desktop.RuntimeSession(config, path, home / "desktop-upgrade.log")
+    command = session.command()
+    assert command[command.index("--verification-cache") + 1] == str(
+        home / "desktop/verification",
+    )
+    ordinary = desktop.RuntimeSession(
+        config, tmp_path / "desktop-config.json", tmp_path / "desktop/launcher.log",
+    ).command()
+    assert ordinary[ordinary.index("--verification-cache") + 1] == str(
+        tmp_path / "desktop/verification",
+    )
+
+
+def test_reopen_failure_keeps_runtime_cause_when_cleanup_also_fails(
+    managed_transition, desktop, monkeypatch,
+):
+    import json
+    import subprocess
+
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    state.mkdir()
+    (state / "sealed.json").write_text('{"state":"sealed","instance":"synthetic"}')
+    plan = managed.plan_transition(current, base, config)
+
+    class Session:
+        def __init__(self, *_arguments):
+            pass
+
+        def start(self, **_options):
+            raise desktop.DesktopError("DESKTOP_VERIFICATION_PATH", "never-log-secret")
+
+        def close(self):
+            raise desktop.DesktopError("STOP_FAILED", "never-log-secret")
+
+    def upgrade(command, **_options):
+        evidence = Path(command[command.index("--evidence") + 1])
+        managed.bootstrap.private_directory(evidence)
+        (evidence / "complete.json").write_text('{"state":"verified_pending_reopening"}')
+        (state / "maintenance.json").write_text('{"state":"maintenance"}')
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setitem(sys.modules, "launcher", desktop)
+    monkeypatch.setattr(desktop, "RuntimeSession", Session)
+    monkeypatch.setattr(subprocess, "run", upgrade)
+    with pytest.raises(managed.DesktopError) as error:
+        managed.perform_upgrade(plan, {"operator": "synthetic"})
+    assert error.value.code == "DESKTOP_VERIFICATION_PATH"
+    assert error.value.stage == "DESKTOP_REOPEN"
+    receipt, = (base / "desktop-installation").glob("upgrade-*/failure.json")
+    value = json.loads(receipt.read_text())
+    assert value["code"] == "DESKTOP_VERIFICATION_PATH"
+    assert value["cleanup_code"] == "DESKTOP_REOPEN_STOP_FAILED"
+    assert value["phase"] == "reopen"
+    assert "never-log-secret" not in receipt.read_text()
+    log = base / "desktop/launcher.log"
+    assert "DESKTOP_UNAVAILABLE:DESKTOP_REOPEN:DESKTOP_VERIFICATION_PATH" in log.read_text()
+    assert "never-log-secret" not in log.read_text()
+    assert (state / "maintenance.json").exists()
+    assert (base / "desktop-installation/desktop-update.pending.json").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native DPAPI, host CLI and TLS reopen")
+@pytest.mark.parametrize("failure", [None, "cache-path", "receipt-mac"])
+def test_reopen_real_host_dpapi_early_stop_and_authenticated_receipt(
+    managed_transition, desktop, monkeypatch, tmp_path, failure,
+):
+    import hashlib
+    import hmac
+    import json
+    import shutil
+    import socket
+    import subprocess
+    import textwrap
+    from uuid import UUID, uuid4
+
+    from app.core.vault import OSSealedFile
+
+    managed, previous, current, base, config_path, state, tls = managed_transition
+    boot = managed.bootstrap
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "isolated-os-profile"))
+    with socket.socket() as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = reservation.getsockname()[1]
+    values = desktop.load_config(config_path).document()
+    values["url"] = "https://localhost:" + str(port)
+    boot.atomic_json(config_path, values)
+    managed.remember_binding(previous, base, config_path)
+    shutil.rmtree(tls)
+    boot.prepare_tls(tls)
+    boot.private_directory(state)
+    identity, request_id, release_id = (str(uuid4()) for _entry in range(3))
+    boot.atomic_json(state / "sealed.json", {
+        "state": "sealed", "instance": identity, "head": HEAD,
+    })
+    root_key = b"synthetic-instance-key-for-test!!"
+    OSSealedFile(state / "master.dpapi", UUID(identity)).create(root_key)
+    OSSealedFile(state / "bootstrap.dpapi", UUID(identity)).create(
+        boot.canonical({
+            "state": "sealed", "instance": identity, "auth_origin": values["url"],
+            "health_token": "synthetic-health", "connection": {"runtime_password": "synthetic"},
+        }),
+    )
+    preserved = state / "preserved-data"
+    preserved.write_bytes(b"synthetic parameters and plans; never SQL")
+    plan = managed.plan_transition(current, base, config_path)
+    config = managed.candidate_configuration(plan)
+    root = Path(config.local["release_directory"])
+    import zipfile
+
+    with zipfile.ZipFile(config.local["artifact"]) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        for name in manifest["files"]:
+            (root / name).write_bytes(archive.read(name))
+    manifest_hash = hashlib.sha256(boot.canonical(manifest)).hexdigest()
+    (root / "manifest.json").write_bytes(boot.canonical(manifest))
+    (root / "backend").mkdir()
+    (current / "desktop").mkdir()
+    for name in ("sbom.cdx.json", "runtime-inventory.json"):
+        (current / name).write_text("{}")
+    boot.atomic_json(current / "offline-manifest.json", {
+        "format": "ocote-desktop-offline-v1", "python_version": "3.13.12",
+        "files": boot.tree_files(current),
+    })
+    (current / "desktop/offline-anchor.sha256").write_text(
+        boot.digest(current / "offline-manifest.json"),
+    )
+    driver = tmp_path / "synthetic-reopen-driver.py"
+    repository = Path(__file__).resolve().parents[2]
+    driver.write_text(textwrap.dedent(f"""
+        import hashlib, json, runpy, sys
+        from pathlib import Path
+        sys.path[:0] = [{str(repository / 'desktop')!r}, {str(repository / 'backend')!r}]
+        import bootstrap
+        from fastapi import FastAPI
+        from fastapi.responses import JSONResponse
+        from tools import delivery, delivery_desktop, delivery_operations
+        from tools.delivery_runtime import read_bootstrap
+
+        def signature(artifact, signed, public):
+            manifest, identity = bootstrap.verify_artifact(artifact, signed, public)
+            return {{"zip_sha256": bootstrap.digest(artifact), "manifest_sha256": identity}}
+
+        delivery_desktop.verify_signature = signature
+        delivery_operations.verify_signature = signature
+        delivery_operations.seal_path = lambda identity: Path({str(state / 'master.dpapi')!r})
+        delivery_desktop.verify_directory = lambda root: bootstrap.tree_files(root)
+
+        def start_server(arguments, *, verified_manifest):
+            manifest_path = Path({str(root / 'manifest.json')!r})
+            config = bootstrap.canonical(json.loads(manifest_path.read_text()))
+            identity = verified_manifest.check(Path({str(root)!r}))
+            assert identity == hashlib.sha256(config).hexdigest()
+            sealed = read_bootstrap(arguments.state)
+            app = FastAPI()
+            @app.get("/api/v1/health/live")
+            def live():
+                return {{"status": "alive"}}
+            @app.get("/api/v1/health/ready")
+            def ready():
+                return JSONResponse({{"status": "ready"}}, headers={{
+                    "X-OCOTE-Instance": sealed["instance"], "X-OCOTE-Head": {HEAD!r},
+                    "X-OCOTE-Manifest": identity,
+                }})
+            import uvicorn
+            uvicorn.run(app, host="127.0.0.1", port=arguments.port, access_log=False,
+                        ssl_certfile=str(arguments.tls_cert), ssl_keyfile=str(arguments.tls_key))
+
+        delivery.start_server = start_server
+        runpy.run_path({str(repository / 'desktop/runtime_host.py')!r}, run_name="__main__")
+    """))
+    actual_run, actual_popen = subprocess.run, desktop.silent_process
+    sessions = []
+
+    def spawn(command, **options):
+        arguments = list(command[4:])
+        if failure == "cache-path":
+            arguments[arguments.index("--verification-cache") + 1] = str(state / "wrong-cache")
+        process = actual_popen([sys.executable, "-I", "-B", str(driver), *arguments], **options)
+        sessions.append(process)
+        return process
+
+    def run(command, **options):
+        evidence = Path(command[command.index("--evidence") + 1])
+        if "--upgrade" not in command:
+            assert json.loads(options["input"]) == {"operator": "synthetic"}
+            return actual_run([sys.executable, "-I", "-B", str(driver), *command[4:]], **options)
+        boot.private_directory(evidence)
+        marker = {"state": "maintenance", "instance": identity, "head": HEAD,
+                  "release": release_id, "request_id": request_id}
+        boot.atomic_json(state / "maintenance.json", marker)
+        receipt = {"state": "verified_pending_reopening", "instance": identity,
+               "head": HEAD, "source_revision": HEAD,
+                   "release": release_id, "request_id": request_id,
+                   "artifact_sha256": boot.digest(config.local["artifact"]),
+                   "manifest_sha256": manifest_hash,
+                   "maintenance_sha256": boot.digest(state / "maintenance.json"),
+                   "backup": {"head": HEAD, "verified_at": "synthetic",
+                              "restore_input": "authenticated-decryption-of-encrypted-backup"}}
+        receipt["receipt_mac"] = hmac.digest(root_key, boot.canonical(receipt), "sha256").hex()
+        if failure == "receipt-mac":
+            receipt["receipt_mac"] = "0" * 64
+        boot.atomic_json(evidence / "complete.json", receipt)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setitem(sys.modules, "launcher", desktop)
+    monkeypatch.setattr(desktop, "silent_process", spawn)
+    monkeypatch.setattr(subprocess, "run", run)
+    original_config = config_path.read_bytes()
+    credentials = {"operator": "synthetic"}
+    if failure:
+        with pytest.raises(managed.DesktopError) as error:
+            managed.perform_upgrade(plan, credentials)
+        expected = ("DESKTOP_VERIFICATION_PATH" if failure == "cache-path"
+                    else "DESKTOP_REOPEN_RECEIPT_AUTH_REJECTED")
+        assert error.value.code == expected
+        receipt, = (base / "desktop-installation").glob("upgrade-*/failure.json")
+        assert json.loads(receipt.read_text())["code"] == expected
+        assert expected in (base / "desktop/launcher.log").read_text()
+        assert (state / "maintenance.json").exists()
+        assert (base / "desktop-installation/desktop-update.pending.json").exists()
+    else:
+        reopened = managed.perform_upgrade(plan, credentials)
+        assert json.loads(reopened.read_text())["state"] == "reopened"
+        assert not (state / "maintenance.json").exists()
+        assert not (base / "desktop-installation/desktop-update.pending.json").exists()
+        cache = base / "desktop-installation/desktop/verification"
+        assert len(list(cache.glob("*.json"))) == 2
+        boot.OpeningVerification(current, cache_directory=cache)
+    assert config_path.read_bytes() == original_config
+    assert preserved.read_bytes() == b"synthetic parameters and plans; never SQL"
+    assert credentials == {}
+    assert len(sessions) == 1 and sessions[0].poll() is not None
+    if failure != "cache-path":
+        assert sessions[0].returncode == 0
+        log = base / "desktop-installation/desktop-upgrade.log"
+        assert '"phase": "complete"' in log.read_text()
+
+
+@pytest.mark.parametrize("stage,code", [
+    ("APP_MANIFEST", "DESKTOP_APP_MANIFEST_REJECTED"),
+    ("RUNTIME_INVENTORY", "DESKTOP_RUNTIME_INVENTORY_REJECTED"),
+    ("STATE_CLASSIFICATION", "DESKTOP_RUNTIME_STATE_REJECTED"),
+    ("TLS_VERIFY", "DESKTOP_RUNTIME_TLS_REJECTED"),
+])
+def test_reopen_runtime_failure_classifies_stage_without_private_message(host, stage, code):
+    error = ValueError("never-log-secret")
+    error.stage = stage
+    result = host.runtime_failure(error)
+    assert result == {"event": "error", "code": code, "stage": stage}
+    assert "never-log-secret" not in str(result)
+
+
 @pytest.mark.parametrize("maintenance", [False, True])
 def test_desktop_update_failure_receipt_and_safe_retry(
     managed_transition, desktop, monkeypatch, maintenance,
@@ -172,6 +760,39 @@ def test_desktop_update_failure_receipt_and_safe_retry(
     assert config.read_bytes() == original
     assert (state / "sealed.json").read_bytes() == sealed
     assert credentials == {}
+
+
+def test_delivery_failure_json_keeps_sanitized_comparison_metadata(
+    managed_transition, desktop, monkeypatch, host,
+):
+    import json
+    import subprocess
+
+    from tools import delivery_support
+
+    managed, _previous, current, base, config, state, _tls = managed_transition
+    plan = managed.plan_transition(current, base, config)
+    state.mkdir()
+    marker = b'{"state":"maintenance"}'
+    (state / "maintenance.json").write_bytes(marker)
+    error = delivery_support.load_support().ReleaseFailure("RESTORED_SNAPSHOT_DIFFERS")
+    error.delivery_diagnostic = {"substage": "target_catalog", "comparison_code":
+        "DELIVERY_RESTORED_SNAPSHOT_DIFFERS", "sections": ["indexes"],
+        "indexes": ["uq_file_validator_kind"], "expected_sha256": "a" * 64,
+        "actual_sha256": "b" * 64, "password": "never-log-secret"}
+    result = host.update_failure(error)
+    monkeypatch.setattr(subprocess, "run", lambda command, **_options:
+                        subprocess.CompletedProcess(command, 1, json.dumps(result), "private"))
+    with pytest.raises(managed.DesktopError) as caught:
+        managed.perform_upgrade(plan, {"operator": "synthetic"})
+    assert caught.value.code == "DELIVERY_RESTORED_SNAPSHOT_DIFFERS"
+    receipt, = (base / "desktop-installation").glob("upgrade-*/failure.json")
+    value = json.loads(receipt.read_text())
+    assert value["diagnostic"]["indexes"] == ["uq_file_validator_kind"]
+    assert value["diagnostic"]["substage"] == "target_catalog"
+    assert value["diagnostic"]["actual_sha256"] == "b" * 64
+    assert "never-log-secret" not in receipt.read_text()
+    assert (state / "maintenance.json").read_bytes() == marker
 
 
 def test_desktop_update_stage_is_not_relabelled_inventory(bootstrap, desktop):
@@ -560,6 +1181,234 @@ def test_inventory_cancellation_is_local_and_does_not_modify_files(bootstrap, tm
     assert file.read_bytes() == b"unchanged"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Native DPAPI verification receipt")
+def test_verified_tree_deep_once_and_change_or_forgery_never_bypasses_hashes(
+    bootstrap, tmp_path, monkeypatch,
+):
+    root = tmp_path / "runtime"
+    root.mkdir()
+    file = root / "one.py"
+    file.write_bytes(b"trusted")
+    expected = bootstrap.tree_files(root)
+    cache = tmp_path / "cache"
+    original = bootstrap.tree_files
+    scans = []
+
+    def scan(path, **options):
+        scans.append(options.get("metadata_only", False))
+        return original(path, **options)
+
+    monkeypatch.setattr(bootstrap, "tree_files", scan)
+    bootstrap.verified_tree(root, expected, cache)
+    assert scans.count(False) == 1
+    scans.clear()
+    bootstrap.verified_tree(root, expected, cache)
+    assert scans == [True]
+    receipt = next(cache.glob("*.json"))
+    receipt.write_text('{"sealed":"Zm9yZ2Vk"}')
+    scans.clear()
+    bootstrap.verified_tree(root, expected, cache)
+    assert scans.count(False) == 1
+    file.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="PACKAGE_INTEGRITY"):
+        bootstrap.verified_tree(root, expected, cache)
+    file.write_bytes(b"trusted")
+    (root / "extra.py").write_bytes(b"untrusted")
+    with pytest.raises(ValueError, match="PACKAGE_INTEGRITY"):
+        bootstrap.verified_tree(root, expected, cache)
+
+
+@pytest.mark.parametrize("state", ["STARTING", "RUNNING", "UNRESPONSIVE"])
+def test_second_open_without_visible_window_requires_safe_recovery(desktop, state):
+    import time
+
+    instance = MagicMock(remote_state=state, remote_visible=False, recovering=False)
+    instance.acquire.return_value = False
+    started = time.monotonic()
+    with pytest.raises(desktop.DesktopError) as error:
+        desktop.ReopenWait(instance).check()
+    assert error.value.code == "INSTANCE_UNRESPONSIVE"
+    assert time.monotonic() - started < 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native DPAPI installed bundle receipt")
+def test_fast_bundle_keeps_installer_outside_scope_but_rejects_extra_runtime_file(
+    bootstrap, tmp_path,
+):
+    root = tmp_path / "installed"
+    root.mkdir()
+    for name in ("python", "desktop", "delivery"):
+        (root / name).mkdir()
+        (root / name / "one.txt").write_bytes(b"trusted")
+    for name in ("sbom.cdx.json", "runtime-inventory.json"):
+        (root / name).write_text("{}")
+    bootstrap.atomic_json(root / "offline-manifest.json", {
+        "format": "ocote-desktop-offline-v1", "files": bootstrap.tree_files(root),
+    })
+    (root / "desktop/offline-anchor.sha256").write_text(
+        bootstrap.digest(root / "offline-manifest.json"),
+    )
+    (root / "unins000.exe").write_bytes(b"installer-owned; not runtime")
+    expected = bootstrap.verify_bundle(root)
+    cache = tmp_path / "cache"
+    assert bootstrap.OpeningVerification(root, cache_directory=cache).manifest == expected
+    assert bootstrap.OpeningVerification(root, cache_directory=cache).manifest == expected
+    (root / "python/extra.py").write_bytes(b"untrusted")
+    with pytest.raises(ValueError, match="PACKAGE_INTEGRITY"):
+        bootstrap.OpeningVerification(root, cache_directory=cache)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native DPAPI signed bundle receipt")
+def test_fast_openings_verify_ed25519_each_time_and_reject_changed_signature(
+    bootstrap, signed_delivery, tmp_path, monkeypatch,
+):
+    import shutil
+
+    root = tmp_path / "installed"
+    for name in ("python", "desktop", "delivery"):
+        (root / name).mkdir(parents=True)
+    names = ("release.zip", "release.zip.sig", "public.pem")
+    for source, name in zip(signed_delivery(), names, strict=True):
+        shutil.copyfile(source, root / "delivery" / name)
+    for name in ("sbom.cdx.json", "runtime-inventory.json"):
+        (root / name).write_text("{}")
+    bootstrap.atomic_json(root / "offline-manifest.json", {
+        "format": "ocote-desktop-offline-v1", "files": bootstrap.tree_files(root),
+    })
+    (root / "desktop/offline-anchor.sha256").write_text(
+        bootstrap.digest(root / "offline-manifest.json"),
+    )
+    verify = MagicMock(wraps=bootstrap.verify_artifact)
+    monkeypatch.setattr(bootstrap, "verify_artifact", verify)
+    cache = tmp_path / "cache"
+    arguments = [root / "delivery" / name for name in (
+        "release.zip", "release.zip.sig", "public.pem",
+    )]
+    for _opening in range(2):
+        receipt = bootstrap.OpeningVerification(root, cache_directory=cache)
+        receipt.artifact(*arguments)
+    assert verify.call_count == 2
+    arguments[1].write_bytes(b"changed signature")
+    with pytest.raises(ValueError, match="PACKAGE_INTEGRITY"):
+        bootstrap.OpeningVerification(root, cache_directory=cache)
+
+
+def test_instance_ui_probe_is_acknowledged_only_by_visible_window(desktop, tmp_path):
+    import threading
+    import time
+
+    instance = desktop.SingleInstance(tmp_path / "instance.json")
+    signal, answer = threading.Event(), []
+    instance.requests.put((signal, answer))
+    focus, stop = MagicMock(return_value=True), MagicMock()
+    started = time.monotonic()
+    desktop.service_instance(instance, focus, stop)
+    assert signal.is_set() and answer == [True]
+    assert time.monotonic() - started < 1
+    focus.assert_called_once()
+    stop.assert_not_called()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Native mutex and loopback IPC")
+def test_native_open_focus_close_reopen_leaves_no_mutex_or_ipc(desktop, tmp_path):
+    import threading
+    import time
+
+    record = tmp_path / "instance.json"
+    record.write_text('{"port":12345,"token":"orphaned-record"}')
+    first, second = desktop.SingleInstance(record), desktop.SingleInstance(record)
+    ui_stop = threading.Event()
+    stopped = []
+    assert first.acquire()
+    first.state_provider = lambda: "RUNNING"
+
+    def ui():
+        while not ui_stop.wait(0.01):
+            desktop.service_instance(first, lambda: True, lambda: stopped.append(True))
+
+    worker = threading.Thread(target=ui, daemon=True)
+    worker.start()
+    try:
+        started = time.monotonic()
+        assert not second.acquire()
+        assert second.remote_visible and second.remote_state == "RUNNING"
+        assert time.monotonic() - started < 1
+        assert not stopped
+    finally:
+        second.close()
+        ui_stop.set()
+        worker.join(timeout=1)
+        first.close()
+    assert not record.exists() and first.handle is None and not first.worker.is_alive()
+    reopened = desktop.SingleInstance(record)
+    try:
+        assert reopened.acquire()
+    finally:
+        reopened.close()
+    assert not record.exists() and reopened.handle is None and not reopened.worker.is_alive()
+
+
+def test_login_import_does_not_load_optional_sso_or_report_engines():
+    import json
+    import os
+    import subprocess
+
+    backend = Path(__file__).resolve().parents[1]
+    code = (
+        "import sys,json; sys.path.insert(0,sys.argv[1]); import app.main; "
+        "print(json.dumps([name for name in sys.modules "
+        "if name.split('.')[0] in {'authlib','ldap3','onelogin','openpyxl','reportlab'}]))"
+    )
+    environment = {name: value for name, value in os.environ.items()
+                   if not name.upper().startswith(("PG", "PYTHON"))}
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", code, str(backend)],
+        env=environment, capture_output=True, text=True, check=True, timeout=30,
+    )
+    assert json.loads(result.stdout) == []
+
+
+def test_host_stop_during_manifest_verification_exits_own_python_under_two_seconds(tmp_path):
+    import subprocess
+    import threading
+    import time
+
+    directory = Path(__file__).resolve().parents[2] / "desktop"
+    code = (
+        "import sys,threading; sys.path.insert(0,sys.argv[1]); import runtime_host as host; "
+        "host.verify_release=lambda config: "
+        "(print('VERIFYING',flush=True),threading.Event().wait(30)); "
+        "host.run(None,exit_before_runtime=True)"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-I", "-B", "-c", code, str(directory)], stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    )
+    try:
+        verifying = threading.Event()
+
+        def read():
+            for line in process.stdout:
+                if line.strip() == "VERIFYING":
+                    verifying.set()
+
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        assert verifying.wait(10)
+        started = time.monotonic()
+        process.stdin.write("STOP\n")
+        process.stdin.flush()
+        assert process.wait(timeout=2) == 0
+        reader.join(timeout=1)
+        assert time.monotonic() - started < 2
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            stream.close()
+
+
 def test_inventory_rejects_nested_git(bootstrap, tmp_path):
     root = tmp_path / "inventory"
     (root / "nested/.git").mkdir(parents=True)
@@ -658,6 +1507,62 @@ def test_preflight_services_focus_and_stop_without_blocking_ui(desktop, monkeypa
     splash.lift.assert_called()
 
 
+def test_splash_x_cancels_inventory_and_releases_instance(desktop, monkeypatch, tmp_path):
+    import queue
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    import bootstrap as runtime_bootstrap
+
+    callbacks = queue.SimpleQueue()
+    cancelled = threading.Event()
+    entered = threading.Event()
+    done = SimpleNamespace(value=False, set=lambda value: setattr(done, "value", value))
+    root, splash = MagicMock(), MagicMock()
+    instance = desktop.SingleInstance(tmp_path / "instance.json")
+    instance.server = MagicMock()
+    instance.handle = 123
+    kernel = MagicMock()
+    monkeypatch.setattr(desktop.ctypes, "WinDLL", lambda *_args, **_kwargs: kernel)
+    monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(BooleanVar=lambda *_a, **_k: done))
+    root.after.side_effect = lambda _delay, action: callbacks.put(action)
+    handlers = {}
+    splash.protocol.side_effect = lambda name, action: handlers.update({name: action})
+
+    def operation(_on_ui):
+        entered.set()
+        while not cancelled.wait(0.01):
+            runtime_bootstrap.check_cancelled()
+        runtime_bootstrap.check_cancelled()
+
+    def wait(_variable):
+        assert entered.wait(1)
+        handlers["WM_DELETE_WINDOW"]()
+        started = time.monotonic()
+        while not done.value and time.monotonic() - started < 1:
+            if not callbacks.empty():
+                callbacks.get()()
+            cancelled.wait(0.001)
+        assert done.value
+
+    root.wait_variable.side_effect = wait
+    started = time.monotonic()
+    try:
+        assert desktop.run_preflight(
+            root, instance, splash, operation, cancelled=cancelled,
+        ) is None
+    finally:
+        instance.close()
+    assert time.monotonic() - started < 2
+    assert cancelled.is_set()
+    assert instance.stopping.is_set()
+    assert instance.handle is None
+    instance.server.close.assert_called_once()
+    kernel.CloseHandle.assert_called_once_with(123)
+    splash.destroy.assert_not_called()
+
+
 def test_bootstrap_classifies_new_state_without_creating_it(bootstrap, tmp_path):
     state = tmp_path / "state"
     assert bootstrap.installation_state(state) == "NEW"
@@ -750,7 +1655,7 @@ def signed_delivery(bootstrap, tmp_path):
         files = {name: content, **(extra_files or {})}
         manifest = {
             "application": "OCOTE",
-            "head": "20261130_0012",
+            "head": HEAD,
             "application_version": application_version,
             "format": 1,
             "python": python_version,
@@ -1265,9 +2170,9 @@ def test_synthetic_offline_build_checks_bundle_and_generates_all_nine_paths(
     request_id = str(uuid4())
     instance = str(setup.identity)
     checkpoint = {"state": "installing", "instance": instance,
-                  "request_id": request_id, "target": "20261130_0012"}
+              "request_id": request_id, "target": HEAD}
     seal = {"state": "sealed", "instance": instance,
-            "request_id": request_id, "head": "20261130_0012"}
+            "request_id": request_id, "head": HEAD}
     (state / "installing.json").write_bytes(bootstrap.canonical(checkpoint))
     OSSealedFile(state / "bootstrap.dpapi", setup.identity).create(bootstrap.canonical({
         "state": "sealed", "instance": instance, "auth_origin": values.origin,
@@ -1462,7 +2367,11 @@ def test_desktop_setup_reuses_pairing_dispatch_and_human_admin_flow(host, tmp_pa
     constructor = MagicMock(return_value=setup)
     runtime = FastAPI()
     monkeypatch.setattr(installation, "Setup", constructor)
-    monkeypatch.setattr(delivery_runtime, "runtime_app", lambda _state: runtime)
+    def desktop_runtime(_state, *, channel):
+        assert channel == "desktop"
+        return runtime
+
+    monkeypatch.setattr(delivery_runtime, "runtime_app", desktop_runtime)
     monkeypatch.setattr(
         delivery_runtime,
         "read_bootstrap",
@@ -1803,7 +2712,7 @@ def test_reopen_reports_pending_only_after_twelve_seconds(desktop):
 
 @pytest.mark.parametrize("state", ["STARTING", "RUNNING"])
 def test_reopen_running_instance_only_focuses(desktop, state):
-    instance = MagicMock(remote_state=state)
+    instance = MagicMock(remote_state=state, remote_visible=True)
     instance.acquire.return_value = False
     assert desktop.ReopenWait(instance).check() == "focused"
     instance.acquire.assert_called_once()
@@ -1841,7 +2750,7 @@ def test_secondary_open_never_creates_closing_dialog(desktop, monkeypatch, state
     monkeypatch.setitem(sys.modules, "tkinter", SimpleNamespace(
         Toplevel=window, messagebox=messages, ttk=MagicMock(),
     ))
-    instance = MagicMock(remote_state=state)
+    instance = MagicMock(remote_state=state, remote_visible=True)
     instance.acquire.return_value = False
     assert desktop.wait_for_instance(MagicMock(), instance) is False
     window.assert_not_called()
@@ -2628,11 +3537,16 @@ def test_installer_stops_verified_pg_with_fast_15s(
         (release / "postgres/bin/pg_ctl.exe").unlink()
         (support / "postgres/bin").mkdir(parents=True)
         (support / "postgres/bin/pg_ctl.exe").write_bytes(b"synthetic fallback; never execute")
-    installer_maintenance.stop_owned_postgres(base, programs, support)
-    mode = "immediate" if fast_timeout else "fast"
+    if fast_timeout:
+        with pytest.raises(installer_maintenance.DesktopError) as error:
+            installer_maintenance.stop_owned_postgres(base, programs, support)
+        assert error.value.code == "PG_STOP_PENDING"
+    else:
+        installer_maintenance.stop_owned_postgres(base, programs, support)
     assert command.call_args.args[0][1:] == [
-        "-D", str(data), "-m", mode, "-w", "-t", "15", "stop",
+        "-D", str(data), "-m", "fast", "-w", "-t", "15", "stop",
     ]
+    assert command.call_count == 1
     expected = (support if temporary_binary else release) / "postgres/bin/pg_ctl.exe"
     assert command.call_args.args[0][0] == str(expected)
     assert (data / "postmaster.pid").is_file()
@@ -2799,7 +3713,7 @@ def test_installer_does_not_force_a_remaining_python(installer_maintenance, tmp_
     with pytest.raises(installer_maintenance.DesktopError) as error:
         installer_maintenance.stop_running(tmp_path / "OCOTE", tmp_path / "Programs")
     assert error.value.code == "PROCESS_STOP_PENDING"
-    pg_stop.assert_called_once()
+    pg_stop.assert_not_called()
 
 
 @pytest.mark.parametrize("clean", [False, True])
@@ -3430,7 +4344,7 @@ def test_instance_ipc_reads_authenticated_status_without_starting_runtime(
     instance = desktop.SingleInstance(record)
     instance.focus_existing()
     assert instance.remote_state == state
-    connection.sendall.assert_called_once_with(b"synthetic-private-token\n")
+    connection.sendall.assert_called_once_with(b"synthetic-private-token PROBE\n")
 
 
 @pytest.mark.parametrize("slow_reply", [False, True])

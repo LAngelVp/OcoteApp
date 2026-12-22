@@ -27,6 +27,7 @@ def collect(db, user, filters, *, maximum=MAX_COHORT):
             func.count(Subtask.id).label("total"),
             func.count(Subtask.id).filter(Subtask.status == "completed").label("done"),
         )
+        .where(Subtask.cancelled_at.is_(None))
         .group_by(Subtask.task_id)
         .subquery()
     )
@@ -83,6 +84,9 @@ def collect(db, user, filters, *, maximum=MAX_COHORT):
     records = db.execute(query.order_by(Task.id).limit(maximum + 1)).all()
     if len(records) > maximum:
         raise CommandError(413, "COHORT_TOO_LARGE")
+    from app.services.collaboration import task_indicators_batch
+
+    indicators = task_indicators_batch(db, user, [row[0].id for row in records], moment=moment)
     result = []
     for (
         task,
@@ -98,7 +102,8 @@ def collect(db, user, filters, *, maximum=MAX_COHORT):
         plan_label,
         objective_label,
     ) in records:
-        row = operation.task_view(db, task, user, counts=(total, done), moment=moment, zone=zone)
+        row = operation.task_view(db, task, user, counts=(total, done), moment=moment, zone=zone,
+                      indicators=indicators[task.id])
         result.append(
             jsonable_encoder(
                 {

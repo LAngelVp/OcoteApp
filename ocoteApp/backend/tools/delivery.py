@@ -267,7 +267,7 @@ def verify(artifact):
             if len(content) != entry["bytes"] or sha(content) != entry["sha256"]:
                 raise ValueError("Package integrity failure")
         migrations = [name for name in names if name.startswith("backend/alembic/versions/")]
-        if len(migrations) != 12 or not any("0012_" in name for name in migrations):
+        if len(migrations) != 17 or not any("0017_" in name for name in migrations):
             raise ValueError("The complete immutable migration chain is required")
         return manifest
 
@@ -340,7 +340,7 @@ def start_server(arguments, *, verified_manifest=None):
         app = create_setup_app(setup)
         app.state.activate_runtime = lambda: runtime_app(arguments.state)
     else:
-        app = runtime_app(arguments.state)
+        app = runtime_app(arguments.state, channel=getattr(arguments, "runtime_channel", "web"))
     frontend = ROOT / "frontend"
 
     @app.get("/{spa_path:path}", include_in_schema=False)
@@ -358,6 +358,7 @@ def start_server(arguments, *, verified_manifest=None):
         port=arguments.port,
         timeout_graceful_shutdown=2,
         timeout_keep_alive=2,
+        limit_concurrency=getattr(getattr(app.state, "settings", None), "http_concurrency", 64),
         access_log=False,
         proxy_headers=False,
         ssl_certfile=str(arguments.tls_cert) if arguments.tls_cert else None,

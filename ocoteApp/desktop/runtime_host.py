@@ -28,6 +28,7 @@ DesktopError, NoRedirect, load_config = (
     launcher.load_config,
 )
 runtime_tls_context = importlib.import_module("bootstrap").runtime_tls_context
+_verified_snapshots = {}
 
 
 @contextmanager
@@ -59,7 +60,29 @@ def plain_path(path):
     return all(not part.is_symlink() and not part.is_junction() for part in (path, *path.parents))
 
 
-def verify_release(config):
+def verify_release(config, *, cache_directory=None):
+    if cache_directory is not None:
+        from bootstrap import OpeningVerification, verified_tree
+
+        local = config.local
+        root = Path(local["release_directory"])
+        bundle = Path(local["python_executable"]).parent.parent
+        if any(Path(local[name]) != bundle / "delivery" / file for name, file in (
+            ("artifact", "release.zip"), ("signature", "release.zip.sig"),
+        )):
+            return verify_release(config)
+        opening = OpeningVerification(bundle, cache_directory=cache_directory)
+        manifest, identity = opening.artifact(
+            local["artifact"], local["signature"], local["public_key"],
+        )
+        encoded = canonical(manifest)
+        if (root / "manifest.json").read_bytes() != encoded:
+            raise ValueError("Extracted manifest differs")
+        snapshot = verified_tree(root, {**manifest["files"], "manifest.json": {
+            "bytes": len(encoded), "sha256": hashlib.sha256(encoded).hexdigest(),
+        }}, cache_directory)
+        _verified_snapshots[(root.absolute(), identity)] = snapshot
+        return root, identity
     from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -117,7 +140,12 @@ class OwnedPostgres:
         self.record = None
 
     def observe(self, original, state, metadata, binaries):
-        result = original(state, metadata, binaries)
+        import inspect
+
+        options = {}
+        if "on_started" in inspect.signature(original).parameters:
+            options["on_started"] = self.capture
+        result = original(state, metadata, binaries, **options)
         if result.get("started"):
             self.capture(state, metadata, binaries)
         return result
@@ -290,7 +318,7 @@ def setup_application(root, state, origin, monitor):
     app = create_setup_app(setup)
 
     def activate():
-        runtime = runtime_app(state)
+        runtime = runtime_app(state, channel="desktop")
         sealed = read_bootstrap(state)
         monitor.update({name: sealed[name] for name in ("instance", "health_token")})
         sealed.clear()
@@ -312,10 +340,51 @@ def setup_application(root, state, origin, monitor):
     return app, setup
 
 
-def run(config, check_running=False, allow_maintenance=False):
-    from bootstrap import startup_check
+def run(config, check_running=False, allow_maintenance=False, *, cache_directory=None,
+        exit_before_runtime=False):
+    from bootstrap import cancellable_inventory, startup_check
 
     startup_started = time.monotonic()
+    stop = threading.Event()
+    startup_lock = threading.Lock()
+    runtime_entered = False
+    server_holder = []
+    applications = []
+    http_done = threading.Event()
+    stop_started = []
+    timings = {}
+    setup = None
+
+    def control():
+        for line in sys.stdin:
+            if line.strip() == "STOP":
+                break
+            if line.strip() == "RENEW_SETUP" and setup is not None and not stop.is_set():
+                try:
+                    print(json.dumps(pairing_event(setup, renew=True)), flush=True)
+                except Exception as error:
+                    code = getattr(error, "code", "SETUP_RECOVERY_REQUIRED")
+                    if code not in {"SETUP_BUSY", "SETUP_RECOVERY_REQUIRED"}:
+                        code = "SETUP_RECOVERY_REQUIRED"
+                    print(json.dumps({"event": "setup_renewal_rejected", "code": code}), flush=True)
+        stop_started.append(time.monotonic())
+        with startup_lock:
+            stop.set()
+            if exit_before_runtime and not runtime_entered:
+                os._exit(0)
+        if server_holder:
+            server_holder[0].should_exit = True
+        lifecycle_event("server_stopping")
+
+        def force_http_exit():
+            if not http_done.wait(2) and server_holder:
+                server_holder[0].force_exit = True
+                lifecycle_event("http_forced", timeout_stage="http_stop")
+
+        threading.Thread(target=force_http_exit, daemon=True).start()
+
+    if not check_running and exit_before_runtime:
+        threading.Thread(target=control, daemon=True).start()
 
     def startup_event(stage, code=None):
         print(json.dumps({
@@ -324,11 +393,21 @@ def run(config, check_running=False, allow_maintenance=False):
         }), flush=True)
 
     startup_event("APP_MANIFEST")
-    root, manifest_hash = startup_check("APP_MANIFEST", lambda: verify_release(config))
+    with cancellable_inventory(stop):
+        root, manifest_hash = startup_check("APP_MANIFEST", lambda: (
+            verify_release(config, cache_directory=cache_directory)
+            if cache_directory is not None else verify_release(config)
+        ))
     from bootstrap import VerifiedDistribution
 
-    verified = VerifiedDistribution(root, manifest_hash)
+    verified = VerifiedDistribution(root, manifest_hash, snapshot=_verified_snapshots.pop(
+        (root.absolute(), manifest_hash), None,
+    ))
     sys.path.insert(0, str(root / "backend"))
+    if cache_directory is not None:
+        from bootstrap import install_backend_bytecode
+
+        install_backend_bytecode(Path(config.local["python_executable"]).parent.parent, root)
     startup_event("RUNTIME_IMPORTS")
     import uvicorn
     from app.services import portable_postgres
@@ -357,42 +436,13 @@ def run(config, check_running=False, allow_maintenance=False):
 
     if port_open(config.port):
         raise DesktopError("PORT_OCCUPIED", "El puerto HTTP esta ocupado; no se inicio OCOTE.")
-    stop = threading.Event()
-    server_holder = []
-    applications = []
-    http_done = threading.Event()
-    stop_started = []
-    timings = {}
     owned = OwnedPostgres()
     original_run = uvicorn.run
-    setup = None
-
-    def control():
-        for line in sys.stdin:
-            if line.strip() == "STOP":
-                break
-            if line.strip() == "RENEW_SETUP" and setup is not None and not stop.is_set():
-                try:
-                    print(json.dumps(pairing_event(setup, renew=True)), flush=True)
-                except Exception as error:
-                    code = getattr(error, "code", "SETUP_RECOVERY_REQUIRED")
-                    if code not in {"SETUP_BUSY", "SETUP_RECOVERY_REQUIRED"}:
-                        code = "SETUP_RECOVERY_REQUIRED"
-                    print(json.dumps({"event": "setup_renewal_rejected", "code": code}), flush=True)
-        stop_started.append(time.monotonic())
-        stop.set()
-        if server_holder:
-            server_holder[0].should_exit = True
-        lifecycle_event("server_stopping")
-
-        def force_http_exit():
-            if not http_done.wait(2) and server_holder:
-                server_holder[0].force_exit = True
-                lifecycle_event("http_forced", timeout_stage="http_stop")
-
-        threading.Thread(target=force_http_exit, daemon=True).start()
 
     def serve(app, **options):
+        options["limit_concurrency"] = getattr(
+            getattr(getattr(app, "state", None), "settings", None), "http_concurrency", 64,
+        )
         options.update(timeout_graceful_shutdown=2, timeout_keep_alive=2)
         server = uvicorn.Server(uvicorn.Config(app, **options))
         server_holder.append(server)
@@ -442,10 +492,15 @@ def run(config, check_running=False, allow_maintenance=False):
             lifecycle_event("http_stopped", **timings)
 
     uvicorn.run = serve
-    threading.Thread(target=control, daemon=True).start()
+    if not exit_before_runtime:
+        threading.Thread(target=control, daemon=True).start()
     try:
+        with startup_lock:
+            if stop.is_set():
+                return
+            runtime_entered = True
         startup_event("RUNTIME_BUILD")
-        with observe_postgres(owned, portable_postgres):
+        with observe_postgres(owned, portable_postgres), portable_postgres.desktop_profile():
             if phase in {"NEW", "PREPARED"}:
                 if phase == "PREPARED":
                     from bootstrap import reopen_prepared_state
@@ -466,6 +521,7 @@ def run(config, check_running=False, allow_maintenance=False):
                 start_server(
                     SimpleNamespace(
                         action="runtime",
+                        runtime_channel="desktop",
                         state=state,
                         port=config.port,
                         behind_approved_proxy=False,
@@ -512,7 +568,7 @@ def run(config, check_running=False, allow_maintenance=False):
         lifecycle_event("complete", **timings)
 
 
-def update_from_stdin(config, evidence, reopening=False):
+def update_from_stdin(config, evidence, reopening=False, *, validate_only=False):
     root, _manifest_hash = verify_release(config)
     sys.path.insert(0, str(root / "backend"))
     from tools.delivery_desktop import desktop_update
@@ -521,9 +577,34 @@ def update_from_stdin(config, evidence, reopening=False):
     if len(text) > 32768:
         raise ValueError("Private input too large")
     credentials = json.loads(text)
+    if validate_only:
+        from tools.delivery_operations import authenticate_reopen
+        from tools.delivery_runtime import read_bootstrap
+
+        state = Path(config.local["state_directory"])
+        sealed = read_bootstrap(state)
+        try:
+            checked = authenticate_reopen(
+                state=state, receipt=evidence / "complete.json",
+                maintenance=state / "maintenance.json",
+                expected_instance=sealed["instance"], origin=config.origin,
+                ca_file=config.local["ca_file"], artifact=config.local["artifact"],
+                signature=config.local["signature"], public_key=config.local["public_key"],
+                operator=credentials["operator"],
+            )
+            checked["bootstrap"].clear()
+            message = {"event": "resume_validated", "instance": sealed["instance"]}
+            print(json.dumps(message), flush=True)
+            return
+        finally:
+            sealed.clear()
+            credentials.clear()
     owner = OwnedPostgres()
     try:
-        desktop_update(config, evidence, credentials, owner, reopening=reopening)
+        from tools.delivery_upgrade import operation_budget
+
+        with operation_budget(120 if reopening else 1800):
+            desktop_update(config, evidence, credentials, owner, reopening=reopening)
     finally:
         credentials.clear()
         owner.close()
@@ -532,6 +613,8 @@ def update_from_stdin(config, evidence, reopening=False):
 def update_failure(error, *, reopening=False):
     code = "DESKTOP_UPDATE_FAILED"
     candidate = getattr(error, "code", None)
+    if isinstance(candidate, str) and candidate.startswith("RESTORED_"):
+        candidate = "DELIVERY_" + candidate
     if (isinstance(candidate, str) and len(candidate) <= 80 and candidate.isascii()
             and candidate.startswith(("DESKTOP_", "DELIVERY_", "SETUP_", "POSTGRES_"))
             and all(character == "_" or "A" <= character <= "Z" for character in candidate)):
@@ -539,8 +622,32 @@ def update_failure(error, *, reopening=False):
     elif (getattr(error, "sqlstate", None) == "28P01"
           or "password authentication failed" in str(error).lower()):
         code = "DESKTOP_SQL_AUTH_REJECTED"
+    elif reopening:
+        causes = {
+            "Upgrade receipt authentication failed": "DESKTOP_REOPEN_RECEIPT_AUTH_REJECTED",
+            "Upgrade is not verified for this maintenance state": "DESKTOP_REOPEN_RECEIPT_REJECTED",
+            "Expected runtime is not healthy; maintenance retained":
+                "DESKTOP_REOPEN_HEALTH_REJECTED",
+            "Operating state changed during health verification": "DESKTOP_REOPEN_STATE_CHANGED",
+            "Reopening receipt already exists": "DESKTOP_REOPEN_ALREADY_RECORDED",
+            "Reopening instance or origin differs from sealed bootstrap":
+                "DESKTOP_REOPEN_IDENTITY_REJECTED",
+            "Strict TLS verification required": "DESKTOP_REOPEN_TLS_REJECTED",
+        }
+        code = causes.get(str(error), "DESKTOP_REOPEN_FAILED")
+        if isinstance(error, FileNotFoundError):
+            code = "DESKTOP_REOPEN_INPUT_MISSING"
+        elif isinstance(error, PermissionError):
+            code = "DESKTOP_REOPEN_ACCESS_REJECTED"
+        elif isinstance(error, ssl.SSLError):
+            code = "DESKTOP_REOPEN_TLS_REJECTED"
     result = {"event": "error", "code": code,
               "stage": "DESKTOP_REOPEN" if reopening else "DESKTOP_UPGRADE"}
+    details = importlib.import_module("bootstrap").safe_update_details(
+        getattr(error, "delivery_diagnostic", None),
+    )
+    if details:
+        result["diagnostic"] = details
     database = getattr(error, "restore_database", None)
     if (isinstance(database, str) and database.startswith("ocote_f2_restore_")
             and len(database) == 49 and all(char in "0123456789abcdef" for char in database[17:])):
@@ -548,43 +655,66 @@ def update_failure(error, *, reopening=False):
     return result
 
 
+def runtime_failure(error):
+    allowed = {
+        "PORT_OCCUPIED", "PACKAGE_REQUIRED", "CONFIG_INVALID", "RELEASE_REJECTED",
+        "STATE_REJECTED", "SETUP_SEAL_FAILED", "SETUP_LOCAL_PORT_IN_USE",
+        "SETUP_LOCAL_RECOVERY_REQUIRED", "SETUP_LOCAL_IDENTITY_REJECTED",
+        "POSTGRES_IDENTITY_CHANGED", "DESKTOP_VERIFICATION_PATH",
+    }
+    stages = {
+        "APP_MANIFEST": "DESKTOP_APP_MANIFEST_REJECTED",
+        "RUNTIME_INVENTORY": "DESKTOP_RUNTIME_INVENTORY_REJECTED",
+        "STATE_CLASSIFICATION": "DESKTOP_RUNTIME_STATE_REJECTED",
+        "TLS_VERIFY": "DESKTOP_RUNTIME_TLS_REJECTED",
+        "CONFIG_INVALID": "DESKTOP_RUNTIME_CONFIG_REJECTED",
+        "PRIVATE_DATA_ACL": "DESKTOP_RUNTIME_ACL_REJECTED",
+    }
+    stage = getattr(error, "stage", "RUNTIME_START")
+    stage = stage if stage in stages else "RUNTIME_START"
+    code = getattr(error, "code", None)
+    if code not in allowed:
+        code = stages.get(stage, "DESKTOP_RUNTIME_FAILED")
+        if isinstance(error, ImportError):
+            code = "DESKTOP_RUNTIME_IMPORT_FAILED"
+    return {"event": "error", "code": code, "stage": stage}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--check-running", action="store_true")
     parser.add_argument("--maintenance-runtime", action="store_true")
+    parser.add_argument("--verification-cache", type=Path)
     operation = parser.add_mutually_exclusive_group()
     operation.add_argument("--upgrade", action="store_true")
     operation.add_argument("--reopen", action="store_true")
+    operation.add_argument("--validate-reopen", action="store_true")
     parser.add_argument("--evidence", type=Path)
     arguments = parser.parse_args()
     try:
         with hidden_native_children():
             config = load_config(arguments.config)
-            if arguments.upgrade or arguments.reopen:
+            if arguments.upgrade or arguments.reopen or arguments.validate_reopen:
                 if arguments.evidence is None:
                     raise ValueError("New evidence directory required")
-                update_from_stdin(config, arguments.evidence, arguments.reopen)
+                update_from_stdin(config, arguments.evidence, arguments.reopen,
+                                  validate_only=arguments.validate_reopen)
             else:
-                run(config, arguments.check_running, arguments.maintenance_runtime)
+                if (arguments.verification_cache is not None
+                        and arguments.verification_cache.absolute()
+                        != arguments.config.absolute().parent / "desktop/verification"):
+                    raise DesktopError(
+                        "DESKTOP_VERIFICATION_PATH",
+                        "La recepcion de verificacion no corresponde a la configuracion.",
+                    )
+                run(config, arguments.check_running, arguments.maintenance_runtime,
+                    cache_directory=arguments.verification_cache, exit_before_runtime=True)
     except Exception as error:
-        if arguments.upgrade or arguments.reopen:
-            print(json.dumps(update_failure(error, reopening=arguments.reopen)), flush=True)
+        if arguments.upgrade or arguments.reopen or arguments.validate_reopen:
+            print(json.dumps(update_failure(
+                error, reopening=arguments.reopen or arguments.validate_reopen,
+            )), flush=True)
             raise SystemExit(1) from None
-        code = getattr(error, "code", "DESKTOP_RUNTIME_FAILED")
-        allowed = {
-            "PORT_OCCUPIED",
-            "PACKAGE_REQUIRED",
-            "CONFIG_INVALID",
-            "RELEASE_REJECTED",
-            "STATE_REJECTED",
-            "SETUP_SEAL_FAILED",
-            "SETUP_LOCAL_PORT_IN_USE",
-            "SETUP_LOCAL_RECOVERY_REQUIRED",
-            "SETUP_LOCAL_IDENTITY_REJECTED",
-            "POSTGRES_IDENTITY_CHANGED",
-        }
-        code = code if code in allowed else "DESKTOP_RUNTIME_FAILED"
-        print(json.dumps({"event": "error", "code": code,
-                  "stage": getattr(error, "stage", "RUNTIME_START")}), flush=True)
+        print(json.dumps(runtime_failure(error)), flush=True)
         raise SystemExit(1) from None

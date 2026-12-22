@@ -265,8 +265,13 @@ def update(boot, home, profile, package):
 def reopen(boot, home, profile):
     pending_file = home / "pending-update.json"
     pending = json.loads(pending_file.read_text(encoding="utf-8"))
-    if pending["profile"] != profile or not Path(pending["receipt"]).is_file():
+    target = pending["profile"]
+    if (any(target.get(name) != profile.get(name) for name in (
+        "state", "tls", "logs", "origin", "port", "behind_proxy",
+    )) or not Path(pending["receipt"]).is_file()):
         raise ValueError("No hay recibo correspondiente a la version activa")
+    check_profile(boot, home, target)
+    profile = target
     sealed = json.loads((Path(profile["state"]) / "sealed.json").read_text(encoding="utf-8"))
     if not sealed.get("instance"):
         raise ValueError("Falta identidad sellada")
@@ -276,6 +281,7 @@ def reopen(boot, home, profile):
                  "--signature", profile["signature"], "--public-key", profile["public_key"],
                  "--expected-instance", sealed["instance"], "--origin", profile["origin"],
                  "--operator", getpass.getuser(), "--execute"])
+    boot.atomic_json(home / "web-profile.json", profile)
     pending_file.rename(home / ("reopened-" + uuid4().hex + ".json"))
     print("Reapertura verificada por HTTPS, identidad y recibo autenticado")
 

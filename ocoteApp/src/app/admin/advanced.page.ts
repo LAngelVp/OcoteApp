@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { MatButtonModule } from '@angular/material/button';
@@ -21,6 +22,7 @@ export function retentionPayload(values: Row, record?: Row): Row {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   imports: [DatePipe, MatButtonModule, MatDialogModule, MatIconModule, MatTabsModule, MatTooltipModule, Feedback, Pager],
   styles: [BULK_STYLES + '.health-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));padding:20px 0}.health-grid dd{font-size:20px;overflow-wrap:anywhere}.entry{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;border-bottom:1px solid var(--ocote-border);padding:16px 0}.entry>div{min-width:0;overflow-wrap:anywhere}'],
   template: `<header class="page-heading"><div><p class="eyebrow">ADMINISTRACION</p><h1>Operaciones avanzadas</h1></div><button mat-icon-button aria-label="Recargar operaciones" matTooltip="Recargar" (click)="load()" [disabled]="busy()"><mat-icon>refresh</mat-icon></button></header>

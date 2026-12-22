@@ -430,6 +430,7 @@ def completion_allowed(db, task):
             TaskDependency.successor_task_id == task.id,
             TaskDependency.active,
             Task.completed_at.is_(None),
+            Task.cancelled_at.is_(None),
         )
         .limit(1)
     ):
@@ -909,30 +910,41 @@ def metadata_schema(db, user, entity_type, department):
     return {"fields": fields, "tags": tags, "values": [], "tag_ids": []}
 
 
-def task_indicators(db, user, task):
-    values = {}
+def task_indicators_batch(db, user, identities, *, moment=None):
+    identities = set(identities)
+    values = {identity: {} for identity in identities}
+    if not identities:
+        return values
     if enabled(db, "dependencies"):
         permitted = operation.scope(select(Task.id).where(Task.completed_at.is_(None)), Task, user)
-        values["pending_predecessors"] = db.scalar(
-            select(func.count())
+        for value in values.values():
+            value["pending_predecessors"] = 0
+        rows = db.execute(
+            select(TaskDependency.successor_task_id, func.count())
             .select_from(TaskDependency)
             .where(
-                TaskDependency.successor_task_id == task.id,
+                TaskDependency.successor_task_id.in_(identities),
                 TaskDependency.active,
                 TaskDependency.predecessor_task_id.in_(permitted),
-            )
-        )
+            ).group_by(TaskDependency.successor_task_id)
+        ).all()
+        for identity, count in rows:
+            values[identity]["pending_predecessors"] = count
     if enabled(db, "impediments"):
-        intervals = list(
-            db.execute(
-                select(TaskImpediment.opened_at, TaskImpediment.closed_at).where(
-                    TaskImpediment.task_id == task.id
-                )
-            ).all()
-        )
-        values["open_impediments"] = sum(closed is None for _opened, closed in intervals)
-        values["impeded_seconds"] = impeded_seconds(intervals, operation.instant(db))
+        intervals = defaultdict(list)
+        for identity, opened, closed in db.execute(select(
+            TaskImpediment.task_id, TaskImpediment.opened_at, TaskImpediment.closed_at,
+        ).where(TaskImpediment.task_id.in_(identities))).all():
+            intervals[identity].append((opened, closed))
+        moment = moment if moment is not None else operation.instant(db)
+        for identity, value in values.items():
+            value["open_impediments"] = sum(closed is None for _, closed in intervals[identity])
+            value["impeded_seconds"] = impeded_seconds(intervals[identity], moment)
     return values
+
+
+def task_indicators(db, user, task):
+    return task_indicators_batch(db, user, [task.id])[task.id]
 
 
 def ensure_required(db, entity_type, record, *, creating=False, stage_id=None):

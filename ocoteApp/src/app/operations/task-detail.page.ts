@@ -1,6 +1,8 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
+import { Cancellation, canCancel } from './cancellation';
 import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
@@ -15,45 +17,58 @@ import { Feedback } from '../shared/feedback';
 import { codeLabel, instant, label, nested, progress, reference } from '../shared/presentation';
 import { RecordDetails } from '../shared/record-details';
 import { Pager, Pagination } from '../shared/pager';
-import { dateField, descriptionField, titleField } from './tasks.page';
+import { dateField, descriptionField, evidenceRequirementField, titleField } from './tasks.page';
 import { Evidence } from './evidence';
 import { Transition } from './transition';
 import { Collaboration, CollaborationIndicators } from './collaboration';
 import { ExternalLinks } from './external-links';
+import { RichText } from '../shared/rich-text';
+import { SubtaskDetail, SubtaskDetailData } from './subtask-detail';
 
 @Component({
-    imports: [RouterLink, MatButtonModule, MatDialogModule, MatIconModule, MatMenuModule, MatTooltipModule, Feedback, Evidence, RecordDetails, Pager, Collaboration, CollaborationIndicators, ExternalLinks],
+  changeDetection: OcoteChangeDetection.OnPush,
+    imports: [RichText, RouterLink, MatButtonModule, MatDialogModule, MatIconModule, MatMenuModule, MatTooltipModule, Feedback, Evidence, RecordDetails, Pager, Collaboration, CollaborationIndicators, ExternalLinks],
     template: `<header class="page-heading"><div><p class="eyebrow">EJECUCION</p><h1>{{ task()?.['title'] ?? 'Tarea' }}</h1></div><div class="actions"><a mat-button routerLink="/tareas"><mat-icon>arrow_back</mat-icon>Tareas</a><button mat-icon-button aria-label="Recargar tarea" matTooltip="Recargar" [disabled]="loading()" (click)="load()"><mat-icon>refresh</mat-icon></button></div></header>
     <ocote-feedback [issue]="issue()" />@if (notice()) { <p class="notice" role="status">{{ notice() }}</p> }@if (loading()) { <p role="status">Cargando tarea...</p> }
     @if (task(); as row) {
       <section class="detail-section"><dl class="facts"><div><dt>Plan</dt><dd>{{ nested(row, 'annual_plan')['title'] }}</dd></div><div><dt>Objetivo</dt><dd>{{ nested(row, 'objective')['title'] }}</dd></div>
         <div><dt>Etapa</dt><dd><span class="status" [class.bad]="stageKind(row) === 'blocked'">{{ stageName(row) }}</span></dd></div><div><dt>Prioridad</dt><dd>{{ nested(row, 'priority')['name'] }}</dd></div>
+        @if (row['requires_evidence']) { <div><dt>Evidencia</dt><dd><mat-icon matTooltip="Requiere evidencia para completar" aria-label="Requiere evidencia para completar">attach_file</mat-icon> Requerida para completar</dd></div> }
         <div><dt>Responsable</dt><dd>{{ assigneeName(row) }}</dd></div><div><dt>Inicio</dt><dd>{{ row['start_date'] }}</dd></div>
         <div><dt>Compromiso original</dt><dd>{{ row['original_due_date'] }}</dd></div><div><dt>Compromiso vigente</dt><dd>{{ row['due_date'] }}</dd></div>
         <div><dt>Puntualidad original</dt><dd>{{ label(row['baseline_punctuality_status']) }}<small>{{ row['baseline_delay_days'] }} dias de retraso</small></dd></div>
         <div><dt>Puntualidad vigente</dt><dd class="status" [class.bad]="row['is_overdue'] || row['punctuality_status'] === 'late'">{{ label(row['punctuality_status']) }} · {{ row['delay_days'] }} dias</dd></div>
         <div><dt>Cambio de compromiso</dt><dd>{{ row['due_date_delta_days'] }} dias</dd></div><div><dt>Cierre real</dt><dd>{{ instant(row['completed_at']) }}</dd></div>
         <div><dt>Version</dt><dd>{{ row['version'] }}</dd></div></dl>
-        <p class="description">{{ row['description'] }}</p><div class="progress-line"><progress max="100" [value]="row['progress_percent']" aria-label="Avance de tarea"></progress><strong>{{ progress(row['progress_percent']) }}</strong>@if (row['pending_closure']) { <span class="status warn">Pendiente de cierre</span> }</div>
+        <div class="progress-line"><progress max="100" [value]="row['progress_percent']" aria-label="Avance de tarea"></progress><strong>{{ progress(row['progress_percent']) }}</strong>@if (row['pending_closure']) { <span class="status warn">Pendiente de cierre</span> }</div>
         @if (!row['completed_at']) { <div class="toolbar">
           @if (session.has('tasks:manage')) { <button mat-stroked-button (click)="editTask(row)"><mat-icon>edit</mat-icon>Editar</button><button mat-stroked-button (click)="assign(row)"><mat-icon>person</mat-icon>Reasignar</button><button mat-stroked-button (click)="schedule(row)"><mat-icon>event</mat-icon>Cambiar inicio</button> }
+          @if (canRemove(row)) { <button mat-stroked-button (click)="remove(row)"><mat-icon>delete_outline</mat-icon>Eliminar</button> }
           @if (session.has('tasks:transition')) { <button mat-flat-button (click)="transition(row)"><mat-icon>sync_alt</mat-icon>Cambiar etapa</button> }
           @if (session.has('dates:decide')) { <button mat-stroked-button (click)="due(row)"><mat-icon>edit_calendar</mat-icon>Cambiar compromiso</button> }
           @if (session.has('date-requests:create')) { <button mat-stroked-button (click)="requestDate(row)"><mat-icon>event_repeat</mat-icon>Solicitar fecha</button> }
         </div> }
       </section>
-      <section class="detail-section"><header class="page-heading"><h2>Subtareas</h2>@if (session.has('tasks:manage') && !row['completed_at']) { <button mat-stroked-button (click)="addChild(row)"><mat-icon>add</mat-icon>Subtarea</button> }</header>
+      <section class="detail-section task-description" aria-labelledby="task-description-title">
+        <h2 id="task-description-title">Descripción de la tarea</h2>
+        <ocote-rich-text [value]="row['description']" emptyLabel="Sin descripción registrada." />
+      </section>
+      <section class="detail-section"><header class="page-heading"><h2>Subtareas</h2>@if (canAddChild(row)) { <button mat-stroked-button (click)="addChild(row)"><mat-icon>add</mat-icon>Crear subtarea</button> }</header>
         @if (!children().length) { <p class="muted">Sin subtareas.</p> } @else { <div class="table-wrap" role="region" aria-label="Subtareas" tabindex="0"><table class="data-table"><thead><tr><th scope="col">Titulo</th><th scope="col">Inicio</th><th scope="col">Original</th><th scope="col">Vigente</th><th scope="col">Estado y puntualidad</th><th scope="col">Acciones</th></tr></thead><tbody>
           @for (child of children(); track child['id']) { <tr><td>{{ child['title'] }}</td><td>{{ child['start_date'] }}</td><td>{{ child['original_due_date'] }}</td><td>{{ child['due_date'] }}</td><td>{{ label(child['status']) }}<small>{{ label(child['punctuality_status']) }}</small></td>
-            <td>@if (!row['completed_at'] && child['status'] !== 'completed') { <div class="actions">
+            <td><div class="actions">
+              <button mat-icon-button aria-label="Ver detalles de subtarea" matTooltip="Ver detalles" (click)="viewChild(row, child)"><mat-icon>visibility</mat-icon></button>
+              @if (!row['completed_at'] && !row['cancelled_at'] && child['status'] !== 'completed' && !child['cancelled_at']) {
               @if (session.has('tasks:transition')) { <button mat-icon-button aria-label="Completar subtarea" matTooltip="Completar subtarea" (click)="completeChild(row, child)"><mat-icon>check_circle</mat-icon></button> }
+              @if (session.has('tasks:manage')) { <button mat-icon-button aria-label="Editar subtarea" matTooltip="Editar subtarea" (click)="editChild(row,child)"><mat-icon>edit</mat-icon></button> }
+              @if (canRemove(child,row)) { <button mat-icon-button aria-label="Eliminar subtarea" matTooltip="Eliminar subtarea" (click)="remove(child,row)"><mat-icon>delete_outline</mat-icon></button> }
               @if (session.has('tasks:manage') || session.has('dates:decide') || session.has('date-requests:create')) {
                 <button mat-icon-button [matMenuTriggerFor]="menu" aria-label="Acciones de subtarea" matTooltip="Acciones"><mat-icon>more_vert</mat-icon></button><mat-menu #menu="matMenu">
-                @if (session.has('tasks:manage')) { <button mat-menu-item (click)="editChild(row, child)"><mat-icon>edit</mat-icon>Editar titulo</button><button mat-menu-item (click)="schedule(child, row)"><mat-icon>event</mat-icon>Cambiar inicio</button> }
+                @if (session.has('tasks:manage')) { <button mat-menu-item (click)="schedule(child, row)"><mat-icon>event</mat-icon>Cambiar inicio</button> }
                 @if (session.has('dates:decide')) { <button mat-menu-item (click)="due(child, row)"><mat-icon>edit_calendar</mat-icon>Cambiar compromiso</button> }
                 @if (session.has('date-requests:create')) { <button mat-menu-item (click)="requestDate(child, row)"><mat-icon>event_repeat</mat-icon>Solicitar fecha</button> }
               </mat-menu> }
-            </div> }</td></tr> }
+              }</div></td></tr> }
         </tbody></table></div> }
         <ocote-pager [state]="childPagination" [busy]="loading() || childBusy()" (navigate)="loadChildren($event)" (sizeChange)="resizeChildren($event)" />
       </section>
@@ -64,21 +79,29 @@ import { ExternalLinks } from './external-links';
       <section class="detail-section"><header class="page-heading"><h2>Historial</h2><button mat-stroked-button [disabled]="historyBusy()" (click)="loadHistory()"><mat-icon>history</mat-icon>Consultar historial</button></header>
         @if (historyBusy()) { <p role="status">Cargando historial...</p> }
         @if (historyLoaded() && !history().length) { <p class="muted">Sin eventos disponibles.</p> }
-        @for (event of history(); track event['id']) { <article class="detail-section"><h3>{{ eventLabel(event['event_type']) }}</h3><p>{{ instant(event['created_at']) }} · {{ actorName(event) }}</p><p>{{ event['reason'] }}</p>
+        @for (event of history(); track event['id']) { <article class="detail-section"><h3>{{ historyLabel(event) }}</h3><p>{{ instant(event['created_at']) }} · {{ actorName(event) }}</p><p>{{ event['reason'] }}</p>
           <details><summary>Antes y despues</summary><div class="history-snapshots"><section><h4>Antes</h4><ocote-record-details [record]="nested(event, 'before_data')" /></section><section><h4>Despues</h4><ocote-record-details [record]="nested(event, 'after_data')" /></section></div></details><details class="history-support"><summary>Datos para soporte</summary><dl class="facts">@for (field of supportFields; track field[0]) { @if (event[field[0]]; as value) { <div><dt>{{ field[1] }}</dt><dd>{{ value }}</dd></div> } }</dl></details></article> }
         @if (historyNext()) { <button mat-stroked-button [disabled]="historyBusy()" (click)="loadHistory(historyNext()!)">Mas eventos</button> }
       </section>
     }`,
-    styles: [`.history-snapshots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; padding-top:20px; } .history-snapshots > section { min-width:0; } .history-snapshots h4 { margin:0; color:var(--ocote-secondary); } @media (max-width:760px) { .history-snapshots { grid-template-columns:minmax(0,1fr); } }`]
+    styles: [`:host {display:block;min-width:0;} .task-description {width:100%;min-width:0;box-sizing:border-box;grid-column:1/-1;} .task-description h2 {margin:0 0 12px;}
+      .history-snapshots { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; padding-top:20px; } .history-snapshots > section { min-width:0; } .history-snapshots h4 { margin:0; color:var(--ocote-secondary); } @media (max-width:760px) { .history-snapshots { grid-template-columns:minmax(0,1fr); } }`]
 })
 export class TaskDetailPage implements OnInit {
   readonly eventLabel = (value: unknown): string => codeLabel(value) === 'Sin clasificar' ? 'Evento de historial no reconocido' : codeLabel(value);
   readonly actorName = (row: Row) => row['actor_service_id'] ? reference(row, 'actor_service_id', 'Cuenta de servicio no disponible') : reference(row, 'actor_id', 'Persona no disponible');
+  historyLabel(event: Row): string {
+    const labels:Record<string,string> = {evidence_withdrawn:'Evidencia anulada',evidence_description_changed:'Descripcion de evidencia modificada'};
+    const command = text(nested(event,'after_data'),'command');
+    return event['event_type'] === 'evidence_added' && labels[command] ? labels[command] : this.eventLabel(event['event_type']);
+  }
   readonly supportFields = [['id', 'Identificador del evento'], ['task_id', 'Identificador de tarea'], ['subtask_id', 'Identificador de subtarea'], ['request_id', 'Referencia de solicitud'], ['actor_id', 'Identificador de persona'], ['actor_service_id', 'Identificador de cuenta de servicio'], ['event_type', 'Codigo del evento']];
   private readonly api = inject(Api);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly destroy = inject(DestroyRef);
   private readonly dialog = inject(MatDialog);
+  private readonly cancellation = inject(Cancellation);
   private readonly transitions = inject(Transition);
   readonly session = inject(Session);
   readonly task = signal<Row | null>(null);
@@ -101,6 +124,15 @@ export class TaskDetailPage implements OnInit {
   private assignees: Row[] = [];
   private identity = '';
   private epoch = 0;
+  canRemove(row: Row, parent?: Row): boolean { return canCancel(this.session, parent ? 'subtask' : 'task', row, parent); }
+  canAddChild(row: Row): boolean { return !row['completed_at'] && !row['cancelled_at'] && (this.session.has('tasks:manage') || this.session.user()?.role === 'colaborador' && row['assignee_id'] === this.session.user()?.id); }
+  async remove(row: Row, parent?: Row): Promise<void> {
+    try {
+      const result = await this.cancellation.open(parent ? 'subtask' : 'task',row,parent);
+      if (result === true && !parent) await this.router.navigate(['/tareas']);
+      else if (result) await this.load();
+    } catch (error) { this.issue.set(problem(error)); }
+  }
   stageName(row: Row): string { return text(this.workflow.stages.find(stage => stage['id'] === row['stage_id']) ?? {}, 'name'); }
   stageKind(row: Row): string { return text(this.workflow.stages.find(stage => stage['id'] === row['stage_id']) ?? {}, 'kind'); }
   assigneeName(row: Row): string { return text(this.assignees.find(user => user['id'] === row['assignee_id']) ?? {}, 'display_name') || (row['assignee_id'] === this.session.user()?.id ? this.session.user()!.display_name : 'Responsable no disponible'); }
@@ -142,10 +174,11 @@ export class TaskDetailPage implements OnInit {
     if (result) { this.notice.set(result === 'reload' ? 'Datos recargados. Revisa las versiones antes de volver a editar.' : 'Cambio guardado.'); await this.load(); }
   }
   async editTask(row: Row): Promise<void> {
+    if (!this.session.has('tasks:manage') || row['completed_at'] || row['cancelled_at']) return;
     try {
       const priorities = await this.api.all('/catalogs/priorities');
       if (!priorities.some(priority => priority['id'] === row['priority_id'])) priorities.push(nested(row, 'priority'));
-      await this.command('Editar tarea', [titleField(row), descriptionField(row), { key: 'priority_id', label: 'Prioridad', type: 'select', required: true, value: row['priority_id'], options: options(priorities) }], '/tasks/' + text(row,'id'), { expected_version: version(row) }, 'PATCH');
+      await this.command('Editar tarea', [titleField(row), descriptionField(row), evidenceRequirementField(row), { key: 'priority_id', label: 'Prioridad', type: 'select', required: true, value: row['priority_id'], options: options(priorities) }], '/tasks/' + text(row,'id'), { expected_version: version(row) }, 'PATCH');
     } catch (error) { this.issue.set(problem(error)); }
   }
   async assign(row: Row): Promise<void> {
@@ -169,10 +202,22 @@ export class TaskDetailPage implements OnInit {
     await this.command('Solicitar cambio de fecha', [dateField('proposed_due_date','Fecha propuesta'),reason()], (task ? '/subtasks/' : '/tasks/') + text(row,'id') + '/due-date-requests', { expected_task_version:version(task ?? row),...(task ? { expected_subtask_version:version(row) } : {}) });
   }
   async addChild(row: Row): Promise<void> {
-    await this.command('Crear subtarea', [titleField(),dateField('start_date','Inicio'),dateField('due_date','Compromiso')], '/tasks/' + text(row,'id') + '/subtasks', { expected_version:version(row) });
+    if (!this.canAddChild(row)) return;
+    await this.command('Crear subtarea', [titleField(),dateField('start_date','Inicio'),dateField('due_date','Compromiso'),descriptionField(undefined,'Detalle y pasos')], '/tasks/' + text(row,'id') + '/subtasks', { expected_version:version(row) });
+  }
+  private canEditChild(task: Row, child: Row): boolean {
+    return this.session.has('tasks:manage') && !task['completed_at'] && !task['cancelled_at'] && child['status'] !== 'completed' && !child['cancelled_at'];
+  }
+  async viewChild(task: Row, child: Row): Promise<void> {
+    const result = await firstValueFrom(this.dialog.open<SubtaskDetail, SubtaskDetailData, string>(SubtaskDetail, {
+      width:'800px', maxWidth:'calc(100vw - 24px)', maxHeight:'90dvh', autoFocus:'first-heading',
+      data:{child, taskTitle:text(task,'title'), editable:this.canEditChild(task,child)},
+    }).afterClosed());
+    if (result === 'edit') await this.editChild(task, child);
   }
   async editChild(task: Row, row: Row): Promise<void> {
-    await this.command('Editar subtarea', [titleField(row)], '/subtasks/' + text(row,'id'), { expected_version:version(row),expected_task_version:version(task) }, 'PATCH');
+    if (!this.canEditChild(task,row)) return;
+    await this.command('Editar subtarea', [titleField(row),descriptionField(row,'Detalle y pasos')], '/subtasks/' + text(row,'id'), { expected_version:version(row),expected_task_version:version(task) }, 'PATCH');
   }
   async completeChild(task: Row, row: Row): Promise<void> {
     await this.command('Completar definitivamente · ' + text(row,'title'), [], '/subtasks/' + text(row,'id') + '/completion', { expected_version:version(row),expected_task_version:version(task) }, 'POST', 'La subtarea "' + text(row,'title') + '" quedara completada sin reapertura.');

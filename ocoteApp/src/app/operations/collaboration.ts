@@ -1,3 +1,4 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
@@ -65,6 +66,7 @@ export async function creationMetadata(api: Api, kind: string, department?: stri
 type Metadata = Row & { fields: Row[]; values: Row[]; tags: Row[]; tag_ids: string[] };
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   selector: 'ocote-collaboration-indicators',
   imports: [MatIconModule, MatTooltipModule],
   template: `<span class="indicators">@if (metrics()['open_impediments']) { <span class="status bad"><mat-icon aria-hidden="true">block</mat-icon>{{ metrics()['open_impediments'] }} impedimentos</span> }@if (metrics()['pending_predecessors']) { <span class="status warn"><mat-icon aria-hidden="true">account_tree</mat-icon>{{ metrics()['pending_predecessors'] }} predecesoras pendientes</span> }@if (record()['template_version_id']) { <mat-icon matTooltip="Generada desde plantilla" aria-label="Generada desde plantilla">content_copy</mat-icon> }</span>`,
@@ -76,6 +78,7 @@ export class CollaborationIndicators {
 }
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   selector: 'ocote-collaboration',
   imports: [RouterLink, MatButtonModule, MatIconModule, MatInputModule, MatTooltipModule, Feedback],
   styles: [`:host{display:block;min-width:0}section{border-bottom:1px solid var(--ocote-border);padding:24px 0}h2{font-size:1.25rem}.toolbar,.line{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}.line{padding:10px 0;border-bottom:1px solid var(--ocote-border)}.line p{margin:0;min-width:0}.thread{border-left:2px solid var(--ocote-border);padding:12px 0 12px 12px;margin:12px 0;overflow-wrap:anywhere}.body{white-space:pre-wrap;overflow-wrap:anywhere}.tags{display:flex;gap:8px;flex-wrap:wrap}.tag{display:inline-flex;align-items:center;gap:6px;color:var(--ocote-text);border:1px solid var(--ocote-border);border-radius:8px;padding:4px 8px;overflow-wrap:anywhere}.swatch{width:12px;height:12px;flex:0 0 12px;background:var(--ocote-text)}.forest{background:var(--ocote-secondary)}.rust{background:var(--ocote-primary-dark)}.danger{background:var(--ocote-danger)}.mentions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.mentions mat-form-field{max-width:100%;width:260px}dd{overflow-wrap:anywhere}button{flex-shrink:0}@media(max-width:600px){section{padding:18px 0}.thread{padding-left:8px}.toolbar{align-items:flex-start}}`],

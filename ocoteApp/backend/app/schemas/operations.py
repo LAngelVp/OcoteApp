@@ -4,11 +4,13 @@ from uuid import UUID
 
 from pydantic import BeforeValidator, Field, model_validator
 
+from app.core.rich_text import validate_description
 from app.schemas.collaboration import MetadataValues
 from app.schemas.identity import Command, Reason, Version
 
 Title = Annotated[str, Field(min_length=1, max_length=200)]
 Description = Annotated[str, Field(max_length=10000)]
+TaskDescription = Annotated[str, BeforeValidator(validate_description), Field(max_length=10000)]
 Horizon = Literal["annual", "semiannual", "quarterly", "monthly", "custom"]
 
 
@@ -46,6 +48,19 @@ class Versioned(Command):
     expected_version: Version
 
 
+class EvidenceChange(Versioned):
+    reason: Reason
+    description: Annotated[str, Field(max_length=2000)] = ""
+
+
+class Cancellation(Versioned):
+    reason: Reason
+
+
+class SubtaskCancellation(Cancellation):
+    expected_task_version: Version
+
+
 class PlanUpdate(Versioned):
     title: Title
 
@@ -67,6 +82,13 @@ class ObjectiveCreate(PlanCreate):
 
 class ObjectiveUpdate(PlanUpdate):
     description: Description
+    department_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def valid_department(self):
+        if "department_id" in self.model_fields_set and self.department_id is None:
+            raise ValueError("Department cannot be null")
+        return self
 
 
 class TaskCreate(MetadataValues):
@@ -74,15 +96,17 @@ class TaskCreate(MetadataValues):
     assignee_id: UUID
     priority_id: UUID | None = None
     title: Title
-    description: Description = ""
+    description: TaskDescription = ""
+    requires_evidence: bool = Field(default=False, strict=True)
     start_date: CivilDate
     due_date: CivilDate
 
 
 class TaskUpdate(Versioned):
     title: Title
-    description: Description
+    description: TaskDescription
     priority_id: UUID | None = None
+    requires_evidence: bool = Field(default=False, strict=True)
 
     @model_validator(mode="after")
     def no_null_priority(self):
@@ -114,6 +138,7 @@ class ScheduleChange(Versioned):
 
 class SubtaskCreate(Versioned):
     title: Title
+    description: TaskDescription = ""
     start_date: CivilDate
     due_date: CivilDate
 
@@ -124,6 +149,7 @@ class ChildVersion(Versioned):
 
 class SubtaskUpdate(ChildVersion):
     title: Title
+    description: TaskDescription = ""
 
 
 class SubtaskDueChange(DueChange):

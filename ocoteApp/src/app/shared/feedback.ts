@@ -1,7 +1,9 @@
+import { ChangeDetectionStrategy as OcoteChangeDetection } from '@angular/core';
 import { Component, ElementRef, inject, Input, OnChanges } from '@angular/core';
 import { Problem } from '../core/problem';
 
 @Component({
+  changeDetection: OcoteChangeDetection.OnPush,
   selector: 'ocote-feedback', standalone: true,
   template: `@if (issue) { <section class="problem" role="alert" tabindex="-1">
     <strong>{{ issue.message }}</strong>

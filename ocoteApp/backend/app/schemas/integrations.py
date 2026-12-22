@@ -6,7 +6,6 @@ from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 from cryptography import x509
-from ldap3.utils.dn import parse_dn
 from pydantic import Field, StrictBool, StrictInt, field_validator, model_validator
 
 from app.schemas.enterprise import Reauthenticated
@@ -173,6 +172,8 @@ class LDAPConfig(SSOConfig, ApprovedNetwork):
     @field_validator("bind_dn", "user_search_base")
     @classmethod
     def distinguished_name(cls, value):
+        from ldap3.utils.dn import parse_dn
+
         try:
             if not parse_dn(value, escape=True):
                 raise ValueError

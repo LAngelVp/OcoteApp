@@ -1,5 +1,135 @@
 # OCOTE: arquitectura y modelo de datos
 
+### Descripcion De Subtarea0017 (2026-12-21)
+
+`subtasks.description TEXT NOT NULL DEFAULT ''` y `CHECK (length(description) <= 10000)`.
+0017 posterior a0016; solo DDL aditivo, sin DML, permisos nuevos ni historia reescrita.
+No se ejecuta en esta pasada. La lectura `subtask_view` combina el estado de las columnas
+con puntualidad calculada. `change_subtask` comprueba rol, alcance, estado y versiones;
+al actualizar solo asigna la descripcion si fue enviada. El alta y los cambios de pasos
+se auditan en la misma transaccion que el historial de subtarea y las versiones padre/hija.
+
+Editor y visor compartidos, sin HTML libre ni dependencias nuevas. El modal usa la fila
+ya autorizada de la pagina, no un permiso o endpoint adicional. El comparador conserva
+las columnas y filas historicas; al agregar la columna comprueba tipo/default/no nulo
+y valor vacio de las subtareas anteriores, sin excluir la descripcion en futuros no-op.
+[Ensayo0017](05-paquetizacion-instalacion-y-actualizaciones.md#27-ensayo-de-subtareas0017-2026-12-21).
+
+### Tareas0016 Y Exigencia Efectiva (2026-12-21)
+
+[Acta58](03-estado-actual-y-roadmap.md#58-evidencia-obligatoria-por-tarea0016-2026-12-21)
+gobierna head20261221_0016 despues de0015: ADD COLUMN tasks.requires_evidence BOOLEAN
+DEFAULT false NOT NULL, sin nueva tabla/GRANT/backfill UPDATE/historial reescrito.
+Downgrade bloqueado. El default constante de PostgreSQL conserva las filas anteriores
+con valor efectivo false y sin ejecutar comandos de edicion/versionado de tareas.
+
+El modelo y TaskCreate/TaskUpdate publican el booleano; TaskUpdate distingue campo
+omitido de false explicito. state/task_view conserva la misma lectura para detalle,
+lista y Kanban. operations.change_task controla rol/alcance, locks de padres/tarea,
+open_task y expected_version antes de cambiar el flag. history incluye antes/despues
+y administrative_event reutiliza el evento auditable cerrado administration_changed.
+
+La regla stage.requires_evidence OR (task.requires_evidence AND kind="completed")
+solo aumenta la exigencia en cierre. available verifica pertenencia/alcance/anulacion/
+integridad de las evidencias seleccionadas. El progreso, originales y reglas de
+subtareas/dependencias/campos obligatorios conservan sus controles anteriores.
+Angular reutiliza Editor/Field check/ayuda contextual y el modal de evidencias.
+
+Entrega exige16 revisiones y readiness0016;0015 no esta lista para ese runtime.
+delivery_support conserva el comparador historico y agrega una guarda limitada:
+columna nueva boolean/NO/default false y tareas antiguas false. Cualquier otro valor
+o cambio historico falla; un no-op0016 conserva flags true ya existentes. No se
+relajan compare_release_snapshot, catalogos, ACL, grants, firma o cercos de reapertura.
+PG1 preparado incluye restore cifrado0015, upgrade/no-op y un segundo dump cifrado0016
+restaurado en otra UUID para comparar el esquema resultante real. No ejecutado;
+la compilacion offline del DDL no homologa pg_restore en PostgreSQL18.4 por si sola.
+
+### Catalogo0015 Y Validacion De Documentos (2026-12-21)
+
+[Acta57](03-estado-actual-y-roadmap.md#57-catalogo-ampliado-de-evidencias0015-2026-12-21)
+gobierna nueva head20261221_0015/0014, que permanece inmutable. Sin tablas/columnas,
+GRANT ni cambios a filas existentes: CHECK de system_settings/evidence_files/
+object_storage admite21 codigos/MIME, no vacios y sin duplicados por guardas0014.
+Techo10485760 y base pdf/png/jpeg intactos. Entrega exige quince revisiones.
+
+core.evidence centraliza CATALOG/GROUPS, MIME canonico y guardas validate_zip_entries
+reutilizadas por OOXML/ODF. Pillow ya fijado13.0.0 verifica imagenes con limites
+por dimension/cuadro/total. Datos de texto se validan UTF-8; JSON con parser estandar,
+XML con defusedxml sin DTD, RTF con controles basicos/no objetos activos; YAML no
+se interpreta. ODF exige mimetype/manifiesto/content/body y no scripts/macros.
+Proveedor activo sigue escaneando publish; fail-closed de storage/antivirus intacto.
+
+Politica administrativa y ObjectConfig comparten21 opciones unicas; lectura agrega
+category para presentacion ordenada sin ampliar permisos. Metadata efectiva e
+interseccion/tamano siguen centralizadas. Descarga Response/FileResponse conserva
+Content-Disposition attachment y explicita X-Content-Type-Options nosniff.
+No HTML ni SVG en catalogo y ninguna renderizacion de evidencia documental en SPA.
+
+PG1 opt-in0014->0015 reutiliza dump cifrado/restore UUID/no-op/catalogos vivos/ACL/
+seguridad/preservacion y limpieza; preparado/no ejecutado. Esquema real pendiente
+de ese ensayo antes de empaquetar, sin reescribir0014 ni el payload rc30 firmado.
+
+### Evidencias0014: Catalogo Y Limites Efectivos (2026-12-21)
+
+[Acta56](03-estado-actual-y-roadmap.md#56-politica-curada-de-evidencias0014-2026-12-21)
+gobierna0014/20261221_0013. Head de codigo20261221_0014; no nueva tabla ni permiso SQL.
+system_settings admite evidence_allowed_types JSONB no vacio/curado/sin duplicados;
+INSERT ON CONFLICT DO NOTHING agrega solo PDF/PNG/JPEG, conservando ajustes existentes.
+CHECK de evidence_files.media_type admite ocho MIME canonicos, con10485760 bytes intacto.
+CHECK de object_storage admite hasta ocho MIME curados; trigger verifica duplicados.
+Resto de restricciones de seguridad/forma, historia y privilegios se preserva.
+
+core.evidence centraliza catalogo, firma/OOXML seguro/UTF-8 y policy_metadata.
+services.evidence conserva contexto/roles/version, obtiene destino activo y valida
+tipos/interseccion/tamano antes de publish/escaneo. GET evidence muestra esa misma
+politica efectiva; metadata ausente o interseccion vacia nunca habilita cargas.
+GET/PUT /admin/evidence-policy solo Administrator; reautenticacion y locks ordenados
+de los dos system_settings preceden version/flush/auditoria atomica. GET settings
+historico sigue mostrando sus cuatro ajustes; no duplica tamano ni politica en proveedores.
+
+Delivery exige catorce revisiones. Comparador conserva normalizacion estricta de indices
+heredados0012 y compara catalogos vivos; preservacion admite exclusivamente la fila
+base nueva version1/updated_byNULL cuando antes no existia. Ninguna otra fila anterior
+puede cambiar. Las migraciones aplicadas y helpers historicos no se editan.
+Ensayo PG1 UUID0013->0014/no-op/restore cifrado preparado y no ejecutado; no inferir
+compatibilidad SQL real de AST, mocks o compilacion Angular.
+
+### Nucleo0013: Estado De Anulacion Y Proyecciones Activas (2026-12-21)
+
+[Acta53](03-estado-actual-y-roadmap.md#53-anulacion-canonica0013-y-subtareas-propias-2026-12-21)
+gobierna este incremento autorizado. Head de codigo20261221_0013 sobre0012;
+0001-0012 permanecen intactas. No describe una migracion ejecutada en ocoteAppDatabase.
+
+- Mix-in ORM Cancellable y tres columnas aditivas en annual_plans/objectives/tasks/subtasks:
+  cancelled_at TIMESTAMPTZ, cancelled_by UUID FK users RESTRICT, cancel_reason TEXT.
+  CHECK exige tupla nula o completa y motivo10..2000; indices parciales de filas activas.
+- protect_f3_core conserva DELETE prohibido, version+1, originales/creador/padres y
+  trabajo completado inmutables; solo permite departamento de objetivo sin tareas.
+  Registros anulados no admiten nueva mutacion. Guardas nuevas serializan padre,
+  descendientes, evaluaciones y actor; trigger diferido exige audit_events y, para
+  tarea/subtarea, historial dedicado. ck_f13_history_type incluye dos eventos nuevos.
+- scope de operaciones excluye anulacion propia y de ancestros, sin ampliar RBAC.
+  Conteos directos de subtareas en listados/Detalle/Analitica y Timeline excluyen
+  anuladas. Busqueda/indicadores reutilizan alcance canonico. Predecesora anulada
+  no bloquea cierre; impedimentos abiertos conservan su guarda.
+- Comandos de baja adquieren contexto, comprueban expected_version y motivo, anexan
+  auditoria/historial y flush transaccional. Subtarea aumenta tambien version del padre.
+  Tarea anulada retira su item de snapshots draft mediante replace_items ya existente,
+  recompone solo metricas del conjunto retenido y audita version del draft; no cambia
+  finales, periodos, evaluador ni snapshots de otras tareas. Sin DELETE nuevo a runtime.
+- HEAD de instalacion/paquete es0013; verificador exige trece revisiones. Fuentes
+  compatibles0011/0012/0013 no son permiso para ejecutar un upgrade. No generar EXE,
+  aplicar origen ni arrancar runtime nuevo contra0012 sin migracion aprobada.
+- PG1 preparado es opt-in: OCOTE_RUN_PG_TESTS=1 y OCOTE_F13_TEST_DSN explicito de base
+  nueva ocote_f2_test_UUID/loopback/ocote_migrador. Rechaza tablas previas y origen;
+  migra0012->0013/no-op dentro del destino aislado y revierte fixtures. No crea/elimina
+  bases ni obtiene credenciales de chat. Ejecucion y limpieza del destino requieren
+  autorizacion posterior; con PG0 no ejecuta fixtures ni SQL.
+
+Las capas Angular/backend/BD y confianza TLS existentes se preservan. El driver visual
+nuevo solo usa preview8475/perfil temporal/API interceptada y esta pendiente; no es
+un servidor operativo ni acredita AA/360px por las capturas parciales.
+
 ### Arquitectura Vigente Y Fronteras De Confianza (2026-12-01)
 
 En palabras sencillas: Angular21 presenta las pantallas, Python3.13.12 aplica reglas/permisos y PostgreSQL18 guarda los datos. El escritorio abre esa misma aplicacion, no una segunda base ni un backend duplicado. [Acta33](03-estado-actual-y-roadmap.md#33-migracion-controlada-a-python31312-2026-12-01) gobierna el runtime; [entrega17](05-paquetizacion-instalacion-y-actualizaciones.md#17-entrega-vigente-con-python31312-2026-12-01) gobierna empaquetado/rutas actuales. Los bloques fechados anteriores conservan evidencia y contratos de su incremento, con312 sustituido como requisito operativo.
